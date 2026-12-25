@@ -1,0 +1,53 @@
+// Loads the built demo at three widths in both themes: contrast (axe), overflow, console errors, screenshots.
+import { createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const dist = fileURLToPath(new URL("../dist", import.meta.url));
+const axe = readFileSync(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
+const shots = process.argv[2];
+if (shots) mkdirSync(shots, { recursive: true });
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff" };
+const server = createServer((req, res) => {
+  const path = join(dist, normalize(new URL(req.url, "http://x").pathname).replace(/\/$/, "/index.html"));
+  if (!path.startsWith(dist) || !existsSync(path)) return res.writeHead(404).end();
+  res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+  createReadStream(path).pipe(res);
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const url = `http://127.0.0.1:${server.address().port}/`;
+const browser = await chromium.launch();
+const problems = [];
+await Promise.all([320, 760, 1280].flatMap((width) => ["light", "dark"].map(async (theme) => {
+  const at = `${width} ${theme}`;
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+  page.on("console", (m) => m.type() === "error" && !m.text().includes("favicon") && !m.text().includes("404") && problems.push(`${at}: ${m.text()}`));
+  page.on("pageerror", (e) => problems.push(`${at}: ${e.message}`));
+  await page.goto(`${url}?theme=${theme}`);
+  await page.locator(".spec").last().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const wide = await page.evaluate(() => {
+    const out = [];
+    if (document.documentElement.scrollWidth > innerWidth) out.push(`page is ${document.documentElement.scrollWidth}px wide`);
+    for (const root of document.querySelectorAll(".spec > .ami")) {
+      const box = root.getBoundingClientRect();
+      for (const n of root.querySelectorAll("*")) {
+        const r = n.getBoundingClientRect();
+        if (r.width > 1 && (r.right > box.right + 1 || r.left < box.left - 1) && !n.closest(".ami-sr")) { out.push(`${n.className || n.tagName} sticks out of ${root.className}`); break; }
+      }
+    }
+    return out;
+  });
+  problems.push(...wide.map((w) => `${at}: ${w}`));
+  await page.evaluate(axe);
+  const found = await page.evaluate(async () => (await window.axe.run(document)).violations.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target} ${n.any[0]?.message ?? ""}`)));
+  problems.push(...found.map((f) => `${at}: ${f}`));
+  if (shots) await Promise.all([page.screenshot({ path: join(shots, `${width}-${theme}.png`), fullPage: true })]);
+  await page.close();
+})));
+await browser.close();
+server.close();
+console.log(problems.length ? [...new Set(problems)].join("\n") : "no problems");
+process.exit(problems.length ? 1 : 0);

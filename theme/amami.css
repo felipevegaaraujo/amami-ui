@@ -1,0 +1,39 @@
+/* Optional. amami components carry these values already; load this file to give the
+   components forked from affectui (they read --aui-*) the same colours, or edit it to retheme. */
+:root {
+  --ami-bg: #eef1f0;
+  --ami-surface: #ffffff;
+  --ami-ink: #2a1d1a;
+  --ami-muted: #685c58;
+  --ami-line: #d6dcda;
+  --ami-line-strong: #9da8a4;
+  --ami-indigo: #2c4a8f;
+  --ami-sea: #0b6f66;
+  --ami-amber: #875000;
+  --ami-red: #ad2f1d;
+}
+:is(.dark, [data-theme="dark"]) {
+  --ami-bg: #17110f;
+  --ami-surface: #221a18;
+  --ami-ink: #eee8e5;
+  --ami-muted: #b0a39e;
+  --ami-line: #3c312d;
+  --ami-line-strong: #75655f;
+  --ami-indigo: #9ab3f2;
+  --ami-sea: #5fcabc;
+  --ami-amber: #e6ae52;
+  --ami-red: #f59380;
+}
+:root, :is(.dark, [data-theme="dark"]) {
+  --aui-surface: var(--ami-surface);
+  --aui-subtle: var(--ami-bg);
+  --aui-ink: var(--ami-ink);
+  --aui-muted: var(--ami-muted);
+  --aui-border: var(--ami-line);
+  --aui-border-strong: var(--ami-line-strong);
+  --aui-focus: var(--ami-indigo);
+  --aui-danger: var(--ami-red);
+  --aui-red: var(--ami-red);
+  --aui-radius-lg: 8px;
+  --aui-font: var(--ami-font, inherit);
+}

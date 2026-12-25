@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in an affectUI item doesn't work or look right
+description: Something in an amami-ui item doesn't work or look right
 labels: [bug]
 body:
   - type: input
