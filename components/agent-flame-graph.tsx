@@ -55,7 +55,7 @@ export type AgentFlameGraphProps = {
   className?: string;
 };
 
-/* amami:shared core clock duration controlled width series panel */
+/* amami:shared core clock duration controlled width count money series panel motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -175,6 +175,23 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   return width;
 }
 
+/** 950, 12.4k, 1.2M */
+function formatCount(n: number) {
+  const safe = Number.isFinite(n) ? n : 0;
+  const size = Math.abs(safe);
+  if (size < 1000) return `${Math.round(safe)}`;
+  const [by, unit] = size < 999_500 ? [1000, "k"] : size < 999_500_000 ? [1e6, "M"] : [1e9, "B"];
+  const value = safe / by;
+  return `${Math.abs(value) < 99.95 ? +value.toFixed(1) : Math.round(value)}${unit}`;
+}
+
+/** $0.042, $1.20, $1,280 */
+function formatMoney(n: number, currency = "$") {
+  const size = Math.abs(Number.isFinite(n) ? n : 0);
+  const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
+  return `${n < 0 ? "-" : ""}${currency}${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
 // Six colours for telling things apart (agents, models, series). Fixed order, checked for
 // colour-blind separation in both themes. Fills and lines only: text stays in --ink or --muted.
 const seriesCss = `
@@ -214,6 +231,57 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
 /* amami:end */
 
 const KINDS: Record<FlameKind, string> = { agent: "Agent", llm: "Model call", tool: "Tool call" };
@@ -232,18 +300,9 @@ const tick = (ms: number) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
 };
 
-/** $0.042, $1.20, $1,280 */
-function formatMoney(n: number) {
-  const size = Math.abs(Number.isFinite(n) ? n : 0);
-  const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
-  return `${n < 0 ? "-" : ""}$${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
-}
-/** 950, 12.4k, 1.2M */
-const formatCount = (n: number) => (n < 1000 ? `${Math.round(n)}` : n < 999_500 ? `${+(n / 1000).toFixed(n < 99_950 ? 1 : 0)}k` : `${+(n / 1e6).toFixed(1)}M`);
-
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-flame__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -284,6 +343,7 @@ export function AgentFlameGraph({
 }: AgentFlameGraphProps) {
   const frame = React.useRef<HTMLElement>(null);
   const nodes = React.useRef(new Map<string, HTMLDivElement>());
+  useSeen(frame);
   const width = useWidth(frame) || 720;
   const narrow = width < 560;
   const plot = Math.max(60, width - 56);
@@ -304,7 +364,10 @@ export function AgentFlameGraph({
   const whole = all[0];
   const total = whole.b - whole.a;
   const top = all.find((b) => b.node.id === zoom) ?? whole;
-  const [from, size] = top.b > top.a ? [top.a, top.b - top.a] : [whole.a, Math.max(total, 1e-9)];
+  const from = top.b > top.a ? top.a : whole.a;
+  const full = Math.max(top.b - top.a || total, 1e-9);
+  // While it runs the width is a round time, so blocks grow into the space and nothing else moves
+  const size = by === "time" && live && top.b >= time ? axis(full, 8).range : full;
   const depth = top.path.length;
   const shown = all
     .filter((b) => b === top || top.path.includes(b.node.id) || (b.path.includes(top.node.id) && b.b > b.a))
@@ -358,9 +421,10 @@ export function AgentFlameGraph({
   return (
     <section ref={frame} className={cx("ami ami-panel ami-flame", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-flame-1" precedence="ami">{css}</style>
+      <style href="ami-flame-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         <div className="ami-head__end">
@@ -384,7 +448,7 @@ export function AgentFlameGraph({
       <div className="ami-flame__bar">
         <nav aria-label="Zoom">
           {trail.map((c, i) => (c
-            ? <button key={c.id} type="button" aria-current={c.id === top.node.id ? "location" : undefined} onClick={() => zoomTo(c.id)}>{c.name}</button>
+            ? <button key={c.id} type="button" className="ami-flame__crumb" aria-current={c.id === top.node.id ? "location" : undefined} onClick={() => zoomTo(c.id)}>{c.name}</button>
             : <span key={i}>…</span>))}
         </nav>
         <span role="status">{words ? `${hits.length} ${hits.length === 1 ? "match" : "matches"}${hits.length && total ? `, ${Math.round((covered / total) * 100)}% of the ${by === "time" ? "time" : by}` : ""}` : ""}</span>
@@ -394,7 +458,7 @@ export function AgentFlameGraph({
       </div>
       <div className="ami-flame__scroll">
         <div role="tree" aria-label={`${title}, by ${by}`} style={{ height: (Math.max(...shown.map((b) => b.y)) + 1) * ROW }}>
-          <Grid at={ticks.map(spot)} />
+          <Grid keys={ticks} at={ticks.map(spot)} />
           {shown.map((b) => {
             const { node } = b;
             const w = Math.max(1, x(b.b) - x(b.a) - 1);
@@ -403,15 +467,15 @@ export function AgentFlameGraph({
               <div
                 key={node.id} role="treeitem" aria-level={b.path.length + 1} aria-selected={node.id === top.node.id}
                 aria-expanded={node.children?.length ? true : undefined} aria-label={[node.name, ...facts].filter(Boolean).join(", ")}
-                className="ami-flame__block" data-kind={node.kind} data-status={node.status} data-dim={(words && !hit(node)) || undefined} data-above={b.path.length < depth || undefined}
+                className="ami-flame__block ami-wipe" data-kind={node.kind} data-status={node.status} data-dim={(words && !hit(node)) || undefined} data-above={b.path.length < depth || undefined}
                 ref={(n) => { if (n) nodes.current.set(node.id, n); else nodes.current.delete(node.id); }}
-                style={{ left: x(b.a), width: w, top: b.y * ROW }} suppressHydrationWarning tabIndex={stop === node.id ? 0 : -1}
+                style={{ left: `${(x(b.a) / plot) * 100}%`, width: `max(1px, calc(${((x(b.b) - x(b.a)) / plot) * 100}% - 1px))`, top: b.y * ROW, "--i": Math.min(8, b.y) } as React.CSSProperties} suppressHydrationWarning tabIndex={stop === node.id ? 0 : -1}
                 onFocus={() => setActive(node.id)} onKeyDown={(e) => onKeyDown(e, b)}
                 onClick={() => (b === top || node.id === top.node.id ? zoomOut() : zoomTo(node.id))}
                 onPointerEnter={() => setHovered(node.id)} onPointerLeave={() => setHovered(null)}
               >
                 {w > 90 && node.icon && <span className="ami-flame__icon">{node.icon}</span>}
-                {w > 38 && <span>{node.name}</span>}
+                {w > 38 && <span className={node.status === "running" ? "ami-shimmer" : undefined}>{node.name}</span>}
               </div>
             );
           })}
@@ -419,13 +483,13 @@ export function AgentFlameGraph({
       </div>
       <footer className="ami-flame__card">
         <div>
-          <b>{box.node.name}</b>
+          <b key={box.node.id} className="ami-swap">{box.node.name}</b>
           <span>{KINDS[box.node.kind]}{box.node.status === "failed" ? ", failed" : box.node.status === "running" ? ", running" : ""}</span>
           {onRetry && box.node.status === "failed" && (
             <button type="button" className="ami-btn" onClick={() => { onRetry(box.node); nodes.current.get(box.node.id)?.focus(); }}>Retry</button>
           )}
         </div>
-        <p data-error={box.node.error ? "" : undefined}>{box.node.error ?? box.node.detail ?? box.node.model ?? box.node.tool ?? (box.node.children?.length ? `Holds ${flat(box.node).length - 1} blocks` : "No details")}</p>
+        <p key={box.node.id} className="ami-swap" data-error={box.node.error ? "" : undefined}>{box.node.error ?? box.node.detail ?? box.node.model ?? box.node.tool ?? (box.node.children?.length ? `Holds ${flat(box.node).length - 1} blocks` : "No details")}</p>
         <dl>
           <div><dt>Took</dt><dd suppressHydrationWarning>{formatDuration(took(box))}</dd></div>
           <div><dt>Tokens</dt><dd>{add(box.node, "tokens") ? formatCount(add(box.node, "tokens")) : "–"}</dd></div>
@@ -449,10 +513,10 @@ const css = `
 .ami-flame__bar > span { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ami-flame__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-flame__axis > div { position: absolute; inset: 0 var(--end) 0 var(--left); }
-.ami-flame__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-flame__axis span { transition: left 320ms var(--ease); position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-flame__grid { position: absolute; inset: 0; pointer-events: none; }
-.ami-flame__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-flame__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-flame__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
+.ami-flame__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-flame__scroll { max-height: ${ROW * 10 + 20}px; padding: 8px 28px 12px; overflow: hidden auto; }
 .ami-flame__scroll > div { position: relative; }
 .ami-flame__scroll .ami-flame__grid { inset: -8px 0 -12px; }
@@ -461,7 +525,8 @@ const css = `
 .ami-flame__block[data-kind="llm"] { --dye: var(--c1); }
 .ami-flame__block[data-kind="tool"] { --dye: var(--c2); }
 .ami-flame__block[data-status="failed"] { --dye: var(--bad); }
-.ami-flame__block[data-status="running"] { border-right: 1px dashed var(--accent); }
+.ami-flame__block[data-status="running"] { transition: left 320ms var(--ease), width 250ms linear, top 320ms var(--ease); }
+.ami-flame__block[data-status="running"]::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; border-right: 2px solid var(--accent); animation: ami-flame-edge 1.2s ease-in-out infinite alternate; }
 .ami-flame__block:hover { background: color-mix(in srgb, var(--dye) 28%, var(--surface)); }
 .ami-flame__block[data-above] { color: var(--muted); }
 .ami-flame__block[data-dim] { --dye: var(--strong); background: var(--bg); color: var(--muted); }
@@ -486,4 +551,8 @@ const css = `
 .ami-flame[data-narrow] .ami-head h3 { padding-left: 6px; }
 .ami-flame[data-narrow] .ami-flame__card { grid-template-columns: minmax(0, 1fr); }
 .ami-flame[data-narrow] .ami-flame__card dl { grid-area: auto; grid-template-columns: repeat(4, auto); margin-top: 8px; }
+.ami-flame__block.ami-wipe { animation-duration: 420ms; }
+.ami-flame__crumb { animation: ami-flame-crumb 260ms var(--ease) backwards; }
+@keyframes ami-flame-crumb { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes ami-flame-edge { to { opacity: 0.25; } }
 `;

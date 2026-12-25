@@ -51,7 +51,7 @@ export type CriticalPathProps = {
   className?: string;
 };
 
-/* amami:shared core duration width panel */
+/* amami:shared core duration width panel face motion seen roll tween morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -178,6 +178,148 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const KINDS: Record<CriticalKind, string> = { llm: "Model call", tool: "Tool call", agent: "Agent step" };
@@ -196,9 +338,9 @@ const tick = (ms: number) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
 };
 
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-crit__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -268,7 +410,11 @@ export function CriticalPath({
   const [said, setSaid] = React.useState("");
   const drag = React.useRef<{ x: number; from: number; most: number; perPx: number; edits: Edits } | null>(null);
   const moved = React.useRef<string | null>(null);
-  const [held, setHeld] = React.useState<number | null>(null);
+  const [held, setHeld] = React.useState<{ id: string; range: number } | null>(null);
+  // Bars only make an entrance until the first edit
+  const [touched, setTouched] = React.useState(false);
+  useSeen(root);
+  useMorph(root);
   const width = useWidth(root) || 720;
   const narrow = width < 560;
   const head = narrow ? 24 : 0;
@@ -277,14 +423,26 @@ export function CriticalPath({
   const list = order(spans, lanes);
   const base = schedule(list, NONE);
   const run = schedule(list, edits, base.lags);
-  const { range, ticks } = axis(Math.max(1000, held ?? Math.max(run.end, base.end) * 1.04), narrow ? 4 : 7);
-  const x = (ms: number) => (Math.min(ms, range) / range) * plot;
+  const middleOf = (lane: string) => lanes.findIndex((l) => l.id === lane) * (ROW + head) + head + ROW / 2;
+  const { range, ticks } = axis(Math.max(1000, held?.range ?? Math.max(run.end, base.end) * 1.04), narrow ? 4 : 7);
   const gain = base.end - run.end;
   const edited = Object.keys(edits.durations).length + Object.keys(edits.lanes).length > 0;
   const placed = [...run.at.values()];
   const inLane = (lane?: string) => placed.filter((p) => p.lane === lane).sort((a, b) => a.start - b.start);
+  // Two eases at different speeds: the further along the chain a step is, the later it follows
+  const goal = [range, run.end, ...placed.flatMap((p) => [p.start, p.end, middleOf(p.lane)])];
+  const quick = useTween(goal, held ? 80 : 260);
+  const slow = useTween(goal, held ? 200 : 600);
+  const reach = quick[0];
+  const x = (ms: number) => (Math.min(ms, reach) / reach) * plot;
+  const rank = new Map(placed.map((p, i) => [p.span.id, i]));
+  const spot = (p: Placed) => {
+    const i = rank.get(p.span.id) ?? 0;
+    const late = i / Math.max(1, placed.length - 1);
+    const [start, end, y] = [2, 3, 4].map((n) => (held?.id === p.span.id ? goal[i * 3 + n] : quick[i * 3 + n] * (1 - late) + slow[i * 3 + n] * late));
+    return { start, end, y };
+  };
   const nameOf = (lane: string) => lanes.find((l) => l.id === lane)?.name ?? "";
-  const middle = (lane: string) => lanes.findIndex((l) => l.id === lane) * (ROW + head) + head + ROW / 2;
   const stop = run.at.has(entry ?? "") ? entry : placed[0]?.span.id;
   const opened = openId ? run.at.get(openId) : undefined;
   const change = Math.abs(gain) < 1 ? "" : `${format(Math.abs(gain))} ${gain > 0 ? "earlier" : "later"}`;
@@ -298,6 +456,7 @@ export function CriticalPath({
   const settle = (next: Edits) => {
     const after = schedule(list, next, base.lags);
     const delta = base.end - after.end;
+    setTouched(true);
     setEdits(next);
     setSaid(`Run ends ${Math.abs(delta) < 1 ? "at the same time" : `${format(Math.abs(delta))} ${delta > 0 ? "earlier" : "later"}`}. Critical path: ${after.critical.map((c) => after.at.get(c)!.span.name).join(", ")}.`);
     onChange?.({ ...next, end: after.end, baseEnd: base.end, critical: after.critical });
@@ -358,7 +517,8 @@ export function CriticalPath({
       e.currentTarget.setPointerCapture?.(e.pointerId);
       // The axis holds still while dragging, so the end stays under the pointer
       drag.current = { x: e.clientX, from: p.end - p.start, most: range - run.end + p.slack, perPx: range / plot, edits };
-      setHeld(range);
+      setHeld({ id: p.span.id, range });
+      setTouched(true);
     },
     onPointerMove: (e: React.PointerEvent) => {
       const d = drag.current;
@@ -381,12 +541,13 @@ export function CriticalPath({
   return (
     <section ref={root} className={cx("ami ami-panel ami-crit", className)} aria-label={title} data-narrow={narrow || undefined} data-dragging={held !== null || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-crit-1" precedence="ami">{css}</style>
+      <style href="ami-crit-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
-        <span>{edited ? "Would end" : "Ended"} after {format(run.end)}</span>
-        {change && <span data-gain={gain > 0 ? "good" : "bad"}>{change}</span>}
+        <span>{edited ? "Would end" : "Ended"} after <Roll text={format(run.end)} /></span>
+        {change && <span className="ami-swap" data-gain={gain > 0 ? "good" : "bad"}>{change}</span>}
         <div className="ami-head__end">
           <button type="button" className="ami-btn" disabled={!edited} onClick={reset}>Reset</button>
         </div>
@@ -395,23 +556,25 @@ export function CriticalPath({
       {lanes.length ? (
         <>
           <div className="ami-crit__axis" aria-hidden="true">
-            <div>{ticks.map((t) => <span key={t} style={{ left: `${(t / range) * 100}%` }}>{tick(t)}</span>)}</div>
+            <div>{ticks.map((t) => <span key={t} style={{ left: `${(t / reach) * 100}%` }}>{tick(t)}</span>)}</div>
           </div>
           <div className="ami-crit__body">
             <svg className="ami-crit__links" aria-hidden="true" width={plot} height={lanes.length * (ROW + head)}>
-              {[...placed].sort((a, b) => b.slack - a.slack).flatMap((p) => (p.span.deps ?? []).map((d) => {
+              {[...placed].sort((a, b) => b.slack - a.slack).flatMap((p) => [...(p.span.deps ?? [])].sort((a, b) => (run.at.get(b)?.slack ?? 0) - (run.at.get(a)?.slack ?? 0)).map((d) => {
                 const from = run.at.get(d);
                 if (!from || from.end > p.start + 0.5) return null;
-                const [y1, y2] = [middle(from.lane), middle(p.lane)];
+                const [a, b] = [spot(from), spot(p)];
+                const [y1, y2] = [a.y, b.y];
+                const later = { "--i": (rank.get(p.span.id) ?? 0) + 2, "--k": run.critical.indexOf(p.span.id) } as React.CSSProperties;
                 const hot = from.slack < 1 && p.slack < 1;
-                if (y1 === y2) return <path key={`${d}-${p.span.id}`} data-hot={hot || undefined} d={`M${x(from.end)} ${y1}H${x(p.start)}`} />;
+                if (Math.abs(y1 - y2) < 1) return <path key={`${d}-${p.span.id}`} className="ami-draw" pathLength={1} style={later} data-hot={hot || undefined} d={`M${x(a.end)} ${y1}H${x(b.start)}`} />;
                 const dir = y2 > y1 ? 1 : -1;
                 const tip = y2 - dir * 14;
-                const land = x(p.start) + 5;
+                const land = x(b.start) + 5;
                 return (
-                  <g key={`${d}-${p.span.id}`} data-hot={hot || undefined}>
-                    <path d={`M${Math.max(1, x(from.end) - 5)} ${y1 + dir * 13}V${tip - dir * 8}H${land}V${tip}`} />
-                    <path data-head="" d={`M${land - 3} ${tip - dir * 5}h6L${land} ${tip}z`} />
+                  <g key={`${d}-${p.span.id}`} data-hot={hot || undefined} style={later}>
+                    <path className="ami-draw" pathLength={1} d={`M${Math.max(1, x(a.end) - 5)} ${y1 + dir * 13}V${tip - dir * 8}H${land}V${tip}`} />
+                    <path data-head="" className="ami-crit__head" d={`M${land - 3} ${tip - dir * 5}h6L${land} ${tip}z`} />
                   </g>
                 );
               }))}
@@ -419,26 +582,27 @@ export function CriticalPath({
             {lanes.map((lane) => (
               <div key={lane.id} className="ami-crit__lane">
                 <div className="ami-crit__name">
-                  <span className="ami-crit__face" aria-hidden="true">{lane.logo ?? lane.name.trim().charAt(0).toUpperCase()}</span>
+                  <Face name={lane.name} logo={lane.logo} />
                   <b title={lane.name}>{lane.name}</b>
                   {lane.model && <span>{lane.model}</span>}
                 </div>
                 <div className="ami-crit__track" role="group" aria-label={lane.name}>
-                  <Grid at={ticks.map((t) => `${(t / range) * 100}%`)} />
+                  <Grid keys={ticks} at={ticks.map((t) => `${(t / reach) * 100}%`)} />
                   {inLane(lane.id).map((p) => {
                     const { span } = p;
-                    const w = Math.max(4, x(p.end) - x(p.start) - 1);
+                    const at = spot(p);
+                    const w = Math.max(4, x(at.end) - x(at.start) - 1);
                     const was = span.duration !== p.end - p.start && span.id in edits.durations;
                     return (
                       <button
-                        key={span.id} type="button" className="ami-crit__bar" data-critical={p.slack < 1 || undefined} data-failed={span.failed || undefined}
+                        key={span.id} type="button" className={cx("ami-crit__bar", !touched && "ami-wipe")} data-critical={p.slack < 1 || undefined} data-failed={span.failed || undefined}
                         ref={(n) => { if (n) nodes.current.set(span.id, n); else nodes.current.delete(span.id); }}
-                        style={{ left: x(p.start), width: w }} title={span.name} tabIndex={stop === span.id ? 0 : -1}
+                        style={{ left: x(at.start), width: w, transform: Math.abs(at.y - middleOf(p.lane)) > 0.5 ? `translateY(${at.y - middleOf(p.lane)}px)` : undefined, "--i": rank.get(span.id), "--k": Math.max(0, run.critical.indexOf(span.id)) } as React.CSSProperties} title={span.name} tabIndex={stop === span.id ? 0 : -1}
                         aria-label={`${span.name}, ${lane.name}, ${format(p.end - p.start)}${was ? `, was ${format(span.duration)}` : ""}${span.failed ? ", failed" : ""}, ${p.slack < 1 ? "on the critical path" : `${format(p.slack)} to spare`}`}
                         aria-expanded={openId === span.id} aria-controls={openId === span.id ? `${id}-open` : undefined}
                         onFocus={() => setEntry(span.id)} onKeyDown={(e) => onKeyDown(e, p)} onClick={() => setOpenId(openId === span.id ? null : span.id)}
                       >
-                        {w > 44 && <span>{span.name}</span>}
+                        {w > 38 && <span>{span.name}</span>}
                         <i {...grip(p)} />
                       </button>
                     );
@@ -448,13 +612,13 @@ export function CriticalPath({
             ))}
             <div className="ami-crit__ends" aria-hidden="true">
               {change && <i data-was="" style={{ left: x(base.end) }} />}
-              <i style={{ left: x(run.end) }} />
+              <i style={{ left: x(slow[1]) }} />
             </div>
           </div>
         </>
       ) : <p className="ami-crit__empty">Steps show up here once the run has some.</p>}
       {opened ? (
-        <div id={`${id}-open`} role="group" aria-labelledby={`${id}-title`} className="ami-crit__detail" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
+        <div id={`${id}-open`} key={opened.span.id} role="group" aria-labelledby={`${id}-title`} className="ami-crit__detail ami-swap" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
           <h4 id={`${id}-title`}>{opened.span.name}</h4>
           {opened.span.detail && <p>{opened.span.detail}</p>}
           <dl>
@@ -494,19 +658,17 @@ const css = `
 .ami-crit__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-crit__grid { position: absolute; inset: 0; pointer-events: none; }
 .ami-crit__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-crit__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-crit__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-crit__body { position: relative; }
 .ami-crit__lane { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); padding-right: var(--end); }
-.ami-crit__name { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-content: center; gap: 0 10px; padding: 0 12px 0 16px; line-height: 18px; white-space: nowrap; }
-.ami-crit__name > :not(.ami-crit__face) { grid-column: 2; overflow: hidden; text-overflow: ellipsis; }
+.ami-crit__name { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-content: center; gap: 0 10px; padding: 0 12px 0 16px; line-height: 18px; white-space: nowrap; }
+.ami-crit__name > :not(.ami-face) { grid-column: 2; overflow: hidden; text-overflow: ellipsis; }
 .ami-crit__name b { font-weight: 500; }
 .ami-crit__name b:last-child { grid-row: span 2; align-self: center; }
-.ami-crit__name > span:last-child:not(.ami-crit__face) { color: var(--muted); font-size: 12px; }
-.ami-crit__face { grid-row: 1 / span 2; align-self: center; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; background: var(--bg); font-size: 12px; font-weight: 500; overflow: hidden; }
-.ami-crit__face > :is(svg, img) { width: 14px; height: 14px; }
+.ami-crit__name > span:last-child:not(.ami-face) { color: var(--muted); font-size: 12px; }
+.ami-crit__name .ami-face { grid-row: 1 / span 2; align-self: center; }
 .ami-crit__track { position: relative; height: ${ROW}px; }
-.ami-crit__bar { position: absolute; z-index: 1; top: ${ROW / 2 - 13}px; display: flex; align-items: center; height: 26px; padding: 0; border: 1px solid var(--strong); border-radius: 4px; background: var(--fill); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; transition: left 260ms var(--ease), width 260ms var(--ease), background-color 260ms; }
-.ami-crit[data-dragging] .ami-crit__bar { transition: background-color 160ms; }
+.ami-crit__bar { position: absolute; z-index: 1; top: ${ROW / 2 - 13}px; display: flex; align-items: center; height: 26px; padding: 0; border: 1px solid var(--strong); border-radius: 4px; background: var(--fill); font-size: 12px; font-weight: 500; text-align: left; white-space: nowrap; cursor: pointer; transition: background-color 200ms calc(var(--k, 0) * 60ms), color 200ms calc(var(--k, 0) * 60ms); }
 .ami-crit__bar:hover { border-color: var(--ink); }
 .ami-crit__bar[data-critical] { border-color: var(--ink); background: var(--ink); color: var(--surface); }
 .ami-crit__bar[data-failed] { border-color: var(--bad); box-shadow: inset 3px 0 var(--bad); }
@@ -519,9 +681,8 @@ const css = `
 .ami-crit__links [data-hot] { stroke: var(--ink); }
 .ami-crit__links [data-hot] [data-head] { fill: var(--ink); }
 .ami-crit__ends { position: absolute; inset: 0 var(--end) 0 var(--left); pointer-events: none; }
-.ami-crit__ends i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink); transition: left 260ms var(--ease); }
+.ami-crit__ends i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink); }
 .ami-crit__ends i[data-was] { border-left: 1px dashed var(--muted); }
-.ami-crit[data-dragging] .ami-crit__ends i { transition: none; }
 .ami-crit__foot { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ami-crit__foot [data-key]::before { content: ""; display: inline-block; width: 12px; height: 8px; margin-right: 7px; border: 1px solid var(--strong); border-radius: 2px; background: var(--fill); }
 .ami-crit__foot [data-key="critical"]::before { border-color: var(--ink); background: var(--ink); }
@@ -539,6 +700,10 @@ const css = `
 .ami-crit[data-narrow] .ami-crit__lane { grid-template-columns: minmax(0, 1fr); padding: 0 var(--end); }
 .ami-crit[data-narrow] .ami-crit__name { display: flex; align-items: end; justify-content: space-between; height: 24px; margin: 0 -14px; padding: 0; }
 .ami-crit[data-narrow] .ami-crit__name > * { background: var(--surface); position: relative; }
-.ami-crit[data-narrow] .ami-crit__face { display: none; }
+.ami-crit[data-narrow] .ami-face { display: none; }
 @media (pointer: coarse) { .ami-crit__bar > i { right: -12px; width: 24px; } .ami-crit__bar > i::after { right: 14px; opacity: 0.7; } }
+.ami-crit__links path { transition: stroke 200ms calc(var(--k, 0) * 60ms), fill 200ms calc(var(--k, 0) * 60ms); }
+.ami-crit__head { animation: ami-crit-head 200ms calc(var(--i, 0) * 70ms + 500ms) backwards; }
+[data-unseen] .ami-crit__head { animation-play-state: paused; }
+@keyframes ami-crit-head { from { opacity: 0; } }
 `;

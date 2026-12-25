@@ -41,7 +41,7 @@ export type HandoffSwimlanesProps = {
   className?: string;
 };
 
-/* amami:shared core mark width panel icon */
+/* amami:shared core mark width panel icon motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -224,6 +224,78 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const WORDS: Record<SwimStatus, string> = { queued: "Not started", active: "Running", waiting: "Waiting for you", done: "Done", failed: "Failed", skipped: "Skipped" };
@@ -267,6 +339,8 @@ export function HandoffSwimlanes({
   const shut = React.useRef<HTMLButtonElement>(null);
   const boxes = React.useRef(new Map<string, HTMLButtonElement>());
   const [openId, setOpenId] = React.useState<string | null>(null);
+  useSeen(root);
+  useMorph(root);
   const width = useWidth(root) || 720;
   const narrow = width < 560;
 
@@ -330,11 +404,12 @@ export function HandoffSwimlanes({
   return (
     <section ref={root} className={cx("ami ami-panel ami-swim", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-swim-1" precedence="ami">{css}</style>
+      <style href="ami-swim-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
-        <span role="status" data-status={state}>{WORDS[state]}</span>
+        <span role="status" data-status={state}><span key={state} className="ami-swap">{WORDS[state]}</span></span>
       </header>
       {all.length ? (
         <div className="ami-swim__body">
@@ -357,9 +432,10 @@ export function HandoffSwimlanes({
                   const a = nodes.get(f)!;
                   const passed = b.status !== "queued" && b.status !== "skipped";
                   return (
-                    <g key={`${f}/${b.task.id}`} data-passed={passed || undefined}>
-                      <path d={route(a, b)} />
-                      <path data-head="" d={`M${left(b) - 7} ${middle(b) - 3.5}L${left(b) - 1} ${middle(b)}l-6 3.5z`} />
+                    <g key={`${f}/${b.task.id}`} data-passed={passed || undefined} style={{ "--i": b.col * 4 - 2 } as React.CSSProperties}>
+                      {passed ? <path key="passed" className="ami-draw" pathLength={1} d={route(a, b)} /> : <path key="ahead" className="ami-swim__ahead" d={route(a, b)} />}
+                      {(b.status === "active" || b.status === "waiting") && <path className="ami-swim__light" data-to={b.status} pathLength={1} d={route(a, b)} />}
+                      <path className="ami-swim__ahead" data-head="" d={`M${left(b) - 7} ${middle(b) - 3.5}L${left(b) - 1} ${middle(b)}l-6 3.5z`} />
                     </g>
                   );
                 }))}
@@ -368,7 +444,7 @@ export function HandoffSwimlanes({
                 {all.map((n) => {
                   const { task, status } = n;
                   return (
-                    <li key={task.id}>
+                    <li key={task.id} className="ami-in" style={{ "--i": n.col * 6 + n.lane } as React.CSSProperties}>
                       <button
                         type="button" className="ami-swim__box" data-kind={task.kind ?? "task"} data-status={status} title={task.title}
                         ref={(el) => { if (el) boxes.current.set(task.id, el); else boxes.current.delete(task.id); }}
@@ -378,7 +454,7 @@ export function HandoffSwimlanes({
                         onKeyDown={(e) => { if (e.key === "Escape" && openId) { e.preventDefault(); open(null); } }}
                       >
                         {task.kind === "gate" && status !== "done" && status !== "failed" ? <span className="ami-swim__gate" aria-hidden="true" /> : <Mark state={MARKED[status]} />}
-                        <span>{task.title}</span>
+                        <span className={status === "active" ? "ami-shimmer" : undefined}>{task.title}</span>
                         <span className="ami-sr">, {task.kind === "gate" ? "approval, " : ""}{laneOf(n).name}, {WORDS[status]}</span>
                       </button>
                     </li>
@@ -390,7 +466,7 @@ export function HandoffSwimlanes({
         </div>
       ) : <p className="ami-swim__empty">Nothing to hand over yet. Steps show up here as the run plans them.</p>}
       {opened && (
-        <div id={`${id}-open`} role="group" aria-labelledby={`${id}-title`} className="ami-swim__detail" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); open(null); } }}>
+        <div id={`${id}-open`} key={opened.task.id} role="group" aria-labelledby={`${id}-title`} className="ami-swim__detail ami-swap" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); open(null); } }}>
           <div className="ami-swim__top">
             <h4 id={`${id}-title`}>{opened.task.title}</h4>
             <span>{laneOf(opened).name}</span><span data-status={opened.status}>{WORDS[opened.status]}</span>{opened.task.duration && <span>{opened.task.duration}</span>}
@@ -430,7 +506,7 @@ const css = `
 .ami-swim__scroll:focus-visible { outline-offset: -2px; }
 .ami-swim__scroll > div { position: relative; }
 .ami-swim__scroll > div > svg { position: absolute; inset: 0; fill: none; stroke: var(--strong); pointer-events: none; }
-.ami-swim__scroll g:not([data-passed]) path:not([data-head]) { stroke-dasharray: 3 3; }
+.ami-swim__scroll path.ami-swim__ahead:not([data-head]) { stroke-dasharray: 3 3; }
 .ami-swim__scroll g[data-passed] { stroke: var(--muted); }
 .ami-swim__scroll [data-head] { fill: var(--strong); stroke: none; }
 .ami-swim__scroll g[data-passed] [data-head] { fill: var(--muted); }
@@ -456,4 +532,15 @@ const css = `
 .ami-swim__detail dl:empty { display: none; }
 .ami-swim__detail dt { color: var(--muted); font-size: 12px; }
 .ami-swim__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ami-swim__ahead { animation: ami-swim-show 300ms calc(var(--i, 0) * 70ms + 200ms) backwards; }
+[data-unseen] .ami-swim__ahead { animation-play-state: paused; }
+.ami-swim__scroll .ami-swim__light { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 0.12 1; animation: ami-swim-light 1.8s ease-in-out infinite, ami-swim-show 300ms calc(var(--i, 0) * 70ms + 700ms) backwards; }
+[data-unseen] .ami-swim__light { animation-play-state: paused; }
+.ami-swim__scroll .ami-swim__light[data-to="waiting"] { stroke: var(--warn); }
+.ami-swim__box { transition: border-color 260ms, background-color 260ms, color 260ms; }
+.ami-swim__box[data-status="waiting"] { animation: ami-swim-breathe 1.8s ease-in-out infinite alternate; }
+@keyframes ami-swim-show { from { opacity: 0; } }
+@keyframes ami-swim-light { from { stroke-dashoffset: 0.12; } to { stroke-dashoffset: -1; } }
+@keyframes ami-swim-breathe { to { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .ami-swim__scroll .ami-swim__light { display: none; } }
 `;

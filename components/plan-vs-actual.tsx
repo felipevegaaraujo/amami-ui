@@ -32,7 +32,7 @@ export type PlanVsActualProps = {
   className?: string;
 };
 
-/* amami:shared core mark width panel */
+/* amami:shared core mark width panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -191,6 +191,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const stamp = (ms: number) => {
@@ -201,6 +281,7 @@ const gap = (ms: number) => {
   const s = Math.round(Math.abs(ms) / 1000);
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 };
+const ROW = 36;
 const length = (n: number) => (Number.isFinite(n) ? Math.max(0, n) : 0);
 
 const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 43200, 86400];
@@ -211,9 +292,9 @@ function axis(ms: number, most = 5) {
   return { range: step * count, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
 }
 
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-versus__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -246,8 +327,10 @@ function work(steps: PlanStep[], now: number) {
 export function PlanVsActual({ steps, now = 0, task, formatTime = stamp, title = "Plan vs actual", className }: PlanVsActualProps) {
   const root = React.useRef<HTMLElement>(null);
   const [active, setActive] = React.useState<string | null>(null);
+  useSeen(root);
   const width = useWidth(root) || 720;
   const narrow = width < 560;
+  const plot = Math.max(60, width - 334);
 
   const rows = work(steps, length(now));
   const planned = Math.max(0, ...rows.map((r) => r.planEnd));
@@ -279,15 +362,16 @@ export function PlanVsActual({ steps, now = 0, task, formatTime = stamp, title =
   return (
     <section ref={root} className={cx("ami ami-panel ami-versus", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-versus-1" precedence="ami">{css}</style>
+      <style href="ami-versus-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {task && !narrow && <span>{task}</span>}
         {rows.length > 0 && (
           <div className="ami-head__end ami-versus__finish">
-            <b data-late={late > 499 || undefined}>{Math.abs(late) < 500 ? "On plan" : `${gap(late)} ${late > 0 ? "behind" : "ahead"}`}</b>
-            <span>{over ? "Finished" : "Finishes"} {formatTime(expected)}</span><span>Planned {formatTime(planned)}</span>
+            <b key={late > 499 ? "late" : late < -499 ? "early" : "on"} className="ami-swap" data-late={late > 499 || undefined}>{Math.abs(late) < 500 ? "On plan" : `${gap(late)} ${late > 0 ? "behind" : "ahead"}`}</b>
+            <span>{over ? "Finished" : "Finishes"} <Roll text={formatTime(expected)} /></span><span>Planned {formatTime(planned)}</span>
           </div>
         )}
       </header>
@@ -298,14 +382,15 @@ export function PlanVsActual({ steps, now = 0, task, formatTime = stamp, title =
           </div>
           <div className="ami-versus__body">
             <ul>
-              {rows.map((r) => {
+              {rows.map((r, i) => {
                 const { step } = r;
+                const late = { "--i": i * 2 } as React.CSSProperties;
                 const off = drift(r);
                 const due = r.start + r.planEnd - r.planStart;
                 const reach = r.state === "running" ? Math.max(r.start, now) : r.end;
                 return (
                   <li
-                    key={step.id} tabIndex={0} data-on={active === step.id || undefined} data-near={near.includes(step.id) || undefined}
+                    key={step.id} className="ami-in" style={{ "--i": i } as React.CSSProperties} tabIndex={0} data-on={active === step.id || undefined} data-near={near.includes(step.id) || undefined}
                     onFocus={() => setActive(step.id)} onBlur={() => setActive(null)} onPointerEnter={() => setActive(step.id)} onPointerLeave={() => setActive(null)}
                   >
                     <div className="ami-versus__name">
@@ -319,17 +404,34 @@ export function PlanVsActual({ steps, now = 0, task, formatTime = stamp, title =
                       <span aria-hidden="true" data-waiting={r.state === "queued" || undefined}>{r.state === "queued" ? `at ${formatTime(r.start)}` : formatTime(reach - r.start)}</span>
                     </div>
                     <div className="ami-versus__lane" aria-hidden="true">
-                      <Grid at={ticks.map(pct)} now={over ? undefined : pct(now)} />
-                      <i className="ami-versus__ghost" style={box(r.planStart, r.planEnd)} />
+                      <Grid keys={ticks} at={ticks.map(pct)} now={over ? undefined : pct(now)} />
+                      <i className="ami-versus__ghost ami-wipe" style={{ ...box(r.planStart, r.planEnd), "--i": i * 0.6 } as React.CSSProperties} />
                       {r.state === "queued"
-                        ? <i className="ami-versus__next" style={box(r.start, r.end)} />
-                        : <i className="ami-versus__bar" data-live={r.state === "running" || undefined} style={box(r.start, Math.min(reach, due))} />}
-                      {r.state !== "queued" && reach > due && <i className="ami-versus__bar" data-over="" style={box(due, reach)} />}
+                        ? <i className="ami-versus__next ami-grow-x" style={{ ...box(r.start, r.end), ...late }} />
+                        : <i className="ami-versus__bar ami-grow-x" data-live={r.state === "running" || undefined} style={{ ...box(r.start, Math.min(reach, due)), ...late }} />}
+                      {r.state !== "queued" && reach > due && <i className="ami-versus__bar ami-grow-x" data-over="" data-live={r.state === "running" || undefined} style={{ ...box(due, reach), "--i": i * 2 + 6 } as React.CSSProperties} />}
                     </div>
                   </li>
                 );
               })}
             </ul>
+            {chosen && !narrow && (
+              <svg key={chosen.step.id} className="ami-versus__links" aria-hidden="true" width={plot} height={rows.length * ROW}>
+                {near.map((other) => {
+                  const [a, b] = chosen.deps.includes(other) ? [other, chosen.step.id] : [chosen.step.id, other];
+                  const [i, j] = [a, b].map((id) => rows.findIndex((r) => r.step.id === id));
+                  const [x1, x2] = [(rows[i].end / range) * plot, (rows[j].start / range) * plot + 5];
+                  const [y1, y2] = [i * ROW + ROW / 2, j * ROW + ROW / 2];
+                  const dir = y2 > y1 ? 1 : -1;
+                  return (
+                    <g key={other}>
+                      <path className="ami-draw" pathLength={1} d={`M${Math.max(1, x1 - 4)} ${y1 + dir * 6}V${y2 - dir * 16}H${x2}V${y2 - dir * 11}`} />
+                      <path className="ami-versus__tip" d={`M${x2 - 3} ${y2 - dir * 11}h6L${x2} ${y2 - dir * 6}z`} />
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
             <div className="ami-versus__lines" aria-hidden="true">
               {late > 499 && <i data-late="" style={box(planned, expected)} />}
               <i data-line="plan" style={{ left: pct(planned) }} />
@@ -338,7 +440,7 @@ export function PlanVsActual({ steps, now = 0, task, formatTime = stamp, title =
           </div>
           <footer className="ami-versus__foot" aria-hidden="true">
             {chosen ? (
-              <><b>{chosen.step.title}</b><span>{chosen.deps.length ? `Waits for ${titles(chosen.deps)}` : "Waits for nothing"}</span>{after(chosen.step.id).length > 0 && <span>Holds up {titles(after(chosen.step.id))}</span>}</>
+              <><b key={chosen.step.id} className="ami-swap">{chosen.step.title}</b><span>{chosen.deps.length ? `Waits for ${titles(chosen.deps)}` : "Waits for nothing"}</span>{after(chosen.step.id).length > 0 && <span>Holds up {titles(after(chosen.step.id))}</span>}</>
             ) : (
               <><span data-key="plan">Planned</span><span data-key="bar">Actual</span><span data-key="over">Over plan</span><span data-key="next">Expected</span></>
             )}
@@ -358,10 +460,10 @@ const css = `
 .ami-versus b[data-late], .ami-versus__nums [data-late] { color: var(--warn); }
 .ami-versus__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-versus__axis > div { position: absolute; inset: 0 var(--end) 0 var(--left); }
-.ami-versus__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-versus__axis span { transition: left 320ms var(--ease); position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-versus__grid { position: absolute; inset: 0; pointer-events: none; }
-.ami-versus__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-versus__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-versus__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
+.ami-versus__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-versus__body { position: relative; }
 .ami-versus li { display: grid; grid-template-columns: calc(var(--left) - var(--nums)) var(--nums) minmax(0, 1fr); align-items: center; height: 36px; padding-right: var(--end); }
 .ami-versus li:is([data-on], [data-near]) { background: var(--bg); }
@@ -398,4 +500,12 @@ const css = `
 .ami-versus[data-narrow] .ami-versus__lines { display: none; }
 .ami-versus[data-narrow] .ami-versus__finish { margin-left: 0; }
 .ami-versus[data-narrow] .ami-versus__foot { min-height: 62px; align-content: center; }
+.ami-versus__bar[data-live] { transition: left 320ms var(--ease), width 250ms linear; }
+.ami-versus__bar[data-live]:last-child { overflow: hidden; }
+.ami-versus__bar[data-live]:last-child::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.6; animation: ami-sheen 1.6s ease-in-out infinite; }
+.ami-versus__links { position: absolute; z-index: 1; top: 0; left: var(--left); overflow: visible; pointer-events: none; fill: none; stroke: var(--ink); }
+.ami-versus__links .ami-draw { animation-duration: 420ms; }
+.ami-versus__links .ami-versus__tip { fill: var(--ink); stroke: none; animation: ami-versus-tip 160ms 300ms backwards; }
+@keyframes ami-versus-tip { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ami-versus__bar[data-live]::after { content: none !important; } }
 `;

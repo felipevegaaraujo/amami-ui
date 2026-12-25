@@ -52,7 +52,7 @@ export type CostWaterfallProps = {
   className?: string;
 };
 
-/* amami:shared core duration controlled width series panel */
+/* amami:shared core duration controlled width count money series panel motion seen roll morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -160,6 +160,23 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   return width;
 }
 
+/** 950, 12.4k, 1.2M */
+function formatCount(n: number) {
+  const safe = Number.isFinite(n) ? n : 0;
+  const size = Math.abs(safe);
+  if (size < 1000) return `${Math.round(safe)}`;
+  const [by, unit] = size < 999_500 ? [1000, "k"] : size < 999_500_000 ? [1e6, "M"] : [1e9, "B"];
+  const value = safe / by;
+  return `${Math.abs(value) < 99.95 ? +value.toFixed(1) : Math.round(value)}${unit}`;
+}
+
+/** $0.042, $1.20, $1,280 */
+function formatMoney(n: number, currency = "$") {
+  const size = Math.abs(Number.isFinite(n) ? n : 0);
+  const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
+  return `${n < 0 ? "-" : ""}${currency}${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
 // Six colours for telling things apart (agents, models, series). Fixed order, checked for
 // colour-blind separation in both themes. Fills and lines only: text stays in --ink or --muted.
 const seriesCss = `
@@ -199,11 +216,113 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const KINDS: Record<CostStepKind, string> = { agent: "Sub-agent", llm: "Model call", tool: "Tool call" };
 const TEXTS: Record<CostStepKind, [string, string]> = { agent: ["Task", "Result"], llm: ["Prompt", "Response"], tool: ["Input", "Output"] };
 const STATES: Record<CostStepStatus, string> = { running: "Live", done: "Done", failed: "Failed" };
+const money = (n: number) => formatMoney(n);
 const num = (n?: number) => (Number.isFinite(n) ? n! : 0);
 const tokensOf = (s: CostStep) => Math.max(0, num(s.tokensIn)) + Math.max(0, num(s.tokensOut));
 
@@ -219,29 +338,22 @@ function scale(low: number, high: number, most: number) {
   return { step, from: first * step, to: last * step, ticks: Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step) };
 }
 
-/** $0.042, $1.20, $1,280 */
-function formatMoney(n: number) {
-  const size = Math.abs(Number.isFinite(n) ? n : 0);
-  const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
-  return `${n < 0 ? "-" : ""}$${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
-}
-/** 950, 12.4k, 1.2M */
-const formatCount = (n: number) => (n < 1000 ? `${Math.round(n)}` : n < 999_500 ? `${+(n / 1000).toFixed(n < 99_950 ? 1 : 0)}k` : `${+(n / 1e6).toFixed(1)}M`);
-
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-cost__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
 
 export function CostWaterfall({
   steps, task, status, mode, defaultMode = "cost", onModeChange, collapsed, defaultCollapsed = [], onCollapsedChange,
-  openId, defaultOpenId = null, onOpenChange, maxHeight, formatCost = formatMoney, title = "Run cost", className,
+  openId, defaultOpenId = null, onOpenChange, maxHeight, formatCost = money, title = "Run cost", className,
 }: CostWaterfallProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
   const nodes = React.useRef(new Map<string, HTMLDivElement>());
+  useSeen(root);
+  useMorph(root);
   const width = useWidth(root) || 720;
   const narrow = width < 560;
   const [measure, setMeasure] = useControlled(mode, defaultMode, onModeChange);
@@ -277,7 +389,7 @@ export function CostWaterfall({
   const show = (n: number) => (measure === "cost" ? formatCost(n) : formatCount(n));
   const axis = scale(low, high || (measure === "cost" ? 0.01 : 100), narrow ? 3 : 5);
   const places = axis.step >= 1 ? 0 : Math.max(2, -Math.floor(Math.log10(axis.step) + 1e-9)) + (/^2\.5/.test((axis.step / 10 ** Math.floor(Math.log10(axis.step) + 1e-9)).toFixed(1)) && axis.step < 0.1 ? 1 : 0);
-  const label = (n: number) => (measure === "cost" && formatCost === formatMoney ? `${n < 0 ? "-" : ""}$${n ? Math.abs(n).toFixed(places) : 0}` : show(n));
+  const label = (n: number) => (measure === "cost" && formatCost === money ? `${n < 0 ? "-" : ""}$${n ? Math.abs(n).toFixed(places) : 0}` : show(n));
   const pct = (n: number) => `${((n - axis.from) / (axis.to - axis.from)) * 100}%`;
   const span = (a: number, b: number) => ({ left: pct(Math.min(a, b)), width: `max(2px, ${(Math.abs(b - a) / (axis.to - axis.from)) * 100}%)` });
   const marks = axis.ticks.map(pct);
@@ -323,15 +435,16 @@ export function CostWaterfall({
   return (
     <section ref={root} className={cx("ami ami-panel ami-cost", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-cost-1" precedence="ami">{css}</style>
+      <style href="ami-cost-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {task && <span className="ami-cost__task" title={task}>{task}</span>}
         <div className="ami-head__end">
           <span role="status" data-status={state}>{STATES[state]}</span>
-          <b className="ami-cost__sum">{show(total)}{measure === "tokens" && " tokens"}</b>
+          <b className="ami-cost__sum"><Roll text={show(total)} />{measure === "tokens" && " tokens"}</b>
           <div role="group" aria-label="Measure" className="ami-seg">
             {(["cost", "tokens"] as const).map((m) => (
               <button key={m} type="button" aria-pressed={measure === m} onClick={() => setMeasure(m)}>{m === "cost" ? "Cost" : "Tokens"}</button>
@@ -356,7 +469,7 @@ export function CostWaterfall({
                     key={step.id} role="treeitem" aria-level={level} aria-expanded={branch ? !isFolded : undefined}
                     aria-selected={open === step.id} tabIndex={entry === step.id ? 0 : -1}
                     ref={(n) => { if (n) nodes.current.set(step.id, n); else nodes.current.delete(step.id); }}
-                    className="ami-cost__row" data-kind={step.kind} data-status={step.status}
+                    className="ami-cost__row ami-in" data-kind={step.kind} data-status={step.status} style={{ "--i": Math.min(i, 12) } as React.CSSProperties}
                     onFocus={() => setActive(step.id)} onKeyDown={(e) => onKeyDown(e, row)} onClick={() => toggle(step)}
                   >
                     <div className="ami-cost__name" style={{ paddingLeft: (level - 1) * 14 }}>
@@ -369,13 +482,13 @@ export function CostWaterfall({
                       {(step.detail ?? step.model) && <span className="ami-cost__more">{step.detail ?? step.model}</span>}
                     </div>
                     <div className="ami-cost__nums">
-                      <span data-credit={value < 0 || undefined}>{value ? show(value) : "–"}</span>
+                      <span data-credit={value < 0 || undefined} className={step.status === "running" ? "ami-shimmer" : undefined}>{value ? show(value) : "–"}</span>
                       <span>{step.duration !== undefined ? formatDuration(step.duration) : ""}</span>
                     </div>
                     <div className="ami-cost__lane">
-                      <Grid at={marks} />
-                      <span className="ami-cost__bar" data-credit={value < 0 || undefined} style={span(from, to)} />
-                      {(!branch || isFolded) && i < rows.length - 1 && <i className="ami-cost__link" style={{ left: pct(to) }} />}
+                      <Grid at={marks} keys={axis.ticks} />
+                      <span className="ami-cost__bar ami-grow-x" data-credit={value < 0 || undefined} style={span(from, to)} />
+                      {(!branch || isFolded) && i < rows.length - 1 && <i className="ami-cost__link ami-in" style={{ left: pct(to) }} />}
                     </div>
                   </div>
                 );
@@ -392,7 +505,7 @@ export function CostWaterfall({
         </>
       ) : <p className="ami-cost__empty">Steps show up here as the run spends money.</p>}
       {selected && (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-cost__detail" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
+        <div role="region" aria-labelledby={`${id}-open`} key={selected.id} className="ami-cost__detail ami-swap" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
           <div>
             <h4 id={`${id}-open`}>{selected.name}</h4>
             <span>{KINDS[selected.kind]}{selected.model && `, ${selected.model}`}</span>
@@ -423,10 +536,10 @@ const css = `
 .ami-cost__sum { margin-right: 4px; font-weight: 600; }
 .ami-cost__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-cost__axis > div { position: absolute; inset: 0 var(--end) 0 var(--left); }
-.ami-cost__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-cost__axis span { transition: left 320ms var(--ease); position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-cost__grid { position: absolute; inset: 0; pointer-events: none; }
-.ami-cost__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-cost__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-cost__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
+.ami-cost__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-cost__rows { overflow-y: auto; }
 .ami-cost__row { display: grid; grid-template-columns: calc(var(--left) - var(--nums)) var(--nums) minmax(0, 1fr); align-items: center; min-height: 32px; padding-right: var(--end); cursor: pointer; }
 .ami-cost__row:hover, .ami-cost__row[aria-selected="true"] { background: var(--bg); }
@@ -455,7 +568,8 @@ const css = `
 .ami-cost__bar[data-credit] { --dye: var(--good) !important; }
 /* A sub-agent holds other steps, so it is a bracket, not a block */
 .ami-cost__row[data-kind="agent"] .ami-cost__bar { height: 9px; margin-top: -4.5px; border-radius: 0; background: linear-gradient(var(--dye), var(--dye)) center / 100% 1px no-repeat; border-inline: 2px solid var(--dye); }
-.ami-cost__row[data-status="running"]:not([data-kind="agent"]) .ami-cost__bar { outline: 1px solid var(--accent); outline-offset: 2px; }
+.ami-cost__row[data-status="running"]:not([data-kind="agent"]) .ami-cost__bar { overflow: hidden; }
+.ami-cost__row[data-status="running"]:not([data-kind="agent"]) .ami-cost__bar::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.6; animation: ami-sheen 1.6s ease-in-out infinite; }
 .ami-cost__top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; width: 100%; padding: 10px 16px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--muted); text-align: left; cursor: pointer; }
 .ami-cost__top:hover { background: var(--bg); }
 .ami-cost__top:focus-visible { outline-offset: -2px; }
@@ -475,4 +589,6 @@ const css = `
 .ami-cost[data-narrow] .ami-cost__nums { padding-right: 14px; }
 .ami-cost[data-narrow] .ami-cost__lane { grid-column: 1 / -1; height: 22px; margin: 0 28px; }
 .ami-cost[data-narrow] .ami-cost__link { display: none; }
+.ami-cost__bar[data-credit] { transform-origin: right; }
+@media (prefers-reduced-motion: reduce) { .ami-cost__row[data-status="running"] .ami-cost__bar::after { content: none !important; } }
 `;

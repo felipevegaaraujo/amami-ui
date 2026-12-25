@@ -99,7 +99,7 @@ describe("AgentFlameGraph", () => {
     expect(block(/^Lead/).getAttribute("aria-label")).toBe("Lead, Agent, done, 1m 40s, 40 tokens");
     await userEvent.click(screen.getByRole("radio", { name: "Tokens" }));
     expect(block(/^Bo/).style.top).toBe(block(/^Ann/).style.top);
-    expect(parseFloat(block(/^Bo/).style.left)).toBeCloseTo((720 - 56) / 4);
+    expect(parseFloat(block(/^Bo/).style.left)).toBeCloseTo(25);
   });
   it("zooms with Enter and Escape and retries with R", async () => {
     const onRetry = vi.fn();
@@ -132,7 +132,7 @@ describe("CostWaterfall", () => {
   const bar = (name: RegExp) => screen.getByRole("treeitem", { name }).querySelector<HTMLElement>(".ami-cost__bar")!.style;
   it("starts each bar where the last ended, and steps back for a credit", () => {
     render(<CostWaterfall steps={steps} />);
-    expect(screen.getByText("$0.20", { selector: ".ami-cost__sum" })).toBeTruthy();
+    expect(screen.getByText("$0.20", { selector: ".ami-cost__sum *" })).toBeTruthy();
     expect(parseFloat(bar(/^Search/).left)).toBeCloseTo(25);
     expect(parseFloat(bar(/^Credit/).left)).toBeCloseTo(50);
     expect(screen.getByRole("status").textContent).toBe("Live");
@@ -246,7 +246,7 @@ describe("PlanVsActual", () => {
   it("pushes the finish when a step runs over", () => {
     const { rerender } = render(<PlanVsActual steps={steps} now={20_000} />);
     expect(screen.getByText("5s behind")).toBeTruthy();
-    expect(screen.getByText("Finishes 0:40")).toBeTruthy();
+    expect(screen.getByText("0:40", { selector: ".ami-roll *" })).toBeTruthy();
     expect(screen.getAllByRole("listitem")[2].textContent).toContain("expected to start at 0:35, planned 0:05, waits for Build");
     rerender(<PlanVsActual steps={steps} now={45_000} />);
     expect(screen.getByText("15s behind")).toBeTruthy();

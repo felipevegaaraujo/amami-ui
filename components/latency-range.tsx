@@ -30,7 +30,7 @@ export type LatencyRangeProps = {
   className?: string;
 };
 
-/* amami:shared core width panel */
+/* amami:shared core width panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -148,6 +148,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const TALL = 148;
@@ -167,6 +247,7 @@ export function LatencyRange({
 }: LatencyRangeProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const width = useWidth(root) || 480;
   const [picked, setPicked] = React.useState<string | null>(null);
 
@@ -210,8 +291,9 @@ export function LatencyRange({
   return (
     <section ref={root} className={cx("ami ami-panel ami-latency", className)} aria-label={title}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-latency-1" precedence="ami">{css}</style>
+      <style href="ami-latency-2" precedence="ami">{css}</style>
       <header className="ami-head">
         {icon && <span aria-hidden="true">{icon}</span>}
         <h3>{title}</h3>
@@ -220,11 +302,11 @@ export function LatencyRange({
       {point ? (
         <>
           <div className="ami-latency__now">
-            <p><b>{formatMs(point.p95)}</b> <span>p95 {at < 0 || at === now ? "now" : `at ${hour(point.label)}`}</span></p>
+            <p><b><Roll text={formatMs(point.p95)} /></b> <span>p95 {at < 0 || at === now ? "now" : `at ${hour(point.label)}`}</span></p>
             <p>
               <span>{formatMs(point.p50)} typical</span>
               {point.runs !== undefined && <span>{point.runs.toLocaleString("en")} runs</span>}
-              {limit !== undefined && (over(point) ? <span data-over="">{formatMs(point.p95 - limit)} above target</span> : <span>Under target</span>)}
+              {limit !== undefined && (over(point) ? <span key="over" className="ami-swap" data-over="">{formatMs(point.p95 - limit)} above target</span> : <span key="under" className="ami-swap">Under target</span>)}
             </p>
           </div>
           <div className="ami-latency__chart">
@@ -241,17 +323,16 @@ export function LatencyRange({
                 {limit !== undefined && <i className="ami-latency__target" style={{ top: y(limit) }} />}
                 {good.map((p, i) => {
                   const split = over(p) ? Math.max(p.p50, limit!) : p.p95;
-                  const x = (i + 0.5) * slot;
                   const cut = p.p95 > range;
                   return (
-                    <span key={p.label} className="ami-latency__bar" data-now={i === now || undefined} data-on={i === at || undefined} style={{ left: x - bar / 2, width: bar }}>
+                    <span key={p.label} className="ami-latency__bar ami-grow-y" data-now={i === now || undefined} data-on={i === at || undefined} style={{ left: `${((i + 0.5) / good.length) * 100}%`, marginLeft: -bar / 2, width: bar, transformOrigin: `center ${(y(p.p50) + y(p.p95)) / 2}px`, "--i": i } as React.CSSProperties}>
                       {split > p.p50 && <i style={{ top: y(split), height: Math.max(2, y(p.p50) - y(split)) }} />}
                       {(over(p) || p.p50 === p.p95) && <i data-over={over(p) || undefined} style={{ top: y(p.p95) + (cut ? 4 : 0), height: Math.max(2, y(split) - y(p.p95) - (cut ? 4 : 0)) }} />}
                       {cut && <i data-over="" style={{ top: -2, height: 3 }} />}
                     </span>
                   );
                 })}
-                {good.map((p, i) => (now - i) % every === 0 && <span key={p.label} className="ami-latency__x" style={{ left: (i + 0.5) * slot }}>{p.label}</span>)}
+                {good.map((p, i) => (now - i) % every === 0 && <span key={p.label} className="ami-latency__x" style={{ left: `${((i + 0.5) / good.length) * 100}%` }}>{p.label}</span>)}
               </div>
             </div>
           </div>
@@ -279,14 +360,17 @@ const css = `
 .ami-latency__plot { position: relative; height: ${TALL + 26}px; border-radius: 4px; touch-action: pan-y; }
 .ami-latency__line, .ami-latency__target { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .ami-latency__target { border-top: 1px dashed var(--warn); }
+.ami-latency__scale span { transition: top 320ms var(--ease); }
+.ami-latency__line, .ami-latency__target { transition: top 320ms var(--ease); }
 .ami-latency__bar { position: absolute; top: 0; height: ${TALL}px; --dye: var(--strong); transition: left 320ms var(--ease); }
 .ami-latency__bar[data-now] { --dye: var(--accent); }
 .ami-latency__bar[data-on]:not([data-now]) { --dye: var(--ink); }
-.ami-latency__bar i { position: absolute; left: 0; right: 0; border-radius: 1px; background: var(--dye); transition: top 320ms var(--ease), height 320ms var(--ease); }
+.ami-latency__bar i { position: absolute; left: 0; right: 0; border-radius: 1px; background: var(--dye); transition: top 320ms var(--ease), height 320ms var(--ease), background-color 160ms; }
 .ami-latency__bar i[data-over] { background: var(--warn); }
 .ami-latency__bar i[data-over]:first-child { border-radius: 1px; }
-.ami-latency__bars[data-picked] .ami-latency__bar:not([data-on]) i[data-over] { background: color-mix(in srgb, var(--warn) 45%, var(--surface)); }
-.ami-latency__x { position: absolute; top: ${TALL + 7}px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-latency__bars[data-picked] .ami-latency__bar:not([data-on]) i[data-over] { background: color-mix(in srgb, var(--warn) 35%, var(--surface)); }
+.ami-latency__bars[data-picked] .ami-latency__bar:not([data-on]) { --dye: color-mix(in srgb, var(--strong) 45%, var(--surface)); }
+.ami-latency__x { transition: left 320ms var(--ease); position: absolute; top: ${TALL + 7}px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-latency__foot { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 10px 16px 14px; color: var(--muted); font-size: 12px; }
 .ami-latency__foot span::before { content: ""; display: inline-block; width: 5px; height: 11px; margin-right: 7px; border-radius: 1px; background: var(--strong); vertical-align: -1px; }
 .ami-latency__foot [data-key="now"]::before { background: var(--accent); }

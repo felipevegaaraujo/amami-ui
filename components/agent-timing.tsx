@@ -37,7 +37,7 @@ export type AgentTimingProps = {
   className?: string;
 };
 
-/* amami:shared core duration width panel */
+/* amami:shared core duration width panel motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -164,6 +164,57 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
 /* amami:end */
 
 const STATES: Record<TimingState, string> = { thinking: "Thinking", tool: "Tool call", waiting: "Waiting" };
@@ -183,9 +234,9 @@ const tick = (ms: number) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
 };
 
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-timing__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -202,6 +253,7 @@ export function AgentTiming({
   const [entry, setEntry] = React.useState<string | null>(null);
   const [focused, setFocused] = React.useState<string | null>(null);
   const [hovered, setHovered] = React.useState<string | null>(null);
+  useSeen(root);
   const width = useWidth(root) || 720;
   const narrow = width < 560;
   const plot = Math.max(60, width - (narrow ? 56 : 194));
@@ -262,8 +314,9 @@ export function AgentTiming({
   return (
     <section ref={root} className={cx("ami ami-panel ami-timing", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-timing-1" precedence="ami">{css}</style>
+      <style href="ami-timing-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         <span role="status" data-waiting={!!waiting || undefined}>
@@ -285,9 +338,9 @@ export function AgentTiming({
                 const at = x(h.at);
                 const end = floor(b);
                 return (
-                  <g key={h.id ?? i}>
-                    <path d={`M${at} ${floor(a)}V${end}`} />
-                    <path data-head="" d={`M${at - 3.5} ${end - down * 6}L${at} ${end}L${at + 3.5} ${end - down * 6}z`} />
+                  <g key={h.id ?? i} style={{ "--i": Math.round((at / plot) * 10) } as React.CSSProperties}>
+                    <path className="ami-draw" pathLength={1} d={`M${at} ${floor(a)}V${end}`} />
+                    <path data-head="" className="ami-timing__land" d={`M${at - 3.5} ${end - down * 6}L${at} ${end}L${at + 3.5} ${end - down * 6}z`} />
                     <circle cx={at} cy={floor(a)} r="2.5" />
                   </g>
                 );
@@ -299,18 +352,18 @@ export function AgentTiming({
                 <div key={who.id} className="ami-timing__row" role="group" aria-label={who.name}>
                   <div className="ami-timing__name">
                     <b title={who.name}>{who.name}</b>
-                    <span data-state={current?.state}>{current ? STATES[current.state] : now === undefined || who.kind === "person" ? "" : "Idle"}</span>
+                    <span data-state={current?.state} key={current?.key ?? "idle"} className="ami-swap">{current ? STATES[current.state] : now === undefined || who.kind === "person" ? "" : "Idle"}</span>
                   </div>
                   <div className="ami-timing__track">
-                    <Grid at={ticks.map((t) => `${(t / range) * 100}%`)} now={now === undefined ? undefined : `${x(time) / plot * 100}%`} />
-                    <i className="ami-timing__floor" style={{ width: x(time) }} />
+                    <Grid keys={ticks} at={ticks.map((t) => `${(t / range) * 100}%`)} now={now === undefined ? undefined : `${x(time) / plot * 100}%`} />
+                    <i className="ami-timing__floor" style={{ width: `${(x(time) / plot) * 100}%` }} />
                     {steps.map((s) => {
                       const w = Math.max(3, x(s.to) - x(s.from) + 1);
                       return (
                         <button
                           key={s.key} type="button" className="ami-timing__step" data-state={s.state} data-live={s.live || undefined}
                           ref={(n) => { if (n) nodes.current.set(s.key, n); else nodes.current.delete(s.key); }}
-                          style={{ left: x(s.from), width: w, top: LEVEL[s.state], height: FLOOR - LEVEL[s.state] }}
+                          style={{ left: `${(x(s.from) / plot) * 100}%`, width: `max(3px, calc(${((x(s.to) - x(s.from)) / plot) * 100}% + 1px))`, top: LEVEL[s.state], height: FLOOR - LEVEL[s.state], "--i": Math.round((x(s.from) / plot) * 10) } as React.CSSProperties}
                           tabIndex={stop === s.key ? 0 : -1} aria-label={words(s)}
                           onFocus={() => { setEntry(s.key); setFocused(s.key); }} onBlur={() => setFocused(null)}
                           onPointerEnter={() => setHovered(s.key)} onPointerLeave={() => setHovered(null)}
@@ -328,7 +381,7 @@ export function AgentTiming({
           <footer className="ami-timing__foot" aria-hidden="true">
             {shown ? (
               <>
-                <b>{shown.label ?? STATES[shown.state]}</b>
+                <b key={shown.key} className="ami-swap">{shown.label ?? STATES[shown.state]}</b>
                 <span>{nameOf(shown.who)}</span><span>{STATES[shown.state]}</span>
                 <span>From {stamp(shown.from)}, {formatDuration((shown.to - shown.from) * 1000)}{shown.live && " so far"}</span>
               </>
@@ -352,10 +405,10 @@ const css = `
 .ami-timing .ami-timing__clock { margin-left: auto; padding-right: 6px; color: var(--ink); }
 .ami-timing__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-timing__axis > div { position: absolute; inset: 0 var(--end) 0 var(--left); }
-.ami-timing__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-timing__axis span { transition: left 320ms var(--ease); position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-timing__grid { position: absolute; inset: 0; pointer-events: none; }
-.ami-timing__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-timing__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-timing__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
+.ami-timing__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-timing__body { position: relative; padding-bottom: 6px; }
 .ami-timing__row { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); padding-right: var(--end); }
 .ami-timing__name { align-self: end; padding: 0 12px 2px 16px; line-height: 18px; white-space: nowrap; }
@@ -364,8 +417,8 @@ const css = `
 .ami-timing__name span { min-height: 18px; color: var(--muted); font-size: 12px; }
 .ami-timing__name [data-state="waiting"] { color: var(--warn); }
 .ami-timing__track { position: relative; height: ${ROW}px; }
-.ami-timing__floor { position: absolute; left: 0; top: ${FLOOR - 1}px; border-top: 1px solid var(--strong); }
-.ami-timing__step { position: absolute; z-index: 1; display: flex; padding: 0 0 0 5px; border: solid var(--ink); border-width: 1.5px 1px 0; border-radius: 0; background: var(--fill); font-size: 12px; line-height: 17px; text-align: left; white-space: nowrap; cursor: default; }
+.ami-timing__floor { transition: width 250ms linear; position: absolute; left: 0; top: ${FLOOR - 1}px; border-top: 1px solid var(--strong); }
+.ami-timing__step { animation: ami-timing-rise 420ms var(--ease) calc(var(--i, 0) * 70ms) backwards; position: absolute; z-index: 1; display: flex; padding: 0 0 0 5px; border: solid var(--ink); border-width: 1.5px 1px 0; border-radius: 0; background: var(--fill); font-size: 12px; line-height: 17px; text-align: left; white-space: nowrap; cursor: default; }
 .ami-timing__step > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ami-timing__step:hover { background: color-mix(in srgb, var(--ink) 14%, var(--surface)); }
 .ami-timing__step[data-live] { border-color: var(--accent); border-right-style: dashed; background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
@@ -383,4 +436,14 @@ const css = `
 .ami-timing[data-narrow] .ami-timing__name { display: flex; align-items: end; justify-content: space-between; gap: 10px; height: 24px; margin: 0 -14px; padding: 0; }
 .ami-timing[data-narrow] .ami-timing__name > * { position: relative; background: var(--surface); }
 .ami-timing[data-narrow] .ami-timing__foot { min-height: 62px; align-content: center; }
+/* A step glides up from the line to its level */
+[data-unseen] :is(.ami-timing__step, .ami-timing__land) { animation-play-state: paused; }
+.ami-timing__step > span { overflow: clip; }
+.ami-timing__step[data-live] { transition: width 250ms linear; }
+.ami-timing__step[data-live]::after { content: ""; position: absolute; top: -4px; right: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: ami-timing-ping 1.6s ease-out infinite; --ping: var(--accent); }
+.ami-timing__step[data-live][data-state="waiting"]::after { background: var(--warn); --ping: var(--warn); }
+.ami-timing__land { animation: ami-timing-land 200ms calc(var(--i, 0) * 70ms + 500ms) backwards; }
+@keyframes ami-timing-rise { from { top: ${FLOOR}px; height: 0; border-top-color: transparent; color: transparent; } }
+@keyframes ami-timing-land { from { opacity: 0; } }
+@keyframes ami-timing-ping { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ping) 50%, transparent); } 70%, to { box-shadow: 0 0 0 6px transparent; } }
 `;

@@ -46,7 +46,7 @@ export type AgentLanesProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration width panel */
+/* amami:shared core mark clock duration width panel face motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -226,6 +226,93 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const WORDS: Record<LaneStatus, string> = { done: "Done", running: "Running", waiting: "Needs you", failed: "Failed" };
@@ -262,6 +349,8 @@ export function AgentLanes({
   const [openId, setOpenId] = React.useState<string | null>(null);
   // Answers given here without a handler, dropped once the task's own status changes
   const [moves, setMoves] = React.useState<Record<string, { status: LaneStatus; end?: number }>>({});
+  useSeen(root);
+  useMorph(root);
   const width = useWidth(root) || 720;
   const clock = useClock(now === undefined);
   const time = now ?? clock;
@@ -325,8 +414,9 @@ export function AgentLanes({
   return (
     <section ref={root} className={cx("ami ami-panel ami-lanes", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-lanes-1" precedence="ami">{css}</style>
+      <style href="ami-lanes-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         <span role="status">{need} {need === 1 ? "needs" : "need"} you, {running} running</span>
@@ -340,9 +430,9 @@ export function AgentLanes({
             {lanes.map(({ agent, placed, height, state }) => (
               <div key={agent.id} className="ami-lanes__lane">
                 <div className="ami-lanes__name">
-                  <span className="ami-lanes__face" aria-hidden="true">{agent.avatar ?? agent.name.trim().charAt(0).toUpperCase()}</span>
+                  <Face name={agent.name} logo={agent.avatar} />
                   <b title={agent.name}>{agent.name}</b>
-                  <span className="ami-lanes__state" data-state={state}>
+                  <span className="ami-lanes__state" data-state={state} key={state}>
                     {state === "waiting" ? "Needs you" : state === "running" ? agent.model ?? "Working" : "Idle"}
                   </span>
                 </div>
@@ -352,9 +442,9 @@ export function AgentLanes({
                     {placed.map(({ task, x: left, w, row }) => (
                       <li key={task.id}>
                         <button
-                          type="button" className="ami-lanes__block" data-status={task.status} data-small={w <= 58 || undefined} title={task.title}
+                          type="button" className="ami-lanes__block ami-wipe" data-status={task.status} data-cut={task.start < from || undefined} data-small={w <= 58 || undefined} title={task.title}
                           ref={(n) => { if (n) blocks.current.set(task.id, n); else blocks.current.delete(task.id); }}
-                          style={{ left, width: w, top: 11 + row * 30 }} suppressHydrationWarning
+                          style={{ left, width: w, top: 11 + row * 30, "--i": Math.round((left / plot) * 8) } as React.CSSProperties} suppressHydrationWarning
                           aria-label={`${agent.name}, ${task.title}, ${WORDS[task.status]}, ${formatDuration(endOf(task) - task.start)}`}
                           aria-expanded={openId === task.id} aria-controls={openId === task.id ? `${id}-open` : undefined}
                           onClick={() => setOpenId(openId === task.id ? null : task.id)}
@@ -362,7 +452,7 @@ export function AgentLanes({
                         >
                           {w > 17 && task.status !== "done" && <Mark state={task.status} />}
                           {w > 150 && task.tools?.slice(0, 3).map((tool, i) => <span key={i} className="ami-lanes__tool">{tool}</span>)}
-                          {w > 58 && <span>{task.title}</span>}
+                          {w > 58 && <span className={task.status === "running" ? "ami-shimmer" : undefined}>{task.title}</span>}
                         </button>
                       </li>
                     ))}
@@ -378,9 +468,10 @@ export function AgentLanes({
                 const x1 = a.x + a.w;
                 const bend = Math.min(40, Math.max(14, Math.abs(b.x - x1) / 2));
                 return (
-                  <g key={t.id}>
-                    <path d={`M${x1} ${a.y}C${x1 + bend} ${a.y} ${b.x - bend} ${b.y} ${b.x} ${b.y}`} />
-                    <circle cx={b.x} cy={b.y} r="2.5" />
+                  <g key={t.id} style={{ "--i": Math.round((x1 / plot) * 10) + 3 } as React.CSSProperties}>
+                    <path className="ami-draw" pathLength={1} d={`M${x1} ${a.y}C${x1 + bend} ${a.y} ${b.x - bend} ${b.y} ${b.x} ${b.y}`} />
+                    {shown.some((s) => s.id === t.handoffTo && s.status === "running") && <path className="ami-lanes__flow" pathLength={1} d={`M${x1} ${a.y}C${x1 + bend} ${a.y} ${b.x - bend} ${b.y} ${b.x} ${b.y}`} />}
+                    <circle className="ami-in" cx={b.x} cy={b.y} r="2.5" />
                   </g>
                 );
               })}
@@ -390,7 +481,7 @@ export function AgentLanes({
       ) : <p className="ami-lanes__empty">Agents get a lane here when they start working.</p>}
       {opened && (
         <div
-          id={`${id}-open`} role="group" aria-labelledby={`${id}-title`} className="ami-lanes__detail"
+          id={`${id}-open`} role="group" aria-labelledby={`${id}-title`} className="ami-lanes__detail ami-swap" key={opened.id}
           onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}
         >
           <div className="ami-lanes__top">
@@ -429,10 +520,9 @@ const css = `
 .ami-lanes__body { position: relative; }
 .ami-lanes__lane { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); padding-right: var(--end); }
 .ami-lanes__lane + .ami-lanes__lane { box-shadow: 0 -1px var(--line); }
-.ami-lanes__name { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-content: center; gap: 0 10px; padding: 0 12px 0 16px; line-height: 18px; white-space: nowrap; }
+.ami-lanes__name { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-content: center; gap: 0 10px; padding: 0 12px 0 16px; line-height: 18px; white-space: nowrap; }
 .ami-lanes__name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.ami-lanes__face { grid-row: span 2; align-self: center; display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 50%; background: var(--bg); font-size: 12px; font-weight: 500; overflow: hidden; }
-.ami-lanes__face > :is(svg, img) { width: 14px; height: 14px; }
+.ami-lanes__name .ami-face { grid-row: span 2; align-self: center; }
 .ami-lanes__state { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .ami-lanes__state[data-state="waiting"] { color: var(--warn); }
 .ami-lanes__track { position: relative; min-width: 0; }
@@ -456,6 +546,13 @@ const css = `
 .ami-lanes__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .ami-lanes[data-narrow] .ami-lanes__lane { grid-template-columns: minmax(0, 1fr); padding: 0 var(--end); }
 .ami-lanes[data-narrow] .ami-lanes__name { display: flex; align-items: end; gap: 8px; height: 26px; margin: 0 -14px; padding: 0; }
-.ami-lanes[data-narrow] .ami-lanes__face { display: none; }
+.ami-lanes[data-narrow] .ami-face { display: none; }
 .ami-lanes[data-narrow] .ami-lanes__state { margin-left: auto; }
+/* Work older than the window slides out under a soft edge */
+.ami-lanes__block[data-cut]:not(:focus-visible) { mask-image: linear-gradient(90deg, transparent, #000 16px); }
+.ami-lanes__block[data-status="waiting"] .ami-mark { border-radius: 50%; animation: ami-lanes-ask 1.8s ease-out infinite; }
+.ami-lanes__links .ami-lanes__flow { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 0.18 1; animation: ami-lanes-flow 1.6s ease-in-out infinite; }
+@keyframes ami-lanes-ask { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 45%, transparent); } 70%, to { box-shadow: 0 0 0 5px transparent; } }
+@keyframes ami-lanes-flow { from { stroke-dashoffset: 0.18; } to { stroke-dashoffset: -1; } }
+@media (prefers-reduced-motion: reduce) { .ami-lanes__links .ami-lanes__flow { display: none; } }
 `;

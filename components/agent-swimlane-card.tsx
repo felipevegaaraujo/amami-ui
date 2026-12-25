@@ -50,7 +50,7 @@ export type AgentSwimlaneCardProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock controlled width series pick panel icon */
+/* amami:shared core mark clock controlled width series pick panel icon motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -268,6 +268,86 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const PRIORITIES: LanePriority[] = ["low", "medium", "high", "urgent"];
@@ -287,9 +367,9 @@ const tick = (ms: number) => {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
 };
 
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-card-lanes__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -324,7 +404,7 @@ function Menu({ items, title }: { items: LaneMenuItem[]; title: string }) {
     <div ref={box} className="ami-card-lanes__menu" onKeyDown={onKeyDown}>
       <button ref={button} type="button" className="ami-btn" data-kind="quiet" aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="more" /></button>
       {open && (
-        <div role="menu" aria-label={`Actions for ${title}`} className="ami-pop">
+        <div role="menu" aria-label={`Actions for ${title}`} className="ami-pop ami-pop-in">
           {items.map((m) => <button key={m.id} type="button" role="menuitem" tabIndex={-1} data-danger={m.danger || undefined} onClick={() => { close(); m.onSelect?.(); }}>{m.label}</button>)}
         </div>
       )}
@@ -340,14 +420,27 @@ export function AgentSwimlaneCard({
   const root = React.useRef<HTMLElement>(null);
   const toggle = React.useRef<HTMLButtonElement>(null);
   const [shown, setShown] = useControlled(open, defaultOpen, onOpenChange);
+  useSeen(root);
   const width = useWidth(root) || 460;
   const narrow = width < 400;
 
+  const [quiet, setQuiet] = React.useState(false);
+  React.useEffect(() => setQuiet(!!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches), []);
+
   // Counts on from the last `time` it was given
-  const clock = useClock(running, 250);
+  // Open lanes slide with the clock, so they are drawn often enough to look continuous
+  const clock = useClock(running, shown && !quiet ? 50 : 500);
   const [anchor, setAnchor] = React.useState({ time, at: clock });
   React.useEffect(() => setAnchor({ time, at: Date.now() }), [time, running]);
   const now = secs(running ? anchor.time + Math.max(0, clock - anchor.at) / 1000 : time);
+
+  // A run that starts over brings its lanes in anew instead of racing back
+  const before = React.useRef(now);
+  const [round, setRound] = React.useState(0);
+  React.useEffect(() => {
+    if (now < before.current - 1) setRound((r) => r + 1);
+    before.current = now;
+  }, [now]);
 
   const list = steps
     .filter((s) => agents.some((a) => a.id === s.agent))
@@ -387,9 +480,10 @@ export function AgentSwimlaneCard({
       }}
     >
       <Base />
+      <MotionStyle />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-card-lanes-1" precedence="ami">{css}</style>
+      <style href="ami-card-lanes-2" precedence="ami">{css}</style>
       <div className="ami-card-lanes__head">
         <button ref={toggle} type="button" className="ami-card-lanes__toggle" aria-expanded={shown} aria-controls={`${id}-lanes`} onClick={() => setShown(!shown)}>
           <span className="ami-card-lanes__icon" aria-hidden="true">{icon ?? <Icon name="branch" />}</span>
@@ -398,9 +492,9 @@ export function AgentSwimlaneCard({
             <svg viewBox="0 0 14 12" aria-hidden="true">{PRIORITIES.map((p, i) => <path key={p} data-on={i <= PRIORITIES.indexOf(priority) || undefined} d={`M${1.5 + i * 3.6} 11V${8.5 - i * 2.4}`} />)}</svg>
             <span>{priority.charAt(0).toUpperCase() + priority.slice(1)}<span className="ami-sr"> priority</span></span>
           </span>
-          <span className="ami-card-lanes__doing"><Mark state={active.length ? "running" : finished ? "done" : "queued"} /><span suppressHydrationWarning>{doing}</span></span>
+          <span className="ami-card-lanes__doing"><Mark state={active.length ? "running" : finished ? "done" : "queued"} /><span key={doing} className="ami-swap" suppressHydrationWarning>{doing}</span></span>
           <span className="ami-card-lanes__time" suppressHydrationWarning><span className="ami-sr">, runtime </span>{stamp(now)}</span>
-          <span className="ami-card-lanes__done"><i aria-hidden="true"><i style={{ width: `${share}%` }} /></i><span suppressHydrationWarning>{share}%</span></span>
+          <span className="ami-card-lanes__done"><i aria-hidden="true"><i style={{ transform: `scaleX(${share / 100})` }} /></i><span suppressHydrationWarning><Roll text={`${share}%`} /></span></span>
         </button>
         {!!menu?.length && <Menu items={menu} title={title} />}
       </div>
@@ -409,10 +503,10 @@ export function AgentSwimlaneCard({
           <div className="ami-card-lanes__axis" aria-hidden="true"><div>{ticks.map((t) => <span key={t} style={{ left: px(t) }}>{tick(t * 1000)}</span>)}</div></div>
           <div className="ami-card-lanes__lanes" aria-hidden="true">
             {agents.map((a, i) => (
-              <div key={a.id} className="ami-card-lanes__name" style={{ top: i * (ROW + head), height: narrow ? head : ROW }}><i style={{ background: a.color ?? series(i) }} /><span>{a.name}</span></div>
+              <div key={a.id} className={cx("ami-card-lanes__name", shown && "ami-in")} style={{ top: i * (ROW + head), height: narrow ? head : ROW, "--i": i * 2 } as React.CSSProperties}><i style={{ background: a.color ?? series(i) }} /><span>{a.name}</span></div>
             ))}
-            <div className="ami-card-lanes__plot" style={{ height: agents.length * (ROW + head) }}>
-              {agents.map((a, i) => <div key={a.id} className="ami-card-lanes__lane" style={{ top: i * (ROW + head) + head, height: ROW }}><Grid at={ticks.map(px)} now={px(now)} /></div>)}
+            <div key={round} className={cx("ami-card-lanes__plot", shown && "ami-swap")} style={{ height: agents.length * (ROW + head) }}>
+              {agents.map((a, i) => <div key={a.id} className="ami-card-lanes__lane" style={{ top: i * (ROW + head) + head, height: ROW }}><Grid keys={ticks} at={ticks.map(px)} now={px(now)} /></div>)}
               <svg width={plot} height={agents.length * (ROW + head)}>
                 {list.flatMap((s) => s.from.map((f) => {
                   const source = list.find((o) => o.id === f);
@@ -423,9 +517,10 @@ export function AgentSwimlaneCard({
                   const land = x2 + 5;
                   return (
                     <g key={`${f}/${s.id}`} data-passed={now >= s.start || undefined}>
-                      {y1 === y2 ? <path d={`M${x1} ${y1}H${x2}`} /> : (
+                      {y1 === y2 ? <path className={now >= s.start ? "ami-draw" : undefined} pathLength={1} d={`M${x1} ${y1}H${x2}`} /> : (
                         <>
-                          <path d={`M${x1 - 5} ${y1 + dir * 11}V${y2 - dir * 16}H${land}V${y2 - dir * 12}`} />
+                          {now >= s.start && <path className="ami-card-lanes__plan" d={`M${x1 - 5} ${y1 + dir * 11}V${y2 - dir * 16}H${land}V${y2 - dir * 12}`} />}
+                          <path key={now >= s.start ? "handed" : "ahead"} className={now >= s.start ? "ami-draw" : undefined} pathLength={1} d={`M${x1 - 5} ${y1 + dir * 11}V${y2 - dir * 16}H${land}V${y2 - dir * 12}`} />
                           <path data-head="" d={`M${land - 3} ${y2 - dir * 16}h6L${land} ${y2 - dir * 11}z`} />
                         </>
                       )}
@@ -440,10 +535,10 @@ export function AgentSwimlaneCard({
                 const i = agents.findIndex((g) => g.id === s.agent);
                 const filled = Math.min(1, Math.max(0, (x(now) - a) / Math.max(1, b - a)));
                 return (
-                  <div key={s.id} className="ami-card-lanes__bar" data-state={s.state} title={s.label} style={{ left: a, width: w, top: middle(s.agent) - 11, "--dye": agents[i].color ?? series(i) } as React.CSSProperties}>
+                  <div key={s.id} className={cx("ami-card-lanes__bar", shown && "ami-wipe")} data-state={s.state} title={s.label} style={{ left: a, width: w, top: middle(s.agent) - 11, "--i": i * 2, "--dye": agents[i].color ?? series(i) } as React.CSSProperties}>
                     <i style={{ width: `${filled * 100}%` }} />
                     {w > 90 && s.icon && <span className="ami-card-lanes__glyph">{s.icon}</span>}
-                    {w > 40 && <span>{s.label}</span>}
+                    {w > 40 && <span className={s.state === "running" ? "ami-shimmer" : undefined}>{s.label}</span>}
                   </div>
                 );
               })}
@@ -477,7 +572,7 @@ const css = `
 .ami-card-lanes__time { color: var(--muted); }
 .ami-card-lanes__done { display: inline-flex; align-items: center; gap: 8px; }
 .ami-card-lanes__done > i { width: 56px; height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }
-.ami-card-lanes__done > i > i { display: block; height: 100%; background: var(--ink); }
+.ami-card-lanes__done > i > i { transform-origin: left; transition: transform 500ms var(--ease); display: block; height: 100%; background: var(--ink); }
 .ami-card-lanes__done > span { min-width: 32px; text-align: right; }
 .ami-card-lanes__menu { position: absolute; top: 6px; right: 8px; }
 .ami-card-lanes__menu > .ami-btn { width: 32px; padding: 0; }
@@ -501,6 +596,8 @@ const css = `
 .ami-card-lanes__plot > svg { position: absolute; inset: 0; fill: none; stroke: var(--strong); }
 .ami-card-lanes__plot [data-head] { fill: var(--strong); stroke: none; }
 .ami-card-lanes__plot g[data-passed] { stroke: var(--ink); }
+.ami-card-lanes__plot g .ami-card-lanes__plan { stroke: var(--strong); }
+.ami-card-lanes__plot [data-head] { transition: fill 200ms 500ms; }
 .ami-card-lanes__plot g[data-passed] [data-head] { fill: var(--ink); }
 .ami-card-lanes__bar { position: absolute; display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 1px solid var(--strong); border-radius: 4px; background: var(--surface); font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; }
 .ami-card-lanes__bar[data-state="queued"] { border-style: dashed; color: var(--muted); }

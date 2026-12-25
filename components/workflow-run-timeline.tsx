@@ -49,7 +49,7 @@ export type WorkflowRunTimelineProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration width series panel icon */
+/* amami:shared core mark clock duration width series panel icon motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -264,6 +264,57 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
 /* amami:end */
 
 const NAMES: Record<PhaseKind, string> = { trigger: "Trigger", lookup: "Lookup", agent: "Agent", approval: "Approval", action: "Action", wait: "Wait", record: "Record" };
@@ -289,9 +340,9 @@ function ticksIn(from: number, to: number, plot: number) {
   return { step, ticks: Array.from({ length: Math.ceil((to - from) / step) + 2 }, (_, i) => nth(i)).filter((t) => t >= from && t <= to) };
 }
 
-const Grid = ({ at, now }: { at: string[]; now?: string }) => (
+const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-runs__grid" aria-hidden="true">
-    {at.map((left) => <i key={left} style={{ left }} suppressHydrationWarning />)}
+    {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}
     {now !== undefined && <i data-now="" style={{ left: now }} suppressHydrationWarning />}
   </span>
 );
@@ -313,7 +364,9 @@ export function WorkflowRunTimeline({
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
   const [openId, setOpenId] = React.useState<string | null>(null);
+  useSeen(root);
   const measured = useWidth(root);
+  const [looking, setLooking] = React.useState<string | null>(null);
   const width = measured || 720;
   const narrow = width < 620;
   const plot = Math.max(60, width - (narrow ? 56 : 274));
@@ -336,6 +389,7 @@ export function WorkflowRunTimeline({
     const end = Math.max(...run.phases.map(endOf), run.until ?? -Infinity);
     return run.phases.length && end >= begin && start <= finish ? [{ run, start, end, state: stateOf(run) }] : [];
   });
+  const near = narrow ? undefined : shown.find((r) => r.run.id === looking);
   const count = (state: State) => shown.filter((r) => r.state === state).length;
   const summary = [`${shown.length} ${shown.length === 1 ? "run" : "runs"}`, count("waiting") && `${count("waiting")} ${count("waiting") === 1 ? "needs" : "need"} you`, count("failed") && `${count("failed")} failed`, count("queued") && `${count("queued")} scheduled`].filter(Boolean).join(", ");
   const names = { ...NAMES, ...labels };
@@ -345,9 +399,10 @@ export function WorkflowRunTimeline({
   return (
     <section ref={root} className={cx("ami ami-panel ami-runs", className)} aria-label={title} data-narrow={narrow || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-runs-1" precedence="ami">{css}</style>
+      <style href="ami-runs-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         <span role="status">{summary}</span>
@@ -365,12 +420,15 @@ export function WorkflowRunTimeline({
         <div>{ticks.map((t) => <span key={t} style={{ left: pct(t) }} data-day={long && label(t) === dayOf(t) || undefined}>{label(t)}</span>)}</div>
       </div>
       {shown.length ? (
-        <ul>
-          {shown.map(({ run, start, end, state }) => {
+        <div className="ami-runs__body">
+        {near && <div className="ami-runs__shade" aria-hidden="true"><i className="ami-swap" key={near.run.id} style={stretch(near.start, near.end)} /></div>}
+        <ul data-looking={near ? "" : undefined}>
+          {shown.map(({ run, start, end, state }, index) => {
             const open = openId === run.id;
             const last = Math.max(...run.phases.map(endOf));
             return (
-              <li key={run.id} data-open={open || undefined} onKeyDown={(e) => {
+              <li key={run.id} className="ami-in" style={{ "--i": Math.min(index, 8) } as React.CSSProperties} data-on={looking === run.id || undefined} data-open={open || undefined}
+                onPointerEnter={() => setLooking(run.id)} onPointerLeave={() => setLooking(null)} onFocus={() => setLooking(run.id)} onBlur={() => setLooking(null)} onKeyDown={(e) => {
                 if (e.key !== "Escape" || !open) return;
                 e.preventDefault();
                 setOpenId(null);
@@ -380,16 +438,17 @@ export function WorkflowRunTimeline({
                   <span className="ami-runs__name">
                     <Mark state={state} />
                     <b title={run.label}>{run.label}</b>
-                    <span className="ami-runs__state" data-state={state}>{WORDS[state]}</span>
+                    <span className="ami-runs__state ami-swap" key={state} data-state={state}>{WORDS[state]}</span>
                     {run.subject && <span className="ami-runs__subject" title={run.subject}>{run.subject}</span>}
                   </span>
                   <span className="ami-sr" suppressHydrationWarning>, {when(start)} to {state === "running" || state === "waiting" ? "now" : when(end)}</span>
                   <span className="ami-runs__track" aria-hidden="true">
-                    <Grid at={ticks.map(pct)} now={live ? pct(time) : undefined} />
+                    <Grid keys={ticks} at={ticks.map(pct)} now={live ? pct(time) : undefined} />
                     {run.until !== undefined && run.until > last && <i className="ami-runs__until" style={stretch(last, run.until)} suppressHydrationWarning />}
-                    {run.phases.filter((p) => endOf(p) >= begin && p.start <= finish).map((p) => (
-                      <i key={p.id} className="ami-runs__phase" data-kind={p.kind} data-status={p.status ?? (isOpen(p) ? "running" : "done")} data-planned={run.scheduled || undefined} style={stretch(p.start, endOf(p))} suppressHydrationWarning />
+                    {run.phases.filter((p) => endOf(p) >= begin && p.start <= finish).map((p, i) => (
+                      <i key={p.id} className="ami-runs__phase ami-grow-x" data-kind={p.kind} data-status={p.status ?? (isOpen(p) ? "running" : "done")} data-planned={run.scheduled || undefined} data-live={(isOpen(p) && !run.scheduled) || undefined} style={{ ...stretch(p.start, endOf(p)), "--i": i * 3 + index } as React.CSSProperties} suppressHydrationWarning />
                     ))}
+                    {live && !run.scheduled && run.phases.some(isOpen) && <i className="ami-runs__head" data-state={state} style={{ left: pct(time) }} suppressHydrationWarning />}
                   </span>
                 </button>
                 <div id={`${id}-${run.id}`} className="ami-fold" data-open={open || undefined}>
@@ -413,6 +472,7 @@ export function WorkflowRunTimeline({
             );
           })}
         </ul>
+        </div>
       ) : <p className="ami-runs__empty">No runs in this range.</p>}
       {used.length > 0 && (
         <footer className="ami-runs__legend">
@@ -431,13 +491,14 @@ const css = `
 .ami-runs__range .ami-btn { width: 32px; padding: 0; }
 .ami-runs__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-runs__axis > div { position: absolute; inset: 0 var(--end) 0 var(--left); }
-.ami-runs__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.ami-runs__axis span { transition: left 320ms var(--ease); position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ami-runs__grid { position: absolute; inset: 0; pointer-events: none; }
-.ami-runs__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.ami-runs__grid i[data-now] { border-left: 1px dashed var(--accent); }
+.ami-runs__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
+.ami-runs__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-runs__axis span[data-day] { color: var(--ink); font-weight: 500; }
-.ami-runs > ul > li + li { border-top: 1px solid var(--line); }
-.ami-runs__row { display: grid; grid-template-columns: var(--left) minmax(0, 1fr); width: 100%; min-height: 50px; padding: 0 var(--end) 0 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.ami-runs__body { position: relative; }
+.ami-runs__body > ul > li + li { border-top: 1px solid var(--line); }
+.ami-runs__row { position: relative; display: grid; grid-template-columns: var(--left) minmax(0, 1fr); width: 100%; min-height: 50px; padding: 0 var(--end) 0 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .ami-runs__row:hover, .ami-runs li[data-open] > .ami-runs__row { background: var(--bg); }
 .ami-runs__row:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .ami-runs__name { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 0 10px; min-width: 0; padding: 6px 16px; line-height: 19px; white-space: nowrap; }
@@ -481,4 +542,18 @@ const css = `
 .ami-runs[data-narrow] .ami-runs__detail li > i { margin-top: 4px; }
 .ami-runs[data-narrow] .ami-runs__note { display: block; margin: 0; }
 .ami-runs[data-narrow] .ami-runs__when:last-child { grid-column: 3; }
+.ami-runs__track .ami-runs__phase, .ami-runs__until { transition: left 320ms var(--ease), width 320ms var(--ease); }
+.ami-runs__track .ami-runs__phase[data-live] { transition: left 250ms linear, width 250ms linear; }
+.ami-runs__track .ami-runs__phase[data-live][data-kind="approval"] { border-style: dashed; border-right: 0; }
+.ami-runs__track .ami-runs__phase[data-live]:not([data-kind="wait"], [data-kind="approval"]) { overflow: hidden; }
+.ami-runs__track .ami-runs__phase[data-live]:not([data-kind="wait"], [data-kind="approval"])::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.6; animation: ami-sheen 1.8s ease-in-out infinite; }
+.ami-runs__head { --ping: var(--accent); position: absolute; z-index: 1; top: 50%; width: 9px; height: 9px; margin: -4.5px; border: 2px solid var(--ping); border-radius: 50%; background: var(--surface); transition: left 250ms linear; animation: ami-runs-ping 2.2s ease-out infinite; }
+.ami-runs__head[data-state="waiting"] { --ping: var(--warn); animation-duration: 1.2s; }
+@keyframes ami-runs-ping { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ping) 45%, transparent); } 75%, to { box-shadow: 0 0 0 7px transparent; } }
+/* The run being looked at shades its time across the chart while the others step back */
+.ami-runs__shade { position: absolute; inset: 0 var(--end) 0 var(--left); pointer-events: none; }
+.ami-runs__shade i { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.ami-runs__track > :is(.ami-runs__phase, .ami-runs__until, .ami-runs__head) { opacity: 1; }
+.ami-runs ul[data-looking] > li:not([data-on]) .ami-runs__track > :is(.ami-runs__phase, .ami-runs__until) { opacity: 0.3; }
+@media (prefers-reduced-motion: reduce) { .ami-runs__track .ami-runs__phase[data-live]::after { content: none !important; } }
 `;

@@ -1,5 +1,5 @@
 import type { Demo } from "../groups";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AgentFlameGraph, type FlameNode } from "../../components/agent-flame-graph";
 import { AgentLanes, type LaneAgent, type LaneTask } from "../../components/agent-lanes";
 import { AgentSwimlaneCard, type LaneStep } from "../../components/agent-swimlane-card";
@@ -16,16 +16,22 @@ import { WorkflowRunTimeline, type WorkflowRun } from "../../components/workflow
 const boot = Date.now();
 const ago = (minutes: number) => boot - minutes * 60_000;
 
-/** Counts seconds up from `from` and holds at `to`. */
-function useSeconds(from: number, to: number) {
-  const [s, setS] = useState(from);
-  const going = s < to;
+/** Counts up from `from` to `to`, `rate` a second, while the box is on screen. Rests at the end, then starts over unless `once`. */
+function useSeconds(from: number, to: number, rate = 1, once = false) {
+  const box = useRef<HTMLDivElement>(null);
+  const [ticks, setTicks] = useState(0);
+  const steps = Math.ceil(((to - from) / rate) * 10);
   useEffect(() => {
-    if (!going) return;
-    const timer = setInterval(() => setS((n) => Math.min(to, n + 0.5)), 500);
-    return () => clearInterval(timer);
-  }, [going, to]);
-  return s;
+    if (!box.current || typeof IntersectionObserver === "undefined") return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const watch = new IntersectionObserver(([entry]) => {
+      clearInterval(timer);
+      if (entry.isIntersecting) timer = setInterval(() => setTicks((n) => (n > steps + 80 ? (once ? n : 0) : n + 1)), 100);
+    }, { threshold: 0.2 });
+    watch.observe(box.current);
+    return () => { clearInterval(timer); watch.disconnect(); };
+  }, [steps, once]);
+  return [Math.min(to, from + (ticks / 10) * rate), box] as const;
 }
 
 const desk: LaneAgent[] = [
@@ -37,13 +43,24 @@ const desk: LaneAgent[] = [
 const deskTasks: LaneTask[] = [
   { id: "sort", agentId: "triage", title: "Sort 64 new tickets", status: "done", start: ago(29), end: ago(20.5), handoffTo: "charge", summary: ["41 answered from the help centre", "9 sent to Billing"] },
   { id: "spam", agentId: "triage", title: "Clear spam", status: "done", start: ago(17), end: ago(16.4) },
-  { id: "late", agentId: "triage", title: "Sort late tickets", status: "running", start: ago(5) },
-  { id: "charge", agentId: "billing", title: "Trace double charges", status: "done", start: ago(20), end: ago(9), handoffTo: "refund", summary: ["7 of 9 customers were charged twice", "Cause: a retry after a slow bank reply"] },
+    { id: "charge", agentId: "billing", title: "Trace double charges", status: "done", start: ago(20), end: ago(9), handoffTo: "refund", summary: ["7 of 9 customers were charged twice", "Cause: a retry after a slow bank reply"] },
   { id: "invoice", agentId: "billing", title: "Resend March invoices", status: "failed", start: ago(8), end: ago(5.5), summary: "The mail server refused 3 addresses." },
   { id: "refund", agentId: "refunds", title: "Refund 7 customers", status: "waiting", start: ago(8.4), ask: "Pay back $412 to seven customers who were charged twice?" },
   { id: "article", agentId: "docs", title: "Explain bank retries", status: "done", start: ago(27), end: ago(12), summary: ["Draft saved for review"] },
 ];
-const Lanes = () => <AgentLanes title="Support desk" agents={desk} tasks={deskTasks} onOpen={() => {}} />;
+/** Twelve seconds of work pass every second. */
+function Lanes() {
+  const [refund, setRefund] = useState<LaneTask["status"]>("waiting");
+  const [passed, box] = useSeconds(0, 5, 0.2);
+  const now = boot + passed * 60_000;
+  const sorted = passed >= 1;
+  const tasks: LaneTask[] = [
+    ...deskTasks.map((task) => (task.id === "refund" ? { ...task, status: refund, end: refund === "failed" ? boot : undefined } : task)),
+    { id: "late", agentId: "triage", title: "Sort late tickets", status: sorted ? "done" : "running", start: ago(5), end: sorted ? boot + 60_000 : undefined, handoffTo: "reply" },
+    ...(sorted ? [{ id: "reply", agentId: "billing", title: "Answer 6 late payers", status: "running" as const, start: boot + 72_000 }] : []),
+  ];
+  return <div ref={box}><AgentLanes title="Support desk" agents={desk} tasks={tasks} now={now} onApprove={() => setRefund("running")} onReject={() => setRefund("failed")} onOpen={() => {}} /></div>;
+}
 
 const cartCrew: TimingParticipant[] = [
   { id: "you", name: "You", kind: "person" }, { id: "lead", name: "Lead" }, { id: "coder", name: "Coder" }, { id: "tester", name: "Tester" },
@@ -62,7 +79,10 @@ const cartHandoffs: TimingHandoff[] = [
   { from: "you", to: "lead", at: 0.4, label: "Fix the cart total" }, { from: "lead", to: "coder", at: 9.9, label: "Rounding in cart.ts" },
   { from: "coder", to: "tester", at: 24.5, label: "Patch ready" }, { from: "tester", to: "lead", at: 34.6, label: "All 48 pass" },
 ];
-const Timing = () => <AgentTiming title="Fix the cart total" participants={cartCrew} segments={cartSteps} handoffs={cartHandoffs} now={useSeconds(29, 46)} duration={50} />;
+function Timing() {
+  const [now, box] = useSeconds(20, 46, 1.5);
+  return <div ref={box}><AgentTiming title="Fix the cart total" participants={cartCrew} segments={cartSteps} handoffs={cartHandoffs} now={now} duration={50} /></div>;
+}
 
 const h = 3_600_000;
 const Split = () => (
@@ -106,10 +126,18 @@ const upgrade: FlameNode = {
     { id: "sum", name: "Opus 5.6", kind: "llm", model: "Opus 5.6", start: 123_000, end: 133_000, tokens: 9_800, cost: 0.11, detail: "Open the pull request" },
   ],
 };
+/** The run as it stood `now` ms in. */
+const upTo = (n: FlameNode, now: number): FlameNode => ({
+  ...n,
+  ...((n.end ?? 0) > now && { end: undefined, status: "running", error: undefined, tokens: n.tokens && Math.round((n.tokens * (now - n.start)) / (n.end! - n.start)), cost: n.cost && (n.cost * (now - n.start)) / (n.end! - n.start) }),
+  children: n.children?.filter((c) => c.start <= now).map((c) => upTo(c, now)),
+});
 function Flame() {
   const [root, setRoot] = useState(upgrade);
+  const [s, box] = useSeconds(78, 134, 4);
+  const now = s * 1000;
   const pass = (n: FlameNode, id: string): FlameNode => (n.id === id ? { ...n, status: "done", error: undefined, detail: "All 212 tests pass" } : { ...n, children: n.children?.map((c) => pass(c, id)) });
-  return <AgentFlameGraph title="Upgrade the router" root={root} onRetry={(b) => setRoot((r) => pass(r, b.id))} />;
+  return <div ref={box}><AgentFlameGraph title="Upgrade the router" root={upTo(root, now)} now={now} onRetry={(b) => setRoot((r) => pass(r, b.id))} /></div>;
 }
 
 const market: CostStep[] = [
@@ -121,9 +149,22 @@ const market: CostStep[] = [
   ] },
   { id: "draft", name: "Write the draft", kind: "llm", status: "done", model: "Opus 5.6", tokensIn: 21_000, tokensOut: 5200, cost: 0.235, duration: 52_000 },
   { id: "cache", name: "Cache credit", kind: "tool", status: "done", detail: "Reused prompt", cost: -0.06 },
-  { id: "check", name: "Check the numbers", kind: "llm", status: "running", model: "Sonnet 5.6", tokensIn: 9000, tokensOut: 700, cost: 0.037, duration: 4100 },
+  { id: "check", name: "Check the numbers", kind: "llm", status: "running", model: "Sonnet 5.6", tokensIn: 52_000, tokensOut: 4100, cost: 0.36, duration: 24_000 },
 ];
-const Cost = () => <CostWaterfall steps={market} task="Report on battery recycling" />;
+/** Steps come in one by one, each one's cost climbing while it runs. */
+function Cost() {
+  const [passed, box] = useSeconds(0, 15, 1, true);
+  const s = Math.floor(passed * 2) / 2;
+  const at = [0, 0, 0, 6.5, 8];
+  const until = [0, 0, 6.5, 8, 14];
+  const steps = market.filter((_, i) => at[i] <= s).map((step, i): CostStep => {
+    if (s >= until[i]) return { ...step, status: "done" };
+    const part = (s - at[i] + 0.5) / (until[i] - at[i] + 0.5);
+    const some = (n?: number) => n && Math.round(n * part);
+    return { ...step, status: "running", cost: step.cost && step.cost * part, tokensIn: some(step.tokensIn), tokensOut: some(step.tokensOut), duration: some(step.duration) };
+  });
+  return <div ref={box}><CostWaterfall steps={steps} task="Report on battery recycling" /></div>;
+}
 
 const releaseLanes: CriticalLane[] = [
   { id: "planner", name: "Planner", model: "Opus 5.6" }, { id: "coder", name: "Coder", model: "Sonnet 5.6" },
@@ -144,8 +185,14 @@ const answers: LatencyPoint[] = [
   [0, 820, 1650, 96], [1, 790, 1500, 71], [2, 760, 1420, 52], [3, 800, 1600, 48], [4, 780, 1550, 55], [5, 840, 1700, 83], [6, 900, 1900, 140],
   [7, 980, 2150, 260], [8, 1150, 2700, 410], [9, 1240, 3050, 520], [10, 1180, 2800, 498], [11, 1090, 2350, 455], [12, 1010, 2200, 390],
   [13, 1060, 2380, 402], [14, 1290, 7900, 436], [15, 1120, 2450, 447], [16, 1050, 2280, 418], [17, 960, 2050, 351],
+  [18, 1010, 2310, 330], [19, 1340, 3600, 344], [20, 1700, 4900, 371], [21, 1420, 3900, 322], [22, 1100, 2600, 214], [23, 880, 1900, 130],
 ].map(([h, p50, p95, runs]) => ({ label: String(h).padStart(2, "0"), p50, p95, runs }));
-const Latency = () => <LatencyRange title="Checkout assistant" points={answers} target={2500} />;
+/** A new hour every two seconds, 16 at a time. */
+function Latency() {
+  const [reached, box] = useSeconds(18, answers.length + 0.9, 0.5);
+  const hours = Math.floor(reached);
+  return <div ref={box}><LatencyRange title="Checkout assistant" points={answers.slice(hours - 16, hours)} target={2500} /></div>;
+}
 
 const DAY = 86_400_000;
 const midnight = new Date(boot).setHours(0, 0, 0, 0);
@@ -172,7 +219,13 @@ const leads: WorkflowRun[] = [
 ];
 function Workflow() {
   const [shift, setShift] = useState(0);
-  return <WorkflowRunTimeline title="New demo requests" runs={leads} from={early + shift * DAY} to={early + (3 + shift) * DAY} labels={{ record: "CRM" }} onShift={(dir) => setShift((s) => s + dir)} onOpen={() => {}} />;
+  const [hours, box] = useSeconds(10, 22, 0.8);
+  const booking: WorkflowRun = { id: "r6", label: "Rio Cargo", subject: "Asked for a demo, 45 seats", phases: [
+    { id: "1", kind: "trigger", title: "Form sent", start: t(1, 6), end: t(1, 6.3) }, { id: "2", kind: "lookup", title: "Looked up the company", start: t(1, 6.3), end: t(1, 8) },
+    { id: "3", kind: "agent", title: "Writing an intro email", start: t(1, 8), end: hours > 15 ? t(1, 15) : undefined },
+    ...(hours > 15 ? [{ id: "4", kind: "approval" as const, title: "Approve the email", start: t(1, 15), status: "waiting" as const }] : []),
+  ] };
+  return <div ref={box}><WorkflowRunTimeline now={t(1, hours)} title="New demo requests" runs={[...leads.slice(0, 2), booking, ...leads.slice(2)]} from={early + shift * DAY} to={early + (3 + shift) * DAY} labels={{ record: "CRM" }} onShift={(dir) => setShift((s) => s + dir)} onOpen={() => {}} /></div>;
 }
 
 const edits: DiffEdit[] = [
@@ -185,13 +238,14 @@ const edits: DiffEdit[] = [
   { at: 139, file: "docs/search.md", added: 26, removed: 11, diff: ["+ Results are ranked by relevance, then by date."] },
 ];
 function Diffs() {
-  const elapsed = useSeconds(100, 150);
-  return <DiffTimeline agent={{ id: "coder", name: "Search agent" }} context="PR 482" edits={edits} elapsed={elapsed} live={elapsed < 145} duration={180} />;
+  const [elapsed, box] = useSeconds(60, 150, 5, true);
+  return <div ref={box}><DiffTimeline agent={{ id: "coder", name: "Search agent" }} context="PR 482" edits={edits} elapsed={elapsed} live={elapsed < 145} duration={180} /></div>;
 }
 
 /** The move to a new region, as it stands `now` ms into the run. */
 function Move() {
-  const now = useSeconds(150, 205) * 1000;
+  const [s, box] = useSeconds(140, 205, 3);
+  const now = s * 1000;
   const steps: PlanStep[] = [
     { id: "snap", title: "Copy the database", plan: 40_000, start: 0, end: 34_000 },
     { id: "restore", title: "Restore it in Frankfurt", plan: 50_000, deps: ["snap"], start: 35_000, end: 112_000 },
@@ -200,7 +254,7 @@ function Move() {
     { id: "switch", title: "Point traffic over", plan: 20_000, deps: ["verify", "assets"], start: now >= 181_000 ? 181_000 : undefined },
     { id: "watch", title: "Watch for errors", plan: 60_000, deps: ["switch"] },
   ];
-  return <PlanVsActual task="Move to a new region" steps={steps} now={now} />;
+  return <div ref={box}><PlanVsActual task="Move to a new region" steps={steps} now={now} /></div>;
 }
 
 const fixLanes: SwimLane[] = [
@@ -209,17 +263,22 @@ const fixLanes: SwimLane[] = [
 ];
 function Handoffs() {
   const [answer, setAnswer] = useState<"approved" | "rejected" | null>(null);
+  const [fixed, setFixed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setFixed(true), 6000);
+    return () => clearTimeout(timer);
+  }, []);
   const [live, setLive] = useState(false);
   useEffect(() => {
     if (answer !== "approved") return;
     const timer = setTimeout(() => setLive(true), 2500);
     return () => clearTimeout(timer);
   }, [answer]);
-  const gate: SwimStatus = answer === null ? "waiting" : answer === "approved" ? "done" : "failed";
+  const gate: SwimStatus = !fixed ? "queued" : answer === null ? "waiting" : answer === "approved" ? "done" : "failed";
   const tasks: SwimTask[] = [
     { id: "start", lane: "you", title: "Report the bug", kind: "start", status: "done" },
     { id: "split", lane: "planner", title: "Split into two jobs", status: "done", duration: "14s" },
-    { id: "fix", lane: "coder", title: "Fix the time zone bug", status: "done", duration: "1m 52s", detail: "Reminders used the server's time zone instead of the reader's." },
+    { id: "fix", lane: "coder", title: "Fix the time zone bug", status: fixed ? "done" : "active", duration: fixed ? "1m 52s" : undefined, detail: "Reminders used the server's time zone instead of the reader's." },
     { id: "note", lane: "planner", title: "Write the changelog", after: ["split"], status: "done", duration: "20s" },
     { id: "gate", lane: "you", title: "Approve the deploy", kind: "gate", after: ["fix", "note"], status: gate, detail: "Changes 3 files. All 310 tests pass." },
     { id: "deploy", lane: "ci", title: "Deploy the fix", kind: "end", status: live ? "done" : answer === "approved" ? "active" : "queued" },
@@ -237,12 +296,13 @@ const podcast: LaneStep[] = [
 function Podcast() {
   const [running, setRunning] = useState(true);
   useEffect(() => {
-    const timer = setTimeout(() => setRunning(false), 20_000);
+    if (!running) return;
+    const timer = setTimeout(() => setRunning(false), 26_000);
     return () => clearTimeout(timer);
-  }, []);
+  }, [running]);
   return (
     <AgentSwimlaneCard
-      title="Episode 48, city bees" priority="high" defaultOpen steps={podcast} time={running ? 11 : 31} running={running}
+      title="Episode 48, city bees" priority="high" defaultOpen steps={podcast} time={running ? 5 : 31} running={running}
       agents={[{ id: "host", name: "Producer" }, { id: "editor", name: "Editor" }, { id: "writer", name: "Writer" }]}
       menu={[{ id: "pause", label: running ? "Stop the run" : "Run it again", onSelect: () => setRunning(!running) }]}
     />
@@ -250,16 +310,16 @@ function Podcast() {
 }
 
 export const demos: Demo[] = [
-  { slug: "agent-lanes", name: "Agent lanes", about: "What each agent is doing right now, who handed work to whom, and what waits for you.", Demo: Lanes },
-  { slug: "agent-timing", name: "Agent timing", about: "A run as signal lines: low while an agent thinks, high while it calls a tool.", Demo: Timing },
-  { slug: "agent-flame-graph", name: "Agent flame graph", about: "A run's call stack, with every block as wide as the time, tokens or money it took.", Demo: Flame },
-  { slug: "cost-waterfall", name: "Cost waterfall", about: "What a run cost, step by step, so the expensive one stands out.", Demo: Cost },
-  { slug: "critical-path", name: "Critical path", about: "The chain of steps that decided when a run ended, and what would change if one were faster.", Demo: Critical },
-  { slug: "latency-range", name: "Latency range", about: "How fast an agent answered each hour, from the typical answer to the slow tail, against a target.", Demo: Latency },
-  { slug: "workflow-run-timeline", name: "Workflow run timeline", about: "The runs of an automation over days, with the ones that wait for a person marked.", Demo: Workflow },
-  { slug: "diff-timeline", name: "Diff timeline", about: "What an agent changed in a pull request, edit by edit.", Demo: Diffs },
-  { slug: "plan-vs-actual", name: "Plan vs actual", about: "A run against its plan: which step ran over, and what that does to the finish.", Demo: Move },
-  { slug: "handoff-swimlanes", name: "Handoff swimlanes", about: "Who does what in a run, where the work changes hands, and the approval that holds it up.", Demo: Handoffs },
-  { slug: "agent-swimlane-card", name: "Agent swimlane card", about: "A task that several agents pass between them, as a small card that opens into live lanes.", Demo: Podcast },
-  { slug: "agent-time-split", name: "Agent time split", about: "Where an agent's time went over a day or a week.", Demo: Split },
+  { slug: "agent-lanes", name: "Agent Lanes", about: "What each agent is doing right now, who handed work to whom, and what waits for you.", Demo: Lanes },
+  { slug: "agent-timing", name: "Agent Timing", about: "A run as signal lines: low while an agent thinks, high while it calls a tool.", Demo: Timing },
+  { slug: "agent-flame-graph", name: "Agent Flame Graph", about: "A run's call stack, with every block as wide as the time, tokens or money it took.", Demo: Flame },
+  { slug: "cost-waterfall", name: "Cost Waterfall", about: "What a run cost, step by step, so the expensive one stands out.", Demo: Cost },
+  { slug: "critical-path", name: "Critical Path", about: "The chain of steps that decided when a run ended, and what would change if one were faster.", Demo: Critical },
+  { slug: "latency-range", name: "Latency Range", about: "How fast an agent answered each hour, from the typical answer to the slow tail, against a target.", Demo: Latency },
+  { slug: "workflow-run-timeline", name: "Workflow Run Timeline", about: "The runs of an automation over days, with the ones that wait for a person marked.", Demo: Workflow },
+  { slug: "diff-timeline", name: "Diff Timeline", about: "What an agent changed in a pull request, edit by edit.", Demo: Diffs },
+  { slug: "plan-vs-actual", name: "Plan vs Actual", about: "A run against its plan: which step ran over, and what that does to the finish.", Demo: Move },
+  { slug: "handoff-swimlanes", name: "Handoff Swimlanes", about: "Who does what in a run, where the work changes hands, and the approval that holds it up.", Demo: Handoffs },
+  { slug: "agent-swimlane-card", name: "Agent Swimlane Card", about: "A task that several agents pass between them, as a small card that opens into live lanes.", Demo: Podcast },
+  { slug: "agent-time-split", name: "Agent Time Split", about: "Where an agent's time went over a day or a week.", Demo: Split },
 ];

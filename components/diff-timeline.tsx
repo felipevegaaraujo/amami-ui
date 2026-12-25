@@ -33,7 +33,7 @@ export type DiffTimelineProps = {
   className?: string;
 };
 
-/* amami:shared core mark width panel */
+/* amami:shared core mark width panel motion seen roll tween */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -192,6 +192,112 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
 /* amami:end */
 
 const TALL = 132;
@@ -215,8 +321,8 @@ const tick = (ms: number) => {
 
 const Counts = ({ added, removed }: { added: number; removed: number }) => (
   <span className="ami-diffs__counts" aria-label={counts({ added, removed })} role="img">
-    <span data-sign={added ? "add" : undefined}>+{added.toLocaleString("en")}</span>
-    <span data-sign={removed ? "cut" : undefined}>−{removed.toLocaleString("en")}</span>
+    <span data-sign={added ? "add" : undefined}><Roll text={`+${added.toLocaleString("en")}`} /></span>
+    <span data-sign={removed ? "cut" : undefined}><Roll text={`−${removed.toLocaleString("en")}`} /></span>
   </span>
 );
 
@@ -230,6 +336,7 @@ export function DiffTimeline({ agent, context, edits, elapsed, live = false, dur
   const [picked, setPicked] = React.useState<number | null>(null);
   const [file, setFile] = React.useState<string | null>(null);
   const [focused, setFocused] = React.useState(false);
+  useSeen(root);
   const width = useWidth(root) || 720;
   const plot = Math.max(60, width - LEFT - RIGHT);
 
@@ -246,14 +353,13 @@ export function DiffTimeline({ agent, context, edits, elapsed, live = false, dur
   const rise = [1, 2, 5, 10].find((m) => m * pow * 3 >= most)! * pow;
   const x = (s: number) => (Math.min(Math.max(s * 1000, 0), range) / range) * plot;
   const y = (n: number) => TALL - (n / (rise * 3)) * TALL;
-  const line = (key: "added" | "removed") => {
-    let n = 0;
-    return `M0 ${TALL}${seen.map((e) => `H${x(e.at)}V${y((n += e[key]))}`).join("")}H${x(time)}`;
-  };
+  // A new edit starts at the height of the one before and climbs to its own
+  const climb = (key: "added" | "removed") => seen.map((_, i) => sum(seen.slice(0, i + 1), key));
+  const heights = { added: useTween(climb("added"), 600), removed: useTween(climb("removed"), 600) };
+  const line = (key: "added" | "removed") => `M0 ${TALL}${seen.map((e, i) => `H${x(e.at)}V${y(heights[key][i])}`).join("")}H${x(time)}`;
 
   const at = picked !== null && picked < seen.length ? picked : seen.length - 1;
   const edit = seen[at];
-  const upTo = seen.slice(0, at + 1);
   const files = [...new Set(seen.map((e) => e.file))].map((name) => {
     const mine = seen.filter((e) => e.file === name);
     return { name, edits: mine.length, added: sum(mine, "added"), removed: sum(mine, "removed") };
@@ -279,8 +385,9 @@ export function DiffTimeline({ agent, context, edits, elapsed, live = false, dur
   return (
     <section ref={root} className={cx("ami ami-panel ami-diffs", className)} aria-label={[agent.name, context].filter(Boolean).join(", ")} data-narrow={width < 480 || undefined}>
       <Base />
+      <MotionStyle />
       <PanelStyle />
-      <style href="ami-diffs-1" precedence="ami">{css}</style>
+      <style href="ami-diffs-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{agent.name}</h3>
         {context && <span>{context}</span>}
@@ -302,31 +409,32 @@ export function DiffTimeline({ agent, context, edits, elapsed, live = false, dur
                 {[0, 1, 2, 3].map((n) => <path key={n} d={`M0 ${y(n * rise)}H${plot}`} />)}
                 {live && <path data-now="" d={`M${x(time)} 0V${TALL}`} />}
                 {picked !== null && <path data-pick="" d={`M${x(edit.at)} 0V${TALL}`} />}
-                <path data-sign="cut" d={line("removed")} />
-                <path data-sign="add" d={line("added")} />
+                <path className="ami-draw" pathLength={1} data-sign="cut" d={line("removed")} />
+                <path className="ami-draw" pathLength={1} data-sign="add" d={line("added")} />
+                {live && (["removed", "added"] as const).map((key) => <circle key={key} className="ami-diffs__ring" data-sign={key === "added" ? "add" : "cut"} cx={x(time)} cy={y(heights[key][seen.length - 1])} r="3" />)}
                 {seen.map((e, i) => <path key={i} data-edit={file === e.file || i === at ? "on" : ""} d={`M${x(e.at)} ${TALL + 2}v5`} />)}
-                <circle data-sign="cut" cx={x(edit.at)} cy={y(sum(upTo, "removed"))} r="3" />
-                <circle data-sign="add" cx={x(edit.at)} cy={y(sum(upTo, "added"))} r="3" />
+                <circle className="ami-in" data-sign="cut" cx={x(edit.at)} cy={y(heights.removed[at])} r="3" />
+                <circle className="ami-in" data-sign="add" cx={x(edit.at)} cy={y(heights.added[at])} r="3" />
               </svg>
             </div>
           </div>
           <div className="ami-diffs__edit" aria-live={focused && picked !== null ? "polite" : "off"}>
-            <p>
+            <p key={at} className="ami-swap">
               <span>{stamp(edit.at)}</span><Path file={edit.file} /><Counts added={edit.added} removed={edit.removed} />
             </p>
             {tall > 0 && (
               <pre className="ami-mono" style={{ height: tall * 20 + 10 }} tabIndex={0} role="group" aria-label={`Changed lines in ${edit.file}`}>
                 {edit.diff?.length
-                  ? edit.diff.map((l, i) => <span key={i} data-sign={l[0] === "+" ? "add" : l[0] === "-" ? "cut" : undefined}>{l || " "}{"\n"}</span>)
+                  ? edit.diff.map((l, i) => <span key={`${at}-${i}`} className="ami-swap" data-sign={l[0] === "+" ? "add" : l[0] === "-" ? "cut" : undefined}>{l || " "}{"\n"}</span>)
                   : <span>No lines were recorded for this edit.</span>}
               </pre>
             )}
           </div>
-          <ul className="ami-diffs__files" aria-label="Files" style={{ maxHeight: Math.max(1, maxRows) * 32 + 12 }} tabIndex={files.length > maxRows ? 0 : undefined}>
-            {files.map((f) => (
-              <li key={f.name} data-now={f.name === edit.file || undefined} onPointerEnter={() => setFile(f.name)} onPointerLeave={() => setFile(null)}>
+          <ul className="ami-diffs__files" aria-label="Files" style={{ maxHeight: Math.max(1, maxRows) * 32 + 12, "--now": `${files.findIndex((f) => f.name === edit.file) * 32}px` } as React.CSSProperties} tabIndex={files.length > maxRows ? 0 : undefined}>
+            {files.map((f, i) => (
+              <li key={f.name} className="ami-diffs__file" style={{ "--i": i } as React.CSSProperties} onPointerEnter={() => setFile(f.name)} onPointerLeave={() => setFile(null)}>
                 <Path file={f.name} />
-                <span className="ami-diffs__bar" aria-hidden="true"><i data-sign="add" style={{ width: `${(f.added / widest) * 100}%` }} /><i data-sign="cut" style={{ width: `${(f.removed / widest) * 100}%` }} /></span>
+                <span className="ami-diffs__bar ami-grow-x" aria-hidden="true"><i data-sign="add" style={{ width: `${(f.added / widest) * 100}%` }} /><i data-sign="cut" style={{ width: `${(f.removed / widest) * 100}%` }} /></span>
                 <Counts added={f.added} removed={f.removed} />
               </li>
             ))}
@@ -369,13 +477,19 @@ const css = `
 .ami-diffs__path { display: flex; min-width: 0; white-space: nowrap; }
 .ami-diffs__path > span { flex: 0 1 auto; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .ami-diffs__path b { flex: 0 1 auto; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.ami-diffs__files { padding: 6px 0; border-top: 1px solid var(--line); overflow-y: auto; }
+.ami-diffs__files { position: relative; padding: 6px 0; border-top: 1px solid var(--line); overflow-y: auto; }
+.ami-diffs__file { position: relative; animation: ami-diffs-rise 460ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+[data-unseen] .ami-diffs__file { animation-play-state: paused; }
+.ami-diffs__files::before { content: ""; position: absolute; top: 6px; height: 32px; transform: translateY(var(--now)); left: 0; right: 0; background: var(--bg); transition: transform 320ms var(--ease); }
 .ami-diffs__files li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 96px; align-items: center; gap: 16px; height: 32px; padding: 0 16px; }
-.ami-diffs__files li:is(:hover, [data-now]) { background: var(--bg); }
+.ami-diffs__files li:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .ami-diffs__files .ami-diffs__counts { justify-content: flex-end; }
 .ami-diffs__bar { display: flex; gap: 1px; }
 .ami-diffs__bar i { height: 6px; border-radius: 1px; background: var(--dye); transition: width 320ms var(--ease); }
 .ami-diffs__empty { padding: 20px 16px; color: var(--muted); }
 .ami-diffs[data-narrow] .ami-diffs__files li { grid-template-columns: minmax(0, 1fr) 64px 76px; gap: 10px; }
 .ami-diffs[data-narrow] .ami-diffs__path > span { display: none; }
+.ami-diffs__plot .ami-diffs__ring { transform-box: fill-box; transform-origin: center; animation: ami-diffs-ring 1.6s ease-out infinite; }
+@keyframes ami-diffs-rise { from { opacity: 0; filter: blur(4px); transform: translateY(10px); } }
+@keyframes ami-diffs-ring { from { transform: scale(0.8); } to { transform: scale(2.6); opacity: 0; } }
 `;
