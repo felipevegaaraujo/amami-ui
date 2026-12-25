@@ -185,7 +185,12 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
     if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
