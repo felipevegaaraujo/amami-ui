@@ -339,3 +339,55 @@ function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
   );
 }
 // #endregion
+
+// #region act
+/** One action at a time. A handler that throws or rejects changes nothing, and `failed` keeps its key. */
+function useAct() {
+  const lock = React.useRef(false);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState<string | null>(null);
+  const run = async (key: string, work: () => unknown, done?: () => void) => {
+    if (lock.current) return;
+    lock.current = true;
+    setFailed(null);
+    try {
+      const result = work();
+      if (result instanceof Promise) {
+        setBusy(key);
+        await result;
+      }
+      done?.();
+    } catch {
+      setFailed(key);
+    } finally {
+      lock.current = false;
+      setBusy(null);
+    }
+  };
+  return { busy, failed, run };
+}
+// #endregion
+
+// #region firm
+/** For buttons that decide: the second click of a double click and a held Enter don't count. */
+const firm = (act: () => void) => ({
+  onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
+});
+// #endregion
+
+// #region keep
+/** When the focused element is removed, focus goes to `next()` instead of back to the page. */
+function useKeepFocus(next: () => HTMLElement | null | undefined) {
+  const held = React.useRef<Element | null>(null);
+  React.useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    next()?.focus();
+  });
+  return {
+    onFocus: (e: React.FocusEvent) => { held.current = e.target; },
+    onBlur: () => { held.current = null; },
+  };
+}
+// #endregion
