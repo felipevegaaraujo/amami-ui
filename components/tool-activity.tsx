@@ -23,7 +23,7 @@ export type ToolActivityProps = {
   className?: string;
 };
 
-/* amami:shared core width series pick panel */
+/* amami:shared core width series pick panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -155,6 +155,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const whole = (n: number) => n.toLocaleString("en-US");
@@ -164,6 +244,11 @@ export function ToolActivity({
 }: ToolActivityProps) {
   const plot = React.useRef<HTMLDivElement>(null);
   const width = useWidth(plot);
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  // The first dots come in a wave; one that lights up later pops at once
+  const [settled, setSettled] = React.useState(false);
+  React.useEffect(() => { const t = setTimeout(() => setSettled(true), 1600); return () => clearTimeout(t); }, []);
   const [at, setAt] = React.useState<{ tool: number; day: number } | null>(null);
 
   const get = (tool: ActivityTool, day?: ActivityDay) => {
@@ -197,22 +282,23 @@ export function ToolActivity({
   };
 
   return (
-    <section className={cx("ami ami-panel ami-tools", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-panel ami-tools", className)} aria-label={title}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <SeriesStyle />
-      <style href="ami-tools-1" precedence="ami">{css}</style>
+      <style href="ami-tools-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {onAction && <span className="ami-head__end"><button type="button" className="ami-btn" onClick={onAction}>{actionLabel}</button></span>}
       </header>
       <div className="ami-tools__sum">
-        <p><b>{whole(total)}</b> {unit} in {days.length} {days.length === 1 ? "day" : "days"}</p>
+        <p><b><Roll text={whole(total)} /></b> {unit} in {days.length} {days.length === 1 ? "day" : "days"}</p>
         <p role="status">{readout}</p>
       </div>
       {tools.length === 0 || days.length === 0 ? <p className="ami-tools__empty">Tools show up here once the agent uses one.</p> : (
         <div
-          className="ami-tools__field" role="group" tabIndex={0} aria-label={`${unit} per tool and day. Use the arrow keys to read each one`}
+          className="ami-tools__field" data-picking={pick ? "" : undefined} role="group" tabIndex={0} aria-label={`${unit} per tool and day. Use the arrow keys to read each one`}
           onKeyDown={onKeyDown} onFocus={(e) => { if (e.currentTarget.matches(":focus-visible") && !pick) setAt({ tool: 0, day: days.length - 1 }); }}
           onBlur={() => setAt(null)} onPointerLeave={() => setAt(null)}
         >
@@ -228,12 +314,12 @@ export function ToolActivity({
                     const size = n ? Math.max(4, Math.sqrt(n / most) * largest) : 3;
                     return (
                       <span key={col} data-col={pick?.day === col || undefined} onPointerEnter={() => setAt({ tool: row, day: col })}>
-                        <i data-none={n ? undefined : ""} data-hit={(pick?.tool === row && pick.day === col) || undefined} style={{ width: size, height: size }} />
+                        <i key={n ? "on" : "off"} className="ami-in" data-none={n ? undefined : ""} data-hit={(pick?.tool === row && pick.day === col) || undefined} style={{ width: size, height: size, "--i": settled ? 0 : row + col } as React.CSSProperties} />
                       </span>
                     );
                   })}
                 </div>
-                <span className="ami-tools__total">{whole(sum)}</span>
+                <span className="ami-tools__total"><Roll text={whole(sum)} /></span>
               </div>
             );
           })}
@@ -268,7 +354,8 @@ const css = `
 .ami-tools__dots { display: flex; }
 .ami-tools__dots > span { flex: 1 1 0; min-width: 0; display: grid; place-items: center; height: 32px; }
 .ami-tools__dots > span[data-col] { background: linear-gradient(var(--strong), var(--strong)) center / 1px 100% no-repeat; }
-.ami-tools__dots i { border-radius: 50%; background: var(--dye); transition: width 240ms var(--ease), height 240ms var(--ease); }
+.ami-tools__dots i { border-radius: 50%; background: var(--dye); transition: width 240ms var(--ease), height 240ms var(--ease), opacity 160ms; animation-name: ami-tools-pop; animation-duration: 340ms; animation-timing-function: cubic-bezier(0.3, 1.5, 0.5, 1); }
+.ami-tools__field[data-picking] .ami-tools__row:not([data-on]) .ami-tools__dots > span:not([data-col]) i { opacity: 0.25; }
 .ami-tools__dots i[data-none] { background: var(--strong); }
 .ami-tools__dots i[data-hit] { outline: 2px solid var(--surface); box-shadow: 0 0 0 3px var(--ink); }
 .ami-tools__days .ami-tools__dots > span { height: 24px; }
@@ -280,4 +367,5 @@ const css = `
   .ami-tools__row:not(.ami-tools__days) { padding-top: 6px; }
   .ami-tools__days > .ami-tools__name { display: none; }
 }
+@keyframes ami-tools-pop { from { opacity: 0; transform: scale(0); } }
 `;

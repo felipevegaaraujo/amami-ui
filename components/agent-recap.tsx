@@ -34,12 +34,14 @@ export type AgentRecapProps = {
   onRedo?: (event: RecapEvent) => void;
   /** Cards per lane before the rest is folded away */
   limit?: number;
+  /** How long the hours replay when first seen, in ms; 0 shows everything at once */
+  replay?: number;
   title?: string;
   locale?: string;
   className?: string;
 };
 
-/* amami:shared core mark width panel */
+/* amami:shared core mark width panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -198,6 +200,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const LANES: { kind: RecapKind; label: string; empty: string }[] = [
@@ -211,12 +293,13 @@ const ms = (d: Date | number | string) => new Date(d).getTime();
 type Turn = "busy" | "acted" | "undone";
 
 export function AgentRecap({
-  events, since, until, onAction, onUndo, onRedo, limit = 3, title = "While you were away", locale = "en-US", className,
+  events, since, until, onAction, onUndo, onRedo, limit = 3, replay = 1800, title = "While you were away", locale = "en-US", className,
 }: AgentRecapProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
   const line = React.useRef<HTMLDivElement>(null);
   const width = useWidth(line);
+  useSeen(root);
   const [opened] = React.useState(() => Date.now());
   const [turns, setTurns] = React.useState<Record<string, Turn | undefined>>({});
   const [lit, setLit] = React.useState<string | null>(null);
@@ -268,6 +351,7 @@ export function AgentRecap({
     setSaid(`${past(e)}: ${e.title}`);
   };
 
+  const wait = (e: RecapEvent) => `${Math.round((pct(ms(e.at)) / 100) * replay)}ms`;
   const renderCard = (e: RecapEvent) => {
     const state = turns[e.id];
     const undone = state === "undone";
@@ -277,7 +361,7 @@ export function AgentRecap({
     );
     return (
       <li
-        key={e.id} className="ami-card" data-card={e.id} data-lit={lit === e.id || undefined}
+        key={e.id} className={cx("ami-card", replay > 0 && "ami-in")} style={{ animationDelay: wait(e) }} data-card={e.id} data-lit={lit === e.id || undefined}
         onPointerEnter={() => setLit(e.id)} onPointerLeave={() => setLit(null)} onFocus={() => setLit(e.id)} onBlur={() => setLit(null)}
       >
         <div className="ami-recap__top">
@@ -286,7 +370,7 @@ export function AgentRecap({
           <time dateTime={new Date(e.at).toISOString()} title={new Date(e.at).toLocaleString(locale)} suppressHydrationWarning>{time(ms(e.at))}</time>
         </div>
         {e.detail && <p>{e.detail}</p>}
-        <div className="ami-recap__acts">
+        <div key={state === "busy" ? "open" : state ?? "open"} className="ami-recap__acts ami-swap">
           {e.kind === "done" ? (
             undone ? <><span>Undone</span>{onRedo && button("Redo", () => { onRedo(e); turn(e); setSaid(`Redone: ${e.title}`); }, "quiet")}</>
               : onUndo && button("Undo", () => { onUndo(e); turn(e, "undone"); setSaid(`Undone: ${e.title}`); }, "quiet")
@@ -299,25 +383,39 @@ export function AgentRecap({
       </li>
     );
   };
+  const [guide, setGuide] = React.useState<number | null>(null);
+  // Follows the pointer and holds on to an event that is close
+  const read = (e: React.PointerEvent) => {
+    const box = line.current?.getBoundingClientRect();
+    if (!box?.width) return;
+    const at = Math.min(100, Math.max(0, ((e.clientX - box.left) / box.width) * 100));
+    const near = known.map((k) => ({ id: k.id, x: pct(ms(k.at)) })).sort((a, b) => Math.abs(a.x - at) - Math.abs(b.x - at))[0];
+    const hit = near && (Math.abs(near.x - at) / 100) * box.width < 18 ? near : undefined;
+    setGuide(hit ? hit.x : at);
+    setLit(hit?.id ?? null);
+  };
   const shown = known.find((e) => e.id === lit);
 
   return (
     <section ref={root} className={cx("ami ami-panel ami-recap", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
-      <style href="ami-recap-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-recap-2" precedence="ami">{css}</style>
       <header>
         <h3 id={id}>{title}</h3>
         <span suppressHydrationWarning>{shown ? `${time(ms(shown.at))}  ${shown.title}` : `${time(start)} to ${time(end)}`}</span>
       </header>
       <span className="ami-sr" role="status">{said}</span>
-      <div className="ami-recap__night" aria-hidden="true">
+      <div className="ami-recap__night" aria-hidden="true" onPointerMove={read} onPointerLeave={() => { setGuide(null); setLit(null); }}>
         <div ref={line}>
+          <b className={replay > 0 ? "ami-grow-x" : undefined} style={{ animationDuration: `${replay}ms`, animationTimingFunction: "linear" }} />
+          {guide !== null && <u style={{ left: `${guide}%` }} />}
           {ticks.map((t) => <span key={t} style={{ left: `${pct(t)}%` }} suppressHydrationWarning>{tick(t)}</span>)}
           {known.map((e) => (
             <i
-              key={e.id} data-kind={e.kind} data-lit={lit === e.id || undefined} onPointerEnter={() => setLit(e.id)} onPointerLeave={() => setLit(null)}
-              style={{ left: `${pct(ms(e.at))}%`, height: 14 + (Math.sqrt(Math.max(1, e.count ?? 1)) / tallest) * 36 }} suppressHydrationWarning
+              key={e.id} className={replay > 0 ? "ami-in" : undefined} data-kind={e.kind} data-lit={lit === e.id || undefined}
+              style={{ animationDelay: wait(e), left: `${pct(ms(e.at))}%`, height: 14 + (Math.sqrt(Math.max(1, e.count ?? 1)) / tallest) * 36 }} suppressHydrationWarning
             />
           ))}
         </div>
@@ -329,7 +427,7 @@ export function AgentRecap({
           const cards = open ? list : list.slice(0, Math.max(1, limit));
           return (
             <section key={lane.kind} aria-labelledby={`${id}-${lane.kind}`}>
-              <h4 id={`${id}-${lane.kind}`}><Mark state={MARK[lane.kind]} />{lane.label} <span>{list.length}</span></h4>
+              <h4 id={`${id}-${lane.kind}`}><Mark state={MARK[lane.kind]} />{lane.label} <span><Roll text={`${list.length}`} /></span></h4>
               {list.length ? <ul>{cards.map(renderCard)}</ul> : <p>{lane.empty}</p>}
               {list.length > Math.max(1, limit) && (
                 <button type="button" className="ami-btn" data-kind="quiet" aria-expanded={open} onClick={() => setMore(open ? more.filter((k) => k !== lane.kind) : [...more, lane.kind])}>
@@ -350,10 +448,12 @@ const css = `
 .ami-recap h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
 .ami-recap > header span { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .ami-recap__night { padding: 6px 26px 32px; border-bottom: 1px solid var(--line); }
-.ami-recap__night > div { position: relative; height: 62px; border-bottom: 1px solid var(--strong); }
+.ami-recap__night > div { position: relative; height: 62px; }
+.ami-recap__night b { position: absolute; left: 0; right: 0; bottom: 0; border-bottom: 1px solid var(--strong); }
+.ami-recap__night u { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--strong); }
 .ami-recap__night span { position: absolute; top: calc(100% + 7px); transform: translateX(-50%); color: var(--muted); font-size: 12px; line-height: 1.2; white-space: nowrap; }
 .ami-recap__night span::before { content: ""; position: absolute; left: 50%; top: -7px; height: 4px; border-left: 1px solid var(--strong); }
-.ami-recap__night i { position: absolute; bottom: 0; width: 13px; margin-left: -6px; color: var(--muted); }
+.ami-recap__night i { transform-origin: bottom; animation-name: ami-recap-rise; animation-timing-function: cubic-bezier(0.3, 1.4, 0.5, 1); position: absolute; bottom: 0; width: 13px; margin-left: -6px; color: var(--muted); }
 .ami-recap__night i::before { content: ""; position: absolute; left: 6px; top: 6px; bottom: 0; border-left: 1px solid currentColor; }
 .ami-recap__night i::after { content: ""; position: absolute; left: 3px; top: 0; width: 7px; height: 7px; border-radius: 50%; background: currentColor; transition: transform 160ms var(--ease); }
 .ami-recap__night i[data-kind="needs"] { color: var(--warn); }
@@ -363,7 +463,7 @@ const css = `
 .ami-recap__lanes > section { padding: 13px 16px 16px; min-width: 0; }
 .ami-recap__lanes > section + section { border-top: 1px solid var(--line); }
 .ami-recap h4 { display: flex; align-items: center; gap: 7px; padding-bottom: 10px; font-size: 14px; font-weight: 500; }
-.ami-recap h4 span:last-child, .ami-recap section > p { color: var(--muted); font-weight: 400; }
+.ami-recap h4 > span:last-child, .ami-recap section > p { color: var(--muted); font-weight: 400; }
 .ami-recap ul { display: grid; gap: 8px; }
 .ami-recap li { display: flex; flex-direction: column; padding: 11px 12px; }
 .ami-recap li[data-lit] { border-color: var(--strong); }
@@ -384,4 +484,5 @@ const css = `
   .ami-recap__lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ami-recap__lanes > section + section { border-top: 0; border-left: 1px solid var(--line); }
 }
+@keyframes ami-recap-rise { from { opacity: 0; transform: scaleY(0); } }
 `;

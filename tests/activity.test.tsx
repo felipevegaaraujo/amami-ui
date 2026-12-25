@@ -122,7 +122,7 @@ describe("RunningNow", () => {
   it("opens onto the first task, walks with arrows and returns focus", async () => {
     const onPause = vi.fn();
     render(<RunningNow tasks={tasks} onPause={onPause} onOpen={() => {}} />);
-    const trigger = screen.getByRole("button", { name: /Background tasks:.*1 running,.*1 needs you/ });
+    const trigger = screen.getByRole("button", { name: /Background tasks:.*1 running.*1 needs you/ });
     trigger.focus();
     await userEvent.keyboard("{ArrowDown}");
     expect(document.activeElement?.textContent).toContain("Import");
@@ -276,9 +276,21 @@ describe("MultiAgentRun", () => {
     expect(screen.getByText("Found one")).toBeTruthy();
     expect(screen.getByText("1m 5s")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /Venue/ }));
-    expect(screen.queryByText("Scout")).toBeNull();
+    expect(screen.getByRole("button", { name: /Venue/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("Scout").closest(".ami-fold")!.hasAttribute("inert")).toBe(true);
     rerender(<MultiAgentRun title="Event" runs={[{ ...runs[0], agents: [{ ...runs[0].agents[0], state: "working" }] }]} />);
     expect(screen.queryByText("Found one")).toBeNull();
+  });
+  it("lets the reader scroll up, and offers the way back to the newest", async () => {
+    render(<MultiAgentRun title="Event" runs={runs} />);
+    const list = screen.getByRole("region", { name: /Agents working/ });
+    Object.defineProperties(list, { scrollHeight: { value: 900 }, clientHeight: { value: 300 } });
+    const to = (top: number) => { list.scrollTop = top; fireEvent.scroll(list); };
+    to(200); // gliding down towards new work is not the reader's doing
+    expect(screen.queryByRole("button", { name: "Newest" })).toBeNull();
+    to(100);
+    await userEvent.click(screen.getByRole("button", { name: "Newest" }));
+    expect(screen.queryByRole("button", { name: "Newest" })).toBeNull();
   });
   it("swaps Stop for Run again, and renders without runs", async () => {
     const onStop = vi.fn();
@@ -294,7 +306,7 @@ describe("MultiAgentRun", () => {
 describe("ToolActivity", () => {
   it("sums what is valid and reads dots out by keyboard", () => {
     render(<ToolActivity tools={[{ id: "a", name: "Search" }, { id: "b", name: "Code" }]} days={[{ label: "1", counts: { a: 1200, b: NaN } }, { label: "2", counts: { a: 5, b: -3 } }]} />);
-    expect(screen.getByText("1,205", { selector: "b" })).toBeTruthy();
+    expect(screen.getAllByText("1,205")).toHaveLength(2);
     expect(screen.getByRole("status").textContent).toBe("5 today");
     const field = screen.getByRole("group");
     fireEvent.keyDown(field, { key: "Home" });

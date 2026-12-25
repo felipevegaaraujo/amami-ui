@@ -51,7 +51,7 @@ export type AgentMonitorProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration panel icon */
+/* amami:shared core mark clock duration panel icon face motion flip morph roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -240,6 +240,147 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const STATES: Record<AgentRunState, { word: string; mark: MarkState }> = {
@@ -250,12 +391,26 @@ const STATES: Record<AgentRunState, { word: string; mark: MarkState }> = {
 const dollars = (n: number) => `$${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 const KIND_ICON = { read: "file", search: "search", edit: "edit", run: "play", think: "clock", web: "link" } as const;
 
+/** Text that gives way to its successor: the old words leave upwards while the new ones arrive. */
+function Change({ text }: { text: string }) {
+  const [was, setWas] = React.useState("");
+  React.useLayoutEffect(() => () => setWas(text), [text]);
+  return (
+    <span className="ami-monitor__change">
+      <span key={text} title={text}>{text}</span>
+      {was && was !== text && <i key={`${was}/${text}`} aria-hidden="true" data-old={was} />}
+    </span>
+  );
+}
+
 export function AgentMonitor({
   state = "idle", agent = { name: "Agent" }, steps = [], current, since, until, pausedFor = 0, cost, ask, outcome, error,
   onAllow, onDecline, onPause, onResume, onCancel, onRetry, onOpenLog, defaultFolded = false, className,
 }: AgentMonitorProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
+  const list = React.useRef<HTMLOListElement>(null);
+  const [lit, setLit] = React.useState<string | null>(null);
   const [folded, setFolded] = React.useState(defaultFolded);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const now = useClock(state === "running");
@@ -263,6 +418,8 @@ export function AgentMonitor({
   const [held, setHeld] = React.useState<number | null>(null);
   React.useEffect(() => { setHeld(state === "waiting" || state === "paused" ? Date.now() : null); }, [state]);
   const time = until ?? held ?? now;
+  useMorph(root);
+  useFlip(list);
 
   const active = steps.find((s) => s.state === "running");
   const past = steps.filter((s) => s.state === "done" || s.state === "failed");
@@ -281,6 +438,13 @@ export function AgentMonitor({
     : state === "idle" ? "Nothing to do yet"
     : current?.label ?? active?.label ?? "Getting started";
   const clock = since !== undefined && state !== "idle" ? formatDuration(time - since - pausedFor) : undefined;
+
+  const point = (step: string | null, scroll = false) => {
+    setLit(step);
+    if (!scroll || !step || !list.current) return;
+    const row = [...list.current.children].find((n) => (n as HTMLElement).dataset.flip === step) as HTMLElement | undefined;
+    if (row) list.current.scrollTop = Math.min(row.offsetTop - list.current.offsetTop, Math.max(list.current.scrollTop, row.offsetTop - list.current.offsetTop + row.offsetHeight - list.current.clientHeight));
+  };
 
   // The pressed control may be gone after the state changes; keep focus on the card
   const act = (run?: () => void) => { run?.(); root.current?.focus(); };
@@ -308,14 +472,22 @@ export function AgentMonitor({
     >
       <Base />
       <PanelStyle />
-      <style href="ami-monitor-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-monitor-2" precedence="ami">{css}</style>
       <header>
-        <span className="ami-monitor__face" aria-hidden="true">{agent.mark ?? agent.name.trim().charAt(0).toUpperCase()}</span>
+        <Face name={agent.name} logo={agent.mark} />
         <div>
           <h3 title={agent.name}>{agent.name}</h3>
-          {folded ? <p title={headline}>{headline}</p> : agent.role && <p title={agent.role}>{agent.role}</p>}
+          {folded ? <div className="ami-monitor__brief"><Change text={headline} /></div> : agent.role && <p title={agent.role}>{agent.role}</p>}
         </div>
-        <span className="ami-monitor__state" role="status"><Mark state={mark} />{word}</span>
+        {folded && past.length + (active ? 1 : 0) > 0 && (
+          <span className="ami-monitor__used" aria-hidden="true">
+            {[...past, ...(active ? [active] : [])].slice(-4).map((s) => (
+              <span key={s.id} className="ami-in" data-on={s === active || undefined} title={`${s.label}${s.took !== undefined ? `, ${formatDuration(s.took)}` : ""}`}>{lookOf(s)}</span>
+            ))}
+          </span>
+        )}
+        <span className="ami-monitor__state" role="status"><Mark key={mark} state={mark} /><Change text={word} /></span>
         <button type="button" className="ami-btn ami-monitor__fold" data-kind="quiet" aria-expanded={!folded} aria-label={`${folded ? "Show" : "Hide"} what ${agent.name} is doing`} onClick={() => fold(!folded)}>
           <Icon name={folded ? "down" : "up"} />
         </button>
@@ -323,24 +495,25 @@ export function AgentMonitor({
       {!folded && (
         <>
           <div className="ami-monitor__now">
-            <p className="ami-monitor__headline">{headline}</p>
+            <p key={headline} className="ami-monitor__headline">{headline}</p>
             {state === "waiting" && ask?.command && (
-              <pre tabIndex={0} aria-label="Command it wants to run">{ask.icon}<code>{ask.command}</code></pre>
+              <pre className="ami-in" tabIndex={0} aria-label="Command it wants to run">{ask.icon}<code>{ask.command}</code></pre>
             )}
             {state === "finished" && changes && <p className="ami-monitor__changes">{changes}</p>}
             <dl>
               {clock && <div><dt>Time</dt><dd suppressHydrationWarning>{clock}</dd></div>}
-              {cost !== undefined && <div><dt>Cost</dt><dd>{dollars(cost)}</dd></div>}
+              {cost !== undefined && <div><dt>Cost</dt><dd className={state === "running" ? "ami-shimmer" : undefined}><Roll text={dollars(cost)} /></dd></div>}
               {steps.length > 0 && <div><dt>Steps</dt><dd>{past.length} of {steps.length}</dd></div>}
             </dl>
           </div>
           {strip.length > 0 && (
-            <div className="ami-monitor__strip" role="img" aria-label={`Time per step: ${strip.map((s) => `${s.label} ${formatDuration(spent(s))}`).join(", ")}`} suppressHydrationWarning>
-              {strip.map((s) => <i key={s.id} data-state={s.state} data-lit={openId === s.id || undefined} style={{ flexGrow: spent(s) }} suppressHydrationWarning />)}
+            <div className="ami-monitor__strip" data-dim={lit || openId ? "" : undefined} data-over={state === "finished" || undefined} role="img" aria-label={`Time per step: ${strip.map((s) => `${s.label} ${formatDuration(spent(s))}`).join(", ")}`} suppressHydrationWarning>
+              {strip.map((s) => <i key={s.id} className={s.state === "running" && state === "running" ? "ami-sheen" : undefined} data-state={s.state} data-lit={openId === s.id || lit === s.id || undefined} onPointerEnter={() => point(s.id, true)} onPointerLeave={() => point(null)} style={{ flexGrow: spent(s) }} suppressHydrationWarning />)}
+              {state === "waiting" && <i data-state="waiting" />}
             </div>
           )}
           {past.length > 0 && (
-            <ol className="ami-monitor__steps" aria-label="Finished steps" tabIndex={0}>
+            <ol ref={list} className="ami-monitor__steps" aria-label="Finished steps" tabIndex={0}>
               {past.toReversed().map((s) => {
                 const open = openId === s.id;
                 const more = !!(s.tool || s.detail || s.output);
@@ -353,12 +526,12 @@ export function AgentMonitor({
                   </>
                 );
                 return (
-                  <li key={s.id}>
+                  <li key={s.id} data-flip={s.id} data-lit={lit === s.id || undefined} onPointerEnter={() => point(s.id)} onPointerLeave={() => point(null)}>
                     {more
                       ? <button type="button" data-step="" aria-expanded={open} aria-controls={`${id}-${s.id}`} onClick={() => setOpenId(open ? null : s.id)}>{row}</button>
                       : <div>{row}</div>}
                     {more && open && (
-                      <div id={`${id}-${s.id}`} className="ami-monitor__info">
+                      <div id={`${id}-${s.id}`} className="ami-monitor__info ami-pop-in">
                         {s.tool && <span className="ami-mono">{s.tool}</span>}
                         {s.detail && <p>{s.detail}</p>}
                         {s.output && <pre tabIndex={0} aria-label="Output"><code>{s.output}</code></pre>}
@@ -369,7 +542,7 @@ export function AgentMonitor({
               })}
             </ol>
           )}
-          <footer>
+          <footer key={state} className="ami-swap">
             {state === "waiting" && onAllow && <button type="button" className="ami-btn" data-kind="primary" onClick={() => act(onAllow)}>Allow</button>}
             {state === "waiting" && onDecline && <button type="button" className="ami-btn" onClick={() => act(onDecline)}>Decline</button>}
             {state === "running" && onPause && <button type="button" className="ami-btn" onClick={() => act(onPause)}><Icon name="pause" size={14} />Pause</button>}
@@ -385,10 +558,8 @@ export function AgentMonitor({
 }
 
 const css = `
-.ami-monitor { max-width: 440px; }
+.ami-monitor { container-type: inline-size; max-width: 440px; }
 .ami-monitor > header { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 8px 8px 16px; }
-.ami-monitor__face { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 50%; font-size: 12px; font-weight: 600; }
-.ami-monitor__face svg { width: 16px; height: 16px; }
 .ami-monitor > header > div { flex: 1 1 0; min-width: 0; line-height: 1.35; }
 .ami-monitor h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
 .ami-monitor > header :is(h3, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -396,6 +567,7 @@ const css = `
 .ami-monitor__state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ami-monitor[data-state="waiting"] .ami-monitor__state { color: var(--warn); }
 .ami-monitor[data-state="failed"] .ami-monitor__state { color: var(--bad); }
+.ami-monitor__brief { color: var(--muted); font-size: 12px; }
 .ami-monitor__fold { width: 32px; padding: 0; color: var(--muted); }
 .ami-monitor__now { padding: 14px 16px 16px; border-top: 1px solid var(--line); }
 .ami-monitor__headline { font-size: 18px; font-weight: 600; line-height: 1.3; letter-spacing: -0.03em; overflow-wrap: anywhere; }
@@ -407,15 +579,18 @@ const css = `
 .ami-monitor dt { color: var(--muted); font-size: 12px; }
 .ami-monitor dd { font-weight: 500; }
 .ami-monitor__strip { display: flex; gap: 2px; height: 6px; margin: 0 16px 14px; }
-.ami-monitor__strip i { flex: 1 1 0; min-width: 3px; border-radius: 1px; background: var(--strong); transition: flex-grow 300ms linear, background-color 160ms; }
+.ami-monitor__strip i { flex: 1 1 0; min-width: 3px; border-radius: 1px; background: var(--strong); transition: flex-grow 300ms linear, background-color 260ms, opacity 160ms; }
 .ami-monitor__strip i[data-state="running"] { background: var(--accent); }
 .ami-monitor__strip i[data-state="failed"] { background: var(--bad); }
+.ami-monitor__strip[data-over] i { background: var(--ink); }
+.ami-monitor__strip[data-dim] i:not([data-lit]) { opacity: 0.4; }
 .ami-monitor__strip i[data-lit] { background: var(--ink); }
+.ami-monitor__strip i[data-state="waiting"] { flex: 0 0 22px; background: var(--warn); animation: ami-monitor-breathe 2.2s ease-in-out infinite; }
 .ami-monitor__steps { max-height: 216px; overflow-y: auto; padding: 5px 0; border-top: 1px solid var(--line); }
 .ami-monitor__steps:focus-visible { outline-offset: -2px; }
 .ami-monitor__steps li > :is(button, div:first-child) { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 4px 16px; border: 0; background: none; text-align: left; }
 .ami-monitor__steps li > button { cursor: pointer; }
-.ami-monitor__steps li > button:hover { background: var(--fill); }
+.ami-monitor__steps li[data-lit] > button { background: var(--fill); }
 .ami-monitor__steps li > button:focus-visible { outline-offset: -2px; }
 .ami-monitor__icon { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--muted); }
 .ami-monitor__icon svg { width: 14px; height: 14px; }
@@ -429,4 +604,22 @@ const css = `
 .ami-monitor > footer { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
 .ami-monitor > footer:empty { display: none; }
 .ami-monitor > footer [data-kind="quiet"] { margin-left: auto; }
+.ami-monitor__change { position: relative; display: block; min-width: 0; }
+.ami-monitor__change > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ami-monitor-arrive 300ms var(--ease) backwards; }
+.ami-monitor__change > i { position: absolute; inset: 0; overflow: hidden; font-style: normal; white-space: nowrap; opacity: 0; pointer-events: none; animation: ami-monitor-leave 220ms ease-in; }
+.ami-monitor__change > i::before { content: attr(data-old); }
+@keyframes ami-monitor-arrive { from { opacity: 0; filter: blur(3px); transform: translateY(60%); } }
+@keyframes ami-monitor-leave { from { opacity: 1; } to { opacity: 0; filter: blur(3px); transform: translateY(-60%); } }
+
+.ami-monitor__used { display: flex; }
+.ami-monitor__used > span { display: grid; place-items: center; width: 22px; height: 22px; margin-left: -5px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); transition: transform 160ms var(--ease), color 160ms; }
+.ami-monitor__used > span:is([data-on], :hover) { color: var(--ink); }
+.ami-monitor__used > span:hover { z-index: 1; transform: translateY(-3px); }
+.ami-monitor__used svg { width: 12px; height: 12px; }
+.ami-monitor__headline { animation: ami-monitor-arrive 320ms var(--ease) backwards; }
+.ami-monitor__state > .ami-mark { animation: ami-pop-in 200ms var(--ease); }
+.ami-monitor__steps > li { animation: ami-monitor-drop 320ms var(--ease) backwards; }
+@keyframes ami-monitor-drop { from { opacity: 0; } }
+@keyframes ami-monitor-breathe { 50% { opacity: 0.35; } }
+@container (max-width: 330px) { .ami-monitor__used { display: none; } }
 `;

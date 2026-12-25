@@ -32,7 +32,7 @@ export type AgentIslandProps = {
   className?: string;
 };
 
-/* amami:shared core mark controlled panel icon */
+/* amami:shared core mark controlled panel icon flip motion */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -209,6 +209,82 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
 /* amami:end */
 
 const GLYPHS = { think: "clock", search: "search", read: "file", edit: "edit", run: "play", write: "edit", tool: "tool" } as const;
@@ -219,14 +295,27 @@ const minutes = (s: number) => {
 };
 
 function Dial({ status, progress }: { status: IslandStatus; progress?: number }) {
-  if (status === "done") return <Mark state="done" />;
-  if (progress === undefined || !Number.isFinite(progress)) return <Mark state={status === "working" ? "running" : status === "paused" ? "stopped" : "queued"} />;
-  const share = Math.min(1, Math.max(0, progress));
+  const known = progress !== undefined && Number.isFinite(progress);
+  if (status !== "done" && !known) return <Mark state={status === "working" ? "running" : status === "paused" ? "stopped" : "queued"} />;
+  const share = status === "done" ? 1 : Math.min(1, Math.max(0, progress ?? 0));
   return (
     <svg className="ami-island__dial" data-status={status} viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="6" />
       <circle cx="8" cy="8" r="6" pathLength="1" strokeDasharray={`${share} 1`} transform="rotate(-90 8 8)" />
+      {status === "done" && <path className="ami-draw" pathLength={1} d="M5.2 8.3 7.2 10.3 10.9 6" />}
     </svg>
+  );
+}
+
+/** Text that gives way to its successor: the old words leave upwards while the new ones arrive. */
+function Change({ text }: { text: string }) {
+  const [was, setWas] = React.useState("");
+  React.useLayoutEffect(() => () => setWas(text), [text]);
+  return (
+    <span className="ami-island__change">
+      <span key={text} title={text}>{text}</span>
+      {was && was !== text && <i key={`${was}/${text}`} aria-hidden="true" data-old={was} />}
+    </span>
   );
 }
 
@@ -242,17 +331,31 @@ export function AgentIsland({
   const says = status === "done" ? summary : status === "paused" ? "Paused" : status === "idle" ? "Ready" : step?.label ?? "Starting";
   const recent = steps.slice(-4);
 
-  // The pill eases from its old width to the one its new words need
-  const last = React.useRef(0);
+  // One shape: it eases from the size it had to the size its new contents need
+  const shape = React.useRef<HTMLDivElement>(null);
+  const list = React.useRef<HTMLOListElement>(null);
+  const last = React.useRef<{ width: number; height: number; open: boolean } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  const [leaving, setLeaving] = React.useState(false);
+  useFlip(list);
   React.useLayoutEffect(() => {
-    const el = head.current;
+    const el = shape.current;
     if (!el) return;
-    const from = last.current;
-    const to = el.offsetWidth;
-    last.current = shown ? 0 : to;
-    if (shown || !from || from === to || !el.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
-  }, [says, shown]);
+    const moving = running.current?.playState === "running";
+    const from = moving ? { width: Math.ceil(el.getBoundingClientRect().width), height: el.offsetHeight, open: last.current!.open } : last.current;
+    const target = last.current;
+    if (moving) running.current!.cancel();
+    const to = { width: Math.ceil(el.getBoundingClientRect().width), height: el.offsetHeight, open: shown };
+    last.current = to;
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!from || still || !el.animate || (!moving && target && target.width === to.width && target.height === to.height)) return;
+    if (from.open && !shown) setLeaving(true);
+    const size = (s: typeof to) => ({ width: `${s.width}px`, height: `${s.height}px`, borderRadius: s.open ? "16px" : "19px", overflow: "clip" });
+    // A spring that overshoots while shrinking would cut the words off
+    const grow = el.animate([size(from), size(to)], { duration: from.open === to.open ? 320 : 420, easing: to.width < from.width ? "cubic-bezier(0.2, 0.8, 0.2, 1)" : "cubic-bezier(0.3, 1.25, 0.5, 1)" });
+    grow.onfinish = () => setLeaving(false);
+    running.current = grow;
+  }, [says, shown, status, recent.length]);
 
   const close = React.useEffectEvent(() => setShown(false));
   React.useEffect(() => {
@@ -269,31 +372,32 @@ export function AgentIsland({
     >
       <Base />
       <PanelStyle />
-      <style href="ami-island-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-island-2" precedence="ami">{css}</style>
       <span className="ami-sr" role="status">{status === "working" && step ? step.label : says}</span>
-      <div className="ami-island__shape" data-open={shown || undefined}>
+      <div ref={shape} className="ami-island__shape" data-open={shown || undefined}>
         <button
           ref={head} type="button" className="ami-island__head" aria-expanded={shown} aria-controls={shown ? id : undefined}
           onClick={() => setShown(!shown)}
         >
           <Dial status={status} progress={progress} />
           <span className="ami-sr">{label} {agent.name}: </span>
-          {shown && <span className="ami-island__name">{agent.logo}<b>{agent.name}</b></span>}
-          <span key={shown ? "open" : says} className="ami-island__says" title={says}>{shown && status === "working" ? "Working" : says}</span>
+          {shown && <span className="ami-island__name ami-swap">{agent.logo}<b>{agent.name}</b></span>}
+          <span className={cx("ami-island__says", status === "working" && !shown && "ami-shimmer")}><Change text={shown && status === "working" ? "Working" : says} /></span>
           {elapsed !== undefined && <span className="ami-island__time">{minutes(elapsed)}</span>}
           <span className="ami-sr">{shown ? ", hide details" : ", show details"}</span>
           {shown && <Icon name="up" size={14} />}
         </button>
-        {shown && (
-          <div id={id} className="ami-island__panel">
+        {(shown || leaving) && (
+          <div id={id} className="ami-island__panel" inert={!shown} aria-hidden={!shown || undefined} data-leaving={!shown || undefined}>
             {recent.length === 0 ? <p>Steps will show here once {agent.name} starts.</p> : (
-              <ol aria-label="Last steps">
+              <ol ref={list} aria-label="Last steps">
                 {recent.map((s, i) => {
                   const on = i === recent.length - 1 && status !== "done";
                   return (
-                    <li key={s.id} data-on={on || undefined} aria-current={on ? "step" : undefined}>
-                      <Icon name={on ? GLYPHS[s.kind ?? "tool"] : "check"} size={14} />
-                      <span title={s.label}>{s.label}</span>
+                    <li key={s.id} data-flip={s.id} data-on={on || undefined} aria-current={on ? "step" : undefined}>
+                      <span key={on ? "on" : "off"} className="ami-island__glyph ami-swap"><Icon name={on ? GLYPHS[s.kind ?? "tool"] : "check"} size={14} /></span>
+                      <span className={cx("ami-island__step", on && status === "working" && "ami-shimmer")} title={s.label}>{s.label}</span>
                       {s.detail && <small>{s.detail}</small>}
                     </li>
                   );
@@ -322,25 +426,36 @@ const css = `
 .ami-island__shape { position: absolute; z-index: 5; top: 0; left: 50%; width: max-content; max-width: min(360px, 100%); border: 1px solid var(--line); border-radius: 19px; background: var(--surface); transform: translateX(-50%); transition: border-color 120ms; }
 .ami-island__shape:hover { border-color: var(--strong); }
 .ami-island__shape[data-open] { width: min(340px, 100%); border-color: var(--line); border-radius: 16px; box-shadow: var(--float); }
-.ami-island__head { display: flex; align-items: center; gap: 9px; max-width: 100%; height: 36px; padding: 0 14px 0 11px; border: 0; border-radius: 18px; background: none; text-align: left; overflow: hidden; cursor: pointer; }
+.ami-island__head { display: flex; align-items: center; gap: 9px; width: 100%; height: 36px; padding: 0 14px 0 11px; border: 0; border-radius: 18px; background: none; text-align: left; overflow: hidden; cursor: pointer; }
 .ami-island__shape[data-open] .ami-island__head { width: 100%; height: 44px; border-radius: 15px; }
-.ami-island__dial { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--line); stroke-width: 2; }
-.ami-island__dial circle + circle { stroke: var(--accent); transition: stroke-dasharray 400ms var(--ease); }
+.ami-island__dial { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ami-island__dial circle + circle { stroke: var(--accent); stroke-linecap: butt; transition: stroke-dasharray 700ms var(--ease), stroke 300ms; }
+.ami-island__dial[data-status="done"] :is(circle + circle, path) { stroke: var(--ink); stroke-width: 1.7; }
 .ami-island__dial[data-status="paused"] circle + circle { stroke: var(--muted); }
 .ami-island__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ami-island__name svg { width: 16px; height: 16px; }
 .ami-island__name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ami-island__says { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ami-island-in 240ms var(--ease); }
+.ami-island__says { min-width: 0; font-weight: 500; }
 .ami-island__shape[data-open] .ami-island__says { flex: 1; color: var(--muted); font-weight: 400; }
 .ami-island__time { flex: none; margin-left: auto; color: var(--muted); }
-.ami-island__panel { padding: 4px 14px 14px; border-top: 1px solid var(--line); animation: ami-island-in 240ms var(--ease); }
+.ami-island__panel { padding: 4px 14px 14px; border-top: 1px solid var(--line); animation: ami-island-in 320ms var(--ease); }
+.ami-island__panel[data-leaving] { position: absolute; top: 44px; left: 0; width: max(100%, 300px); opacity: 0; animation: ami-island-out 180ms ease-in; }
 .ami-island__panel > p { padding: 10px 0 0; color: var(--muted); }
-.ami-island li { display: flex; align-items: center; gap: 9px; min-height: 32px; color: var(--muted); }
-.ami-island li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-island__panel[data-leaving] * { animation: none; }
+.ami-island li { animation: ami-island-in 320ms var(--ease); display: flex; align-items: center; gap: 9px; min-height: 32px; color: var(--muted); }
+.ami-island__glyph { flex: none; display: grid; }
+.ami-island__step { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-island li small { font-size: 12px; white-space: nowrap; }
 .ami-island li[data-on] { color: var(--ink); font-weight: 500; }
 .ami-island li[data-on] .ami-icon { color: var(--accent); }
 .ami-island li[data-on] small { color: var(--muted); font-weight: 400; }
 .ami-island__actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 8px; }
 @keyframes ami-island-in { from { opacity: 0; } }
+.ami-island__change { position: relative; display: block; min-width: 0; }
+.ami-island__change > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ami-island-arrive 300ms var(--ease) backwards; }
+.ami-island__change > i { position: absolute; inset: 0; overflow: hidden; font-style: normal; white-space: nowrap; opacity: 0; pointer-events: none; animation: ami-island-leave 220ms ease-in; }
+.ami-island__change > i::before { content: attr(data-old); }
+@keyframes ami-island-arrive { from { opacity: 0; filter: blur(3px); transform: translateY(60%); } }
+@keyframes ami-island-leave { from { opacity: 1; } to { opacity: 0; filter: blur(3px); transform: translateY(-60%); } }
+@keyframes ami-island-out { from { opacity: 1; } }
 `;

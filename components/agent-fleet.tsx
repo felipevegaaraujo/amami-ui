@@ -46,7 +46,7 @@ export type AgentFleetProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled width panel icon */
+/* amami:shared core mark clock duration controlled width money panel icon flip morph motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -207,6 +207,13 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   return width;
 }
 
+/** $0.042, $1.20, $1,280 */
+function formatMoney(n: number, currency = "$") {
+  const size = Math.abs(Number.isFinite(n) ? n : 0);
+  const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
+  return `${n < 0 ? "-" : ""}${currency}${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -259,12 +266,124 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
 /* amami:end */
 
 const WORDS: Record<FleetStatus | "skipped", string> = {
   queued: "Queued", running: "Running", waiting: "Needs you", done: "Done", failed: "Failed", stopped: "Stopped", skipped: "Skipped",
 };
-const dollars = (n: number) => `$${n.toFixed(2)}`;
 const below = (a: FleetAgent): FleetAgent[] => (a.children ?? []).flatMap((c) => [c, ...below(c)]);
 const branch = (a: FleetAgent) => [a, ...below(a)].reduce((sum, x) => sum + (Number.isFinite(x.cost) ? x.cost! : 0), 0);
 
@@ -280,7 +399,7 @@ function phrase(a: FleetAgent) {
 }
 
 export function AgentFleet({
-  agents, open, defaultOpen, onOpenChange, onResolve, onSelect, now, formatCost = dollars, title = "Agents", className,
+  agents, open, defaultOpen, onOpenChange, onResolve, onSelect, now, formatCost = formatMoney, title = "Agents", className,
 }: AgentFleetProps) {
   const id = React.useId();
   const body = React.useRef<HTMLDivElement>(null);
@@ -288,14 +407,28 @@ export function AgentFleet({
   const width = useWidth(body);
   const wide = width >= 700;
   const [picked, setPicked] = useControlled<string | null>(open, defaultOpen === undefined ? agents[0]?.id ?? null : defaultOpen, onOpenChange);
+  // The open tree folds away before the next one draws itself
+  const [shown, setShown] = React.useState(picked);
+  React.useEffect(() => {
+    if (picked === shown) return;
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still || shown === null) return setShown(picked);
+    const t = setTimeout(() => setShown(picked), 220);
+    return () => clearTimeout(t);
+  }, [picked, shown]);
+  const section = React.useRef<HTMLElement>(null);
+  useSeen(section);
+  useMorph(section);
+  useFlip(body);
   const [stepsOf, setStepsOf] = React.useState<string | null>(null);
-  const [lines, setLines] = React.useState({ shift: 0, from: 0, to: [] as number[] });
+  const [lines, setLines] = React.useState({ lead: "", shift: 0, from: 0, to: [] as number[] });
 
   const all = agents.flatMap((a) => [a, ...below(a)]);
   const count = (s: FleetStatus) => all.filter((a) => a.status === s).length;
   const clock = useClock(now === undefined && count("running") > 0);
   const time = now ?? clock;
-  const lead = agents.find((a) => a.id === picked);
+  const lead = agents.find((a) => a.id === shown);
+  const leaving = picked !== shown;
   const need = count("waiting");
   const summary = [
     `${all.length} ${all.length === 1 ? "agent" : "agents"}`, count("running") > 0 && `${count("running")} running`,
@@ -305,13 +438,13 @@ export function AgentFleet({
   // Centre the open tree on its lead as far as the column reaches, then join the two
   const measure = React.useEffectEvent(() => {
     const el = tree.current;
-    const card = body.current?.querySelector<HTMLElement>('.ami-fleet__lead[aria-expanded="true"]');
-    if (!wide || !el || !card) return;
+    const card = body.current?.querySelector<HTMLElement>(".ami-fleet__lead[data-shown]");
+    if (!wide || !el || !card || !lead) return;
     const from = card.offsetTop + card.offsetHeight / 2;
     const column = card.closest("ul")!.offsetHeight;
     const shift = Math.round(Math.max(0, Math.min(from - el.offsetHeight / 2, column - el.offsetHeight)));
     const to = [...el.querySelectorAll<HTMLElement>(":scope > ul > li > .ami-fleet__sub")].map((n) => shift + n.offsetTop + 22);
-    setLines((l) => (l.shift === shift && l.from === from && l.to.join() === to.join() ? l : { shift, from, to }));
+    setLines((l) => (l.lead === lead.id && l.shift === shift && l.from === from && l.to.join() === to.join() ? l : { lead: lead.id, shift, from, to }));
   });
   React.useLayoutEffect(() => { measure(); });
   React.useEffect(() => {
@@ -319,7 +452,7 @@ export function AgentFleet({
     const watch = new ResizeObserver(() => measure());
     watch.observe(tree.current);
     return () => watch.disconnect();
-  }, [wide, picked]);
+  }, [wide, shown]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const leads = [...(body.current?.querySelectorAll<HTMLElement>(".ami-fleet__lead") ?? [])];
@@ -333,7 +466,7 @@ export function AgentFleet({
   const numbers = (a: FleetAgent, cost: number) => (
     <>
       {a.started !== undefined && (a.ended !== undefined || a.status === "running") && <span suppressHydrationWarning>{formatDuration((a.ended ?? time) - a.started)}</span>}
-      {cost > 0 && <span>{formatCost(cost)}</span>}
+      {cost > 0 && <span className={a.status === "running" ? "ami-shimmer" : undefined}>{formatCost(cost)}</span>}
     </>
   );
   const answer = (a: FleetAgent, action: FleetAction, word: string, kind?: "primary" | "quiet") => (
@@ -343,15 +476,17 @@ export function AgentFleet({
     >{word}</button>
   );
 
+  let order = 0;
   const renderSub = (a: FleetAgent) => {
+    const i = order++;
     const steps = stepsOf === a.id;
     const note = a.status === "waiting" ? a.ask : a.status === "failed" ? a.error : undefined;
     const asks = (a.status === "waiting" || a.status === "failed") && (note || onResolve);
     return (
-      <li key={a.id} data-muted={a.status === "queued" || a.status === "stopped" || undefined}>
-        <div className="ami-card ami-fleet__sub" tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape" && steps) { setStepsOf(null); e.currentTarget.querySelector<HTMLElement>("[data-steps]")?.focus(); } }}>
+      <li key={a.id} className="ami-fleet__item" data-muted={a.status === "queued" || a.status === "stopped" || undefined}>
+        <div className="ami-card ami-fleet__sub ami-in" data-flip={`sub-${a.id}`} style={{ "--i": i + 2 } as React.CSSProperties} tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape" && steps) { setStepsOf(null); e.currentTarget.querySelector<HTMLElement>("[data-steps]")?.focus(); } }}>
           <div className="ami-fleet__line">
-            <Mark state={a.status} />
+            <span key={a.status} className="ami-fleet__mark ami-pop-in"><Mark state={a.status} /></span>
             <h4 title={a.name}>{onSelect ? <button type="button" onClick={() => onSelect(a)}>{a.name}</button> : a.name}<span className="ami-sr">, {WORDS[a.status]}</span></h4>
             {(a.status === "waiting" || a.status === "failed") && <em data-status={a.status} aria-hidden="true">{WORDS[a.status]}</em>}
             <span className="ami-fleet__nums">{numbers(a, a.cost ?? 0)}</span>
@@ -361,7 +496,7 @@ export function AgentFleet({
             {a.task}
           </p>
           {asks && (
-            <div className="ami-fleet__note" data-status={a.status}>
+            <div className="ami-fleet__note ami-pop-in" data-status={a.status}>
               {note && <span>{note}</span>}
               {onResolve && (a.status === "waiting"
                 ? <div>{answer(a, "approve", "Approve", "primary")}{answer(a, "reject", "Reject")}</div>
@@ -374,9 +509,9 @@ export function AgentFleet({
             </button>
           )}
           {steps && (
-            <ol>
+            <ol className="ami-pop-in">
               {a.steps!.map((s, i) => (
-                <li key={i}>
+                <li key={i} className="ami-in" style={{ "--i": i + 1 } as React.CSSProperties}>
                   <span>{s.title}{s.tool && <span className="ami-mono"> {s.tool}</span>}</span>
                   <span>{s.status && s.status !== "done" ? WORDS[s.status] : s.took !== undefined ? formatDuration(s.took) : WORDS.done}</span>
                 </li>
@@ -389,19 +524,20 @@ export function AgentFleet({
     );
   };
   const renderTree = (a: FleetAgent) => (
-    <div ref={tree} id={`${id}-tree`} role="group" aria-label={`Sub-agents of ${a.name}`} className="ami-fleet__tree" style={wide ? { marginTop: lines.shift } : undefined} key={a.id}>
+    <div ref={tree} id={`${id}-tree`} role="group" aria-label={`Sub-agents of ${a.name}`} className="ami-fleet__tree" data-leaving={leaving || undefined} style={wide ? { marginTop: lines.shift } : undefined} key={a.id}>
       {a.children?.length ? <ul>{a.children.map(renderSub)}</ul> : <p className="ami-fleet__none">{a.name} works alone so far.</p>}
     </div>
   );
 
   return (
-    <section className={cx("ami ami-panel ami-fleet", className)} aria-label={title}>
+    <section ref={section} className={cx("ami ami-panel ami-fleet", className)} aria-label={title}>
       <Base />
       <PanelStyle />
-      <style href="ami-fleet-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-fleet-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
-        <span role="status">{summary}</span>
+        <span role="status"><span key={summary} className="ami-swap">{summary}</span></span>
         {agents.length > 0 && <b className="ami-head__end">{formatCost(agents.reduce((n, a) => n + branch(a), 0))}</b>}
       </header>
       {agents.length === 0 && <p className="ami-fleet__empty">Agents show up here once one starts.</p>}
@@ -413,7 +549,7 @@ export function AgentFleet({
             return (
               <li key={a.id}>
                 <button
-                  type="button" className="ami-card ami-fleet__lead" aria-expanded={on} aria-controls={on ? `${id}-tree` : undefined}
+                  type="button" className="ami-card ami-fleet__lead" data-flip={`lead-${a.id}`} data-shown={shown === a.id || undefined} aria-expanded={on} aria-controls={on && !leaving ? `${id}-tree` : undefined}
                   onClick={() => setPicked(on ? null : a.id)} onKeyDown={onKeyDown}
                 >
                   <span className="ami-fleet__line">
@@ -424,22 +560,22 @@ export function AgentFleet({
                   <span className="ami-fleet__task" title={a.task}>{a.task}</span>
                   {subs.length > 0 && <span className="ami-fleet__ticks" aria-hidden="true">{subs.map((s) => <i key={s.id} data-status={s.status} />)}</span>}
                   <span className="ami-fleet__foot">
-                    <span data-need={subs.some((s) => s.status === "waiting") ? "waiting" : subs.some((s) => s.status === "failed") ? "failed" : undefined}>{phrase(a)}</span>
+                    <span key={phrase(a)} className="ami-swap" data-need={subs.some((s) => s.status === "waiting") ? "waiting" : subs.some((s) => s.status === "failed") ? "failed" : undefined}>{phrase(a)}</span>
                     <span className="ami-fleet__nums">{numbers(a, branch(a))}</span>
                   </span>
                 </button>
-                {on && !wide && renderTree(a)}
+                {shown === a.id && !wide && renderTree(a)}
               </li>
             );
           })}
         </ul>
         {wide && lead && (
           <div className="ami-fleet__side">
-            <svg aria-hidden="true">
-              {lines.to.map((y, i) => {
+            <svg aria-hidden="true" key={`lines-${lead.id}`} data-leaving={leaving || undefined}>
+              {lines.lead === lead.id && lines.to.map((y, i) => {
                 const r = Math.min(8, Math.abs(y - lines.from) / 2);
                 const d = Math.sign(y - lines.from);
-                return <path key={i} d={r < 1 ? `M0 ${lines.from}H48` : `M0 ${lines.from}H${24 - r}Q24 ${lines.from} 24 ${lines.from + r * d}V${y - r * d}Q24 ${y} ${24 + r} ${y}H48`} />;
+                return <path key={i} className="ami-draw" pathLength={1} style={{ "--i": i } as React.CSSProperties} d={r < 1 ? `M0 ${lines.from}H48` : `M0 ${lines.from}H${24 - r}Q24 ${lines.from} 24 ${lines.from + r * d}V${y - r * d}Q24 ${y} ${24 + r} ${y}H48`} />;
               })}
             </svg>
             {renderTree(lead)}
@@ -479,7 +615,7 @@ const css = `
 .ami-fleet__side { position: relative; padding-left: 48px; }
 .ami-fleet__side > svg { position: absolute; left: 0; top: 0; width: 48px; height: 100%; overflow: visible; }
 .ami-fleet__side path { fill: none; stroke: var(--strong); }
-.ami-fleet__tree { position: relative; animation: ami-fleet-in 240ms var(--ease); }
+.ami-fleet__tree { position: relative; }
 .ami-fleet__tree ul > li + li { margin-top: 10px; }
 .ami-fleet__none { padding: 10px 2px; color: var(--muted); }
 .ami-fleet__sub { padding: 11px 13px; outline: none; }
@@ -514,5 +650,15 @@ const css = `
   .ami-fleet__sub .ami-fleet__line:has(em) { flex-wrap: wrap; gap: 0 8px; }
   .ami-fleet__sub .ami-fleet__line:has(em) .ami-fleet__nums { flex-basis: 100%; margin-left: 22px; }
 }
-@keyframes ami-fleet-in { from { opacity: 0; } }
+.ami-fleet__ticks i { transition: background-color 320ms; }
+.ami-fleet__mark { display: grid; flex: none; }
+.ami-fleet__side path { animation-duration: 420ms; }
+/* Going: the last card first, while its lines are pulled back into the lead */
+.ami-fleet__tree[data-leaving] .ami-fleet__sub { opacity: 0; transform: translateY(6px); transition: opacity 120ms, transform 120ms; }
+.ami-fleet__tree[data-leaving] > ul > li:nth-last-child(2) .ami-fleet__sub { transition-delay: 40ms; }
+.ami-fleet__tree[data-leaving] > ul > li:nth-last-child(n + 3) .ami-fleet__sub { transition-delay: 80ms; }
+.ami-fleet__side svg[data-leaving] path { stroke-dashoffset: 1; transition: stroke-dashoffset 180ms ease-in; }
+.ami-fleet__tree[data-leaving] li::before, .ami-fleet__tree[data-leaving] li::after { opacity: 0; transition: opacity 120ms; }
+.ami-fleet__tree li::before, .ami-fleet__tree li::after { animation: ami-fleet-line 240ms linear 160ms backwards; }
+@keyframes ami-fleet-line { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 `;

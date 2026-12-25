@@ -33,7 +33,7 @@ export type MultiAgentRunProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration panel icon */
+/* amami:shared core mark clock duration panel icon face motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -222,6 +222,101 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const STATES = { running: ["Running", "running"], done: ["Done", "done"], stopped: ["Stopped", "stopped"] } as const;
@@ -232,7 +327,12 @@ export function MultiAgentRun({
   title, runs, state = "running", startedAt, endedAt, stats = [], height = 336, onStop, onRestart, className,
 }: MultiAgentRunProps) {
   const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
   const list = React.useRef<HTMLDivElement>(null);
+  const top = React.useRef(0);
+  useSeen(root);
+  // A long run that is already there stands still; only what comes later arrives
+  const [calm] = React.useState(() => new Set(runs.reduce((n, r) => n + r.agents.length, 0) > 60 ? runs.flatMap((r) => [r.id, ...r.agents.map((a) => `${r.id}/${a.id}`)]) : []));
   const follow = React.useRef(true);
   const [away, setAway] = React.useState(false);
   const [folded, setFolded] = React.useState<string[]>([]);
@@ -241,11 +341,15 @@ export function MultiAgentRun({
   const agents = runs.flatMap((r) => r.agents);
   const through = agents.filter((a) => a.state === "done").length;
 
-  const toEnd = () => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; };
+  const toEnd = (glide = true) => {
+    const el = list.current;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollTo?.({ top: el.scrollHeight, behavior: glide && !still ? "smooth" : "auto" });
+  };
   React.useEffect(() => {
     const inner = list.current?.firstElementChild;
     const stay = () => { if (follow.current) toEnd(); };
-    stay();
+    if (follow.current) toEnd(false);
     if (!inner || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(stay);
     watch.observe(inner);
@@ -254,18 +358,26 @@ export function MultiAgentRun({
   const setFollow = (on: boolean) => { follow.current = on; setAway(!on); };
 
   return (
-    <section className={cx("ami ami-panel ami-multi", className)} aria-labelledby={id}>
+    <section ref={root} className={cx("ami ami-panel ami-multi", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
-      <style href="ami-multi-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-multi-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3 id={id}>{title}</h3>
-        <span className="ami-head__end ami-multi__state" role="status"><Mark state={mark} />{word}</span>
+        <span className="ami-head__end ami-multi__state" role="status"><span key={word} className="ami-multi__word ami-swap"><Mark state={mark} />{word}</span></span>
       </header>
       <div className="ami-multi__frame">
         <div
           ref={list} className="ami-multi__list" style={{ height: Math.max(120, height) }} tabIndex={0} role="region" aria-label={`Agents working on ${title}`}
-          onScroll={(e) => { const el = e.currentTarget; const end = el.scrollHeight - el.scrollTop - el.clientHeight < 24; if (end !== follow.current) setFollow(end); }}
+          onScroll={(e) => {
+            // Gliding down is ours; only a scroll upwards means the reader wants to stay
+            const el = e.currentTarget;
+            const end = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            const up = el.scrollTop < top.current - 1;
+            top.current = el.scrollTop;
+            if (end ? !follow.current : up && follow.current) setFollow(end);
+          }}
           onFocus={(e) => { if (e.target !== e.currentTarget && e.target.matches(":focus-visible") && e.currentTarget.scrollHeight > e.currentTarget.clientHeight) setFollow(false); }}
         >
           <ul>
@@ -274,36 +386,36 @@ export function MultiAgentRun({
               const ready = run.agents.length > 0 && run.agents.every((a) => a.state === "done");
               const done = run.agents.filter((a) => a.state === "done").length;
               return (
-                <li key={run.id}>
+                <li key={run.id} data-calm={calm.has(run.id) || undefined}><div>
                   <button
                     type="button" className="ami-multi__lead" aria-expanded={open}
                     onClick={() => setFolded(open ? [...folded, run.id] : folded.filter((x) => x !== run.id))}
                   >
-                    <span className="ami-multi__face" aria-hidden="true">{run.lead.logo ?? run.lead.name.trim().charAt(0).toUpperCase()}</span>
+                    <Face name={run.lead.name} logo={run.lead.logo} />
                     <span className="ami-multi__name">
                       <b title={run.title}>{run.title}</b>
-                      <span title={ready && run.result ? run.result : undefined}>{ready && run.result ? run.result : `Led by ${run.lead.name}`}</span>
+                      <span key={ready && run.result ? "result" : "lead"} className="ami-swap" title={ready && run.result ? run.result : undefined}>{ready && run.result ? run.result : `Led by ${run.lead.name}`}</span>
                     </span>
                     <span className="ami-multi__count">{run.agents.length > 0 ? `${done} of ${run.agents.length}` : "Planning"}</span>
-                    <Icon name={open ? "up" : "down"} size={14} />
+                    <Icon name="down" size={14} />
                   </button>
-                  {open && run.agents.length > 0 && (
-                    <ul>
-                      {run.agents.map((a) => {
+                  {run.agents.length > 0 && (
+                    <div className="ami-fold" data-open={open || undefined} inert={!open}><ul>
+                      {run.agents.map((a, i) => {
                         const at = a.state ?? "queued";
                         const halted = state === "stopped" && at === "working";
                         return (
-                          <li key={a.id} data-state={at}>
-                            <Mark state={halted ? "stopped" : MARK[at]} />
+                          <li key={a.id} data-state={at} data-calm={calm.has(`${run.id}/${a.id}`) || undefined} className="ami-in" style={{ "--i": i + 3 } as React.CSSProperties}>
+                            <span key={halted ? "halted" : at} className="ami-multi__mark ami-pop-in"><Mark state={halted ? "stopped" : MARK[at]} /></span>
                             <b title={a.name}>{a.logo && <span aria-hidden="true">{a.logo}</span>}{a.name}</b>
                             <span className="ami-sr">, {halted ? "Stopped" : WORDS[at]}: </span>
-                            <span title={a.task}>{a.task}</span>
+                            <span className={at === "working" && !halted ? "ami-shimmer" : undefined} title={a.task}>{a.task}</span>
                           </li>
                         );
                       })}
-                    </ul>
+                    </ul></div>
                   )}
-                </li>
+                </div></li>
               );
             })}
           </ul>
@@ -314,8 +426,8 @@ export function MultiAgentRun({
       <footer>
         <dl>
           {startedAt !== undefined && <div><dt>Time</dt><dd suppressHydrationWarning>{formatDuration(+(endedAt ?? clock) - +startedAt)}</dd></div>}
-          <div><dt>Finished</dt><dd>{through} of {agents.length}</dd></div>
-          {stats.map((s) => <div key={s.label}><dt>{s.icon}{s.label}</dt><dd>{s.value}</dd></div>)}
+          <div><dt>Finished</dt><dd><Roll text={`${through} of ${agents.length}`} /></dd></div>
+          {stats.map((s) => <div key={s.label}><dt>{s.icon}{s.label}</dt><dd>{typeof s.value === "string" ? <Roll text={s.value} /> : s.value}</dd></div>)}
         </dl>
         {state === "running"
           ? onStop && <button type="button" className="ami-btn" onClick={onStop}><Icon name="stop" size={14} />Stop</button>
@@ -333,21 +445,25 @@ const css = `
 .ami-multi__list { overflow-y: auto; }
 .ami-multi__list:focus-visible { outline-offset: -2px; }
 .ami-multi__list > p { padding: 20px 16px; color: var(--muted); }
-.ami-multi__list > ul > li { padding: 4px 0 8px; animation: ami-multi-in 280ms var(--ease); }
-.ami-multi__list > ul > li + li { border-top: 1px solid var(--line); }
+.ami-multi__list > ul > li { display: grid; grid-template-rows: 1fr; animation: ami-multi-open 280ms var(--ease) backwards; }
+.ami-multi__list > ul > li > div { min-height: 0; padding: 4px 0 8px; overflow: hidden; }
+.ami-multi__word { display: inline-flex; align-items: center; gap: 7px; }
+.ami-multi__mark { display: grid; flex: none; }
+.ami-multi li .ami-face { border-color: var(--strong); }
+.ami-multi__lead > .ami-icon { transition: transform 260ms var(--ease); }
+.ami-multi__lead[aria-expanded="true"] > .ami-icon { transform: rotate(180deg); }
+.ami-multi__list > ul > li + li > div { border-top: 1px solid var(--line); }
 .ami-multi__lead { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 16px; border: 0; background: none; text-align: left; line-height: 1.35; cursor: pointer; }
 .ami-multi__lead:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .ami-multi__lead:focus-visible { outline-offset: -3px; border-radius: 8px; }
 .ami-multi__lead > .ami-icon { color: var(--muted); }
-.ami-multi__face { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--strong); border-radius: 50%; font-size: 12px; font-weight: 600; }
-.ami-multi__face svg { width: 15px; height: 15px; }
 .ami-multi__name { flex: 1; min-width: 0; }
 .ami-multi__name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-multi__name b { font-weight: 600; }
 .ami-multi__name span { color: var(--muted); }
 .ami-multi__count { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ami-multi li ul { margin-left: 28px; padding: 0 16px 0 0; }
-.ami-multi li li { position: relative; display: flex; align-items: center; gap: 8px; min-height: 30px; padding-left: 24px; white-space: nowrap; animation: ami-multi-in 280ms var(--ease); }
+.ami-multi li li { position: relative; display: flex; align-items: center; gap: 8px; min-height: 30px; padding-left: 24px; white-space: nowrap; }
 .ami-multi li li::before { content: ""; position: absolute; left: 0; top: 0; width: 18px; height: 15px; border: solid var(--strong); border-width: 0 0 1px 1px; border-bottom-left-radius: 7px; }
 .ami-multi li li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--strong); }
 .ami-multi li li b { flex: 0 1 auto; min-width: 48px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
@@ -360,5 +476,8 @@ const css = `
 .ami-multi dt { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
 .ami-multi dt svg { width: 12px; height: 12px; }
 .ami-multi dd { font-weight: 500; white-space: nowrap; }
-@keyframes ami-multi-in { from { opacity: 0; } }
+.ami-multi li li::before, .ami-multi li li::after { animation: ami-multi-line 200ms linear calc(var(--i, 0) * 45ms) backwards; }
+.ami-multi [data-calm], .ami-multi li[data-calm]::before, .ami-multi li[data-calm]::after { animation: none !important; }
+@keyframes ami-multi-open { from { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes ami-multi-line { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 `;

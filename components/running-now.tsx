@@ -40,7 +40,7 @@ export type RunningNowProps = {
   className?: string;
 };
 
-/* amami:shared core mark controlled panel icon */
+/* amami:shared core mark controlled panel icon motion */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -217,6 +217,41 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
 /* amami:end */
 
 const LABELS: RunningNowLabels = {
@@ -231,10 +266,22 @@ function Ring({ task }: { task: RunningTask }) {
     <svg className="ami-now__ring" data-state={task.state} viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="10" />
       <circle cx="12" cy="12" r="10" pathLength="1" strokeDasharray={`${share || 0} 1`} transform="rotate(-90 12 12)" />
-      {task.state === "done" && <path d="M8 12.4 10.8 15 16 9.4" />}
+      {task.state === "done" && <path className="ami-draw" pathLength={1} d="M8 12.4 10.8 15 16 9.4" />}
       {task.state === "paused" && <path d="M10 9v6M14 9v6" />}
       {task.state === "needs-you" && <path d="M12 7.5v5.5M12 16.2h.01" />}
     </svg>
+  );
+}
+
+/** Text that gives way to its successor: the old words leave upwards while the new ones arrive. */
+function Change({ text }: { text: string }) {
+  const [was, setWas] = React.useState("");
+  React.useLayoutEffect(() => () => setWas(text), [text]);
+  return (
+    <span className="ami-now__change">
+      <span key={text} title={text}>{text}</span>
+      {was && was !== text && <i key={`${was}/${text}`} aria-hidden="true" data-old={was} />}
+    </span>
   );
 }
 
@@ -312,7 +359,8 @@ export function RunningNow({
     >
       <Base />
       <PanelStyle />
-      <style href="ami-now-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-now-2" precedence="ami">{css}</style>
       <span className="ami-sr" role="status">{need > 0 ? `${need} ${need === 1 ? words.needsYouOne : words.needsYou}` : ""}</span>
       <button
         ref={trigger} type="button" className="ami-btn" aria-haspopup="dialog" aria-expanded={shown} aria-controls={shown ? id : undefined}
@@ -321,11 +369,11 @@ export function RunningNow({
       >
         <Mark state={running ? "running" : need ? "waiting" : paused ? "stopped" : "queued"} />
         <span className="ami-sr">{words.title}: </span>
-        {parts.map((p, i) => <span key={i} data-need={i === parts.length - 1 && need > 0 ? "" : undefined}>{p}{i < parts.length - 1 && <span className="ami-sr">, </span>}</span>)}
+        {parts.map((p, i) => <span key={i} className="ami-now__count" data-need={i === parts.length - 1 && need > 0 ? "" : undefined}><Change text={p} />{i < parts.length - 1 && <span className="ami-sr">, </span>}</span>)}
         <Icon name={shown ? "up" : "down"} size={14} />
       </button>
       {shown && (
-        <div ref={pop} id={id} role="dialog" aria-label={words.title} tabIndex={-1} className="ami-pop ami-now__pop">
+        <div ref={pop} id={id} role="dialog" aria-label={words.title} tabIndex={-1} className="ami-pop ami-now__pop ami-pop-in">
           {tasks.length === 0 ? <p>{words.empty}</p> : (
             <ul onKeyDown={onListKey}>
               {tasks.map((t, i) => {
@@ -336,8 +384,8 @@ export function RunningNow({
                   <>
                     <Ring task={t} />
                     <span className="ami-now__title" title={t.title}>{t.title}</span>
-                    <span className="ami-now__step" title={t.step}>
-                      {word && <b data-state={t.state}>{word}</b>}{word && <span className="ami-sr">. </span>}{t.step}
+                    <span className="ami-now__step">
+                      {word && <b key={word} className="ami-swap" data-state={t.state}>{word}</b>}{word && <span className="ami-sr">. </span>}<Change text={t.step} />
                     </span>
                     <span className="ami-sr">. {t.done} of {t.total} steps</span>
                   </>
@@ -372,7 +420,7 @@ const css = `
 .ami-now > .ami-btn { gap: 9px; max-width: 100%; }
 .ami-now > .ami-btn [data-need] { color: var(--warn); }
 .ami-now > .ami-btn > .ami-icon { color: var(--muted); }
-.ami-now__pop { position: absolute; z-index: 20; top: calc(100% + 6px); width: min(348px, calc(100vw - 32px)); overflow: hidden; outline: none; animation: ami-now-in 160ms var(--ease); }
+.ami-now__pop { position: absolute; z-index: 20; top: calc(100% + 6px); width: min(348px, calc(100vw - 32px)); overflow: hidden; outline: none; }
 .ami-now[data-align="start"] .ami-now__pop { inset-inline-start: 0; }
 .ami-now[data-align="end"] .ami-now__pop { inset-inline-end: 0; }
 .ami-now__pop > p { padding: 16px; color: var(--muted); }
@@ -384,19 +432,26 @@ button.ami-now__row { cursor: pointer; }
 .ami-now__row:focus-visible { outline-offset: -2px; }
 .ami-now__ring { grid-row: 1 / 3; width: 24px; height: 24px; fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
 .ami-now li:hover .ami-now__ring circle:first-child { stroke: var(--strong); }
-.ami-now__ring :is(circle + circle, path) { stroke: var(--accent); transition: stroke-dasharray 400ms var(--ease); }
+.ami-now__ring :is(circle + circle, path) { stroke: var(--accent); transition: stroke-dasharray 600ms var(--ease), stroke 400ms; }
 .ami-now__ring circle + circle { stroke-linecap: butt; }
 .ami-now__ring[data-state="paused"] :is(circle + circle, path) { stroke: var(--muted); }
 .ami-now__ring[data-state="needs-you"] :is(circle + circle, path) { stroke: var(--warn); }
 .ami-now__ring[data-state="done"] :is(circle + circle, path) { stroke: var(--ink); }
-.ami-now__title, .ami-now__step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-now__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-now__title { align-self: end; font-weight: 500; }
-.ami-now__step { align-self: start; grid-column: 2; color: var(--muted); font-size: 12px; }
+.ami-now__step { display: flex; min-width: 0; white-space: nowrap; align-self: start; grid-column: 2; color: var(--muted); font-size: 12px; }
 .ami-now__step b { margin-right: 7px; font-weight: 500; color: var(--ink); }
 .ami-now__step b[data-state="needs-you"] { color: var(--warn); }
 .ami-now__act { width: 32px; padding: 0; color: var(--muted); }
 .ami-now__act:hover { background: var(--surface); color: var(--ink); }
 .ami-now__pop footer { padding: 5px; border-top: 1px solid var(--line); }
 .ami-now__pop footer .ami-btn { width: 100%; }
-@keyframes ami-now-in { from { opacity: 0; transform: translateY(-4px); } }
+.ami-now__change { position: relative; display: block; min-width: 0; }
+.ami-now__change > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: ami-now-arrive 300ms var(--ease) backwards; }
+.ami-now__change > i { position: absolute; inset: 0; overflow: hidden; font-style: normal; white-space: nowrap; opacity: 0; pointer-events: none; animation: ami-now-leave 220ms ease-in; }
+.ami-now__change > i::before { content: attr(data-old); }
+@keyframes ami-now-arrive { from { opacity: 0; filter: blur(3px); transform: translateY(60%); } }
+@keyframes ami-now-leave { from { opacity: 1; } to { opacity: 0; filter: blur(3px); transform: translateY(-60%); } }
+.ami-now__count { display: inline-block; }
+.ami-now__step > .ami-now__change { flex: 1; }
 `;

@@ -49,7 +49,7 @@ export type AgentCrewProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration width format panel icon */
+/* amami:shared core mark clock duration width count money ago panel icon motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -279,6 +279,78 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const WORDS: Record<CrewStatus, string> = { active: "Working", idle: "Idle", paused: "Paused", waiting: "Needs you", done: "Done", failed: "Failed" };
@@ -359,6 +431,9 @@ export function AgentCrew({
   const body = React.useRef<HTMLDivElement>(null);
   const cards = React.useRef(new Map<string, HTMLDivElement>());
   const width = useWidth(body);
+  const section = React.useRef<HTMLElement>(null);
+  useSeen(section);
+  useMorph(section);
   const [active, setActive] = React.useState(root.id);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [text, setText] = React.useState("");
@@ -406,13 +481,14 @@ export function AgentCrew({
   };
 
   return (
-    <section className={cx("ami ami-panel ami-crew", className)} aria-label={title}>
+    <section ref={section} className={cx("ami ami-panel ami-crew", className)} aria-label={title}>
       <Base />
       <PanelStyle />
-      <style href="ami-crew-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-crew-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
-        <span role="status">{summary}</span>
+        <span role="status"><span key={summary} className="ami-swap">{summary}</span></span>
         {!!projects?.length && (
           <span className="ami-head__end">
             <select className="ami-input" aria-label="Project" value={project ?? projects[0].id} onChange={(e) => onProjectChange?.(e.target.value)}>
@@ -422,13 +498,13 @@ export function AgentCrew({
         )}
       </header>
       <div className="ami-crew__body">
-        <div ref={body} className="ami-crew__map" style={{ height }}>
+        <div ref={body} key={root.id} className="ami-crew__map" style={{ height }}>
           <svg aria-hidden="true" width="100%" height={height}>
-            {nodes.filter((n) => n.parent).map((n) => <path key={n.agent.id} d={connector(n, card, wide)} />)}
+            {nodes.filter((n) => n.parent).map((n) => <path key={n.agent.id} className="ami-draw" pathLength={1} d={connector(n, card, wide)} style={{ "--i": n.level * 2 } as React.CSSProperties} />)}
             {way.map(({ node, up }, i) => (
               <path
                 key={`${latest.id}-${node.agent.id}`} d={connector(node, card, wide)} pathLength="1"
-                data-route={!fresh ? "still" : up ? "up" : "down"} style={{ animationDelay: `${i * 320}ms` }}
+                className={fresh ? undefined : "ami-draw"} data-route={!fresh ? "still" : up ? "up" : "down"} style={{ animationDelay: `${i * 320}ms` }}
               />
             ))}
           </svg>
@@ -440,16 +516,19 @@ export function AgentCrew({
                 <div
                   key={a.id} role="treeitem" aria-level={n.level + 1} aria-selected={openId === a.id} tabIndex={entry === a.id ? 0 : -1}
                   ref={(el) => { if (el) cards.current.set(a.id, el); else cards.current.delete(a.id); }}
-                  className="ami-card ami-crew__card" data-status={a.status} data-got={latest?.to === a.id || undefined}
-                  style={{ left: n.x, top: n.y, width: wide ? card : `calc(100% - ${n.x}px)`, height: HIGH }}
+                  className="ami-card ami-crew__card ami-in" data-status={a.status} data-got={latest?.to === a.id || undefined}
+                  style={{ left: n.x, top: n.y, width: wide ? card : `calc(100% - ${n.x}px)`, height: HIGH, "--i": n.level * 3 } as React.CSSProperties}
                   onFocus={() => setActive(a.id)} onClick={() => toggle(a)} onKeyDown={(e) => onKeyDown(e, n)}
                 >
+                  {fresh && latest.to === a.id && way.length > 0 && (
+                    <i key={latest.id} className="ami-crew__glow" data-from={way[way.length - 1].up ? "end" : "start"} style={{ animationDelay: `${way.length * 320 - 60}ms` }} />
+                  )}
                   <div className="ami-crew__top">
-                    {a.logo ?? <Mark state={MARK[a.status]} />}
+                    {a.logo ?? <Mark key={a.status} state={MARK[a.status]} />}
                     <b title={a.name}>{a.name}</b>
-                    <span data-word="">{WORDS[a.status]}</span>
+                    <span key={`${a.status}-word`} className="ami-swap" data-word="">{WORDS[a.status]}</span>
                   </div>
-                  <p title={a.activity}>{a.activity}</p>
+                  <p key={a.activity} className="ami-swap" title={a.activity}><span className={a.status === "active" ? "ami-shimmer" : undefined}>{a.activity}</span></p>
                   {a.context !== undefined ? (
                     <div className="ami-crew__context" data-full={full >= 0.95 ? "bad" : full >= 0.8 ? "warn" : undefined}>
                       <i><i style={{ width: `${full * 100}%` }} /></i>
@@ -464,7 +543,7 @@ export function AgentCrew({
       </div>
       <span className="ami-sr" role="status">{said}</span>
       {open ? (
-        <div className="ami-crew__detail" role="region" aria-labelledby={`${id}-name`} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
+        <div key={open.id} className="ami-crew__detail ami-pop-in" role="region" aria-labelledby={`${id}-name`} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}>
           <header>
             <h4 id={`${id}-name`}>{open.name}</h4>
             {open.model && <span>{open.model}</span>}
@@ -492,8 +571,8 @@ export function AgentCrew({
         </div>
       ) : latest && (
         <footer aria-live="polite">
-          <span>{find(latest.from)?.name ?? latest.from} handed to {find(latest.to)?.name ?? latest.to}</span>
-          {latest.label && <b>{latest.label}</b>}
+          <span key={`${latest.id}-who`} className="ami-swap">{find(latest.from)?.name ?? latest.from} handed to {find(latest.to)?.name ?? latest.to}</span>
+          {latest.label && <b key={latest.id} className="ami-swap">{latest.label}</b>}
         </footer>
       )}
     </section>
@@ -547,4 +626,10 @@ const css = `
 .ami-crew__detail form div { flex: 1 1 200px; display: flex; gap: 8px; min-width: 0; }
 .ami-crew__detail form .ami-input { flex: 1; min-width: 0; }
 .ami-crew__detail form [type="submit"] { width: 34px; min-height: 34px; padding: 0; }
+.ami-crew__card { transition: border-color 200ms; }
+/* What a handoff reaches lights up from the side it came in by, then goes quiet */
+.ami-crew__glow { position: absolute; inset: 0; border-radius: 7px; background: color-mix(in srgb, var(--accent) 16%, transparent); opacity: 0; pointer-events: none; animation: ami-crew-glow 1100ms var(--ease); }
+.ami-crew__glow[data-from="end"] { animation-name: ami-crew-glow-end; }
+@keyframes ami-crew-glow { from { opacity: 1; clip-path: inset(0 100% 0 0); } 45% { opacity: 1; clip-path: inset(0); } to { opacity: 0; clip-path: inset(0); } }
+@keyframes ami-crew-glow-end { from { opacity: 1; clip-path: inset(0 0 0 100%); } 45% { opacity: 1; clip-path: inset(0); } to { opacity: 0; clip-path: inset(0); } }
 `;

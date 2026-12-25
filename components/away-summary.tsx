@@ -41,7 +41,7 @@ export type AwaySummaryProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled panel icon */
+/* amami:shared core mark clock duration controlled panel icon motion morph roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -239,6 +239,91 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const LABELS: AwaySummaryLabels = {
@@ -257,6 +342,7 @@ export function AwaySummary({
   const root = React.useRef<HTMLElement>(null);
   const moveTo = React.useRef<string | null>(null);
   const [folded, setFolded] = useControlled(collapsed, defaultCollapsed, onCollapsedChange);
+  useMorph(root);
   const [all, setAll] = React.useState(false);
   const [busy, setBusy] = React.useState<string[]>([]);
   // Rows keep the place they first had, so answering one doesn't move the others
@@ -272,12 +358,12 @@ export function AwaySummary({
   const hidden = sorted.length - Math.max(1, limit);
   const need = items.filter((i) => i.kind === "needs-you").length;
   const facts = [
-    need > 0 && `${need} ${need === 1 ? "needs" : "need"} you`,
+    need > 0 && [need, need === 1 ? "needs you" : "need you"] as const,
     ...(["failed", "done"] as const).map((k) => {
       const n = items.filter((i) => i.kind === k).length;
-      return n > 0 && `${n} ${words[k].toLowerCase()}`;
+      return n > 0 && [n, words[k].toLowerCase()] as const;
     }),
-  ].filter(Boolean).join(", ");
+  ].filter((x) => !!x);
 
   React.useEffect(() => {
     if (!moveTo.current) return;
@@ -302,8 +388,9 @@ export function AwaySummary({
       <section ref={root} className={cx("ami ami-away", className)} aria-label={words.title}>
         <Base />
         <PanelStyle />
-        <style href="ami-away-1" precedence="ami">{css}</style>
-        <button type="button" className="ami-away__divider" aria-expanded={false} onClick={() => fold(false)}>
+      <MotionStyle />
+        <style href="ami-away-2" precedence="ami">{css}</style>
+        <button type="button" className="ami-away__divider ami-swap" aria-expanded={false} onClick={() => fold(false)}>
           <span suppressHydrationWarning>{words.title}{gone && `, ${gone}`}</span>
           <Icon name="down" size={14} />
         </button>
@@ -317,10 +404,11 @@ export function AwaySummary({
     >
       <Base />
       <PanelStyle />
-      <style href="ami-away-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-away-2" precedence="ami">{css}</style>
       <header>
         <h3 id={id} suppressHydrationWarning>{words.title}{gone && <span>{gone}</span>}</h3>
-        <p role="status">{facts}</p>
+        <p role="status">{facts.map(([n, word], i) => <React.Fragment key={word}>{i > 0 && ", "}<Roll text={`${n}`} /> {word}</React.Fragment>)}</p>
       </header>
       {items.length === 0 ? <p className="ami-away__empty">{words.empty}</p> : (
         <ul>
@@ -329,11 +417,11 @@ export function AwaySummary({
             const label = item.action ?? { "needs-you": words.decide, failed: words.retry, done: words.open }[item.kind];
             const waiting = busy.includes(item.id);
             return (
-              <li key={item.id} data-row={i}>
-                <Mark state={waiting ? "running" : MARK[item.kind]} />
+              <li key={item.id} data-row={i} className={i >= Math.max(1, limit) ? "ami-in" : undefined} style={{ "--i": i - limit } as React.CSSProperties}>
+                <span key={waiting ? "wait" : item.kind} className="ami-away__mark ami-pop-in" data-kind={waiting ? undefined : item.kind}><Mark state={waiting ? "running" : MARK[item.kind]} /></span>
                 <div>
                   <b title={item.title}>{item.title}</b>
-                  <p title={item.detail}><span data-kind={item.kind}>{word}</span>{item.detail && <span className="ami-sr">. </span>}{item.detail}</p>
+                  <p key={item.kind + item.detail} className="ami-swap" title={item.detail}><span data-kind={item.kind}>{word}</span>{item.detail && <span className="ami-sr">. </span>}{item.detail}</p>
                 </div>
                 {label && onAction && (
                   <button
@@ -391,4 +479,7 @@ const css = `
   .ami-away li { padding: 9px 0; }
   .ami-away li p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 }
+.ami-away__mark { display: grid; }
+.ami-away__mark[data-kind="needs-you"] > .ami-mark { animation: ami-away-breathe 2.6s ease-in-out infinite; }
+@keyframes ami-away-breathe { 50% { opacity: 0.45; } }
 `;

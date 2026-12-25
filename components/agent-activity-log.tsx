@@ -46,7 +46,7 @@ export type AgentActivityLogProps = {
   className?: string;
 };
 
-/* amami:shared core mark series pick panel icon */
+/* amami:shared core mark series pick panel icon motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -228,6 +228,57 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
 /* amami:end */
 
 const KINDS: Record<ActivityKind, string> = {
@@ -277,7 +328,13 @@ function layout(entries: ActivityEntry[]): LogRow[] {
 export function AgentActivityLog({
   entries, agents = [], onAnswer, task, formatTime = clockTime, title = "Activity", empty = "Nothing happened yet", className,
 }: AgentActivityLogProps) {
+  const root = React.useRef<HTMLElement>(null);
   const scroller = React.useRef<HTMLDivElement>(null);
+  const top = React.useRef(0);
+  // What is there at first arrives one after another; later entries come at once
+  const [settled, setSettled] = React.useState(false);
+  React.useEffect(() => { const t = setTimeout(() => setSettled(true), 1200); return () => clearTimeout(t); }, []);
+  useSeen(root);
   const follow = React.useRef(true);
   const answered = React.useRef<string | null>(null);
   const rows = layout(entries);
@@ -295,7 +352,8 @@ export function AgentActivityLog({
   React.useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const stay = () => { if (follow.current) el.scrollTop = el.scrollHeight; };
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const stay = () => { if (follow.current) el.scrollTo?.({ top: el.scrollHeight, behavior: still || !top.current ? "auto" : "smooth" }); };
     stay();
     if (typeof ResizeObserver === "undefined" || !el.firstElementChild) return;
     const watch = new ResizeObserver(stay);
@@ -311,27 +369,37 @@ export function AgentActivityLog({
     [...(scroller.current?.querySelectorAll<HTMLElement>("[data-answer]") ?? [])].find((n) => n.dataset.answer === id)?.focus();
   }, [entries]);
 
-  const line = (t: { lane: number; above: boolean; below: boolean }, key: string, color: string) => (t.above || t.below) && (
-    <i key={key} data-above={t.above || undefined} data-below={t.below || undefined} style={{ left: t.lane * LANE + 7, borderColor: color }} />
+  // Two halves, so that a new entry only draws the piece that leads to it
+  const line = (t: { lane: number; above: boolean; below: boolean }, key: string, color: string) => (
+    <React.Fragment key={key}>
+      {t.above && <i className="ami-in" data-above="" style={{ left: t.lane * LANE + 7, borderColor: color }} />}
+      {t.below && <i className="ami-in" data-below="" style={{ left: t.lane * LANE + 7, borderColor: color }} />}
+    </React.Fragment>
   );
 
   return (
-    <section className={cx("ami ami-panel ami-log", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-panel ami-log", className)} aria-label={title}>
       <Base />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-log-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-log-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {task && <span className="ami-log__task">{task}</span>}
         <span className="ami-head__end ami-log__state" role="status">
-          {asks > 0 ? `${asks} ${asks === 1 ? "question" : "questions"} for you` : working ? "Working" : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
+          <span key={asks ? "asks" : working ? "works" : "rests"} className="ami-swap">{asks > 0 ? `${asks} ${asks === 1 ? "question" : "questions"} for you` : working ? "Working" : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}</span>
         </span>
       </header>
       {entries.length === 0 ? <p className="ami-log__empty">{empty}</p> : (
         <div
           ref={scroller} className="ami-log__scroll" role="region" aria-label={`${title} log`} tabIndex={0}
-          onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) follow.current = true;
+            else if (el.scrollTop < top.current - 1) follow.current = false;
+            top.current = el.scrollTop;
+          }}
         >
           <ol style={{ "--rail": `${lanes * LANE + 15}px` } as React.CSSProperties}>
             {rows.map((row, i) => {
@@ -344,19 +412,19 @@ export function AgentActivityLog({
                 : entry.kind === "ask" && !entry.answer ? "waiting" : entry.kind === "done" ? "done" : undefined;
               const chip = entry.chip && <>{entry.chip.icon}<span>{entry.chip.label}</span></>;
               return (
-                <li key={entry.id} data-heading={heading ? "" : undefined}>
+                <li key={entry.id} data-heading={heading ? "" : undefined} style={{ "--i": settled ? 0 : Math.min(i, 14) } as React.CSSProperties}>
                   <div className="ami-log__rail" aria-hidden="true">
                     {line({ lane: 0, above: row.above, below: row.below }, "main", "var(--strong)")}
                     {row.tracks.map((t) => line(t, t.thread, dye(t.thread)))}
-                    {row.forks.map((t) => <i key={t.thread} data-fork="" style={{ left: 7, width: t.lane * LANE + 1, borderColor: dye(t.thread) }} />)}
-                    {row.joins.map((t) => <i key={t.thread} data-join="" style={{ left: 7, width: t.lane * LANE + 1, borderColor: dye(t.thread) }} />)}
-                    <span className="ami-log__node" style={{ left: row.lane * LANE }}>
+                    {row.forks.map((t) => <i key={t.thread} className="ami-in" data-fork="" style={{ left: 7, width: t.lane * LANE + 1, borderColor: dye(t.thread) }} />)}
+                    {row.joins.map((t) => <i key={t.thread} className="ami-in" data-join="" style={{ left: 7, width: t.lane * LANE + 1, borderColor: dye(t.thread) }} />)}
+                    <span key={state ?? "dot"} className="ami-log__node ami-in" style={{ left: row.lane * LANE }}>
                       {state ? <Mark state={state} /> : <b style={{ background: dye(entry.thread) }} />}
                     </span>
                   </div>
-                  <div className="ami-log__entry">
+                  <div className="ami-log__entry ami-in">
                     {heading && <h4>{heading}</h4>}
-                    <p>
+                    <p className={entry.status === "running" ? "ami-shimmer" : undefined}>
                       <span className="ami-sr">{KINDS[entry.kind]}: </span>
                       {agent && <strong>{agent.name} </strong>}
                       {entry.action}
@@ -370,7 +438,7 @@ export function AgentActivityLog({
                     {at && !Number.isNaN(at.getTime()) && <time dateTime={at.toISOString()} suppressHydrationWarning>{formatTime(at)}</time>}
                     {entry.quote && <blockquote>{entry.quote}</blockquote>}
                     {entry.kind === "ask" && (entry.answer ? (
-                      <span className="ami-log__answer" data-answer={entry.id} tabIndex={-1}>
+                      <span className="ami-log__answer ami-swap" data-answer={entry.id} tabIndex={-1}>
                         <Icon name={entry.answer === "approved" ? "check" : "x"} size={14} />
                         {entry.answer === "approved" ? "Approved" : "Not now"}
                       </span>
@@ -398,7 +466,7 @@ const css = `
 .ami-log__empty { padding: 20px 16px; color: var(--muted); }
 .ami-log__scroll { max-height: 440px; overflow-y: auto; padding: 14px 16px 6px; }
 .ami-log__scroll:focus-visible { outline-offset: -2px; border-radius: 12px; }
-.ami-log li { position: relative; padding-left: calc(var(--rail) + 11px); animation: ami-log-in 240ms var(--ease); }
+.ami-log li { position: relative; padding-left: calc(var(--rail) + 11px); }
 .ami-log__rail { --dot: 10px; position: absolute; inset: 0 auto 0 0; width: var(--rail); }
 .ami-log li[data-heading]:not(:first-child) .ami-log__rail { --dot: 46px; }
 .ami-log li[data-heading]:first-child .ami-log__rail { --dot: 34px; }
@@ -406,7 +474,6 @@ const css = `
 .ami-log__rail i:is([data-above], [data-below]) { border-left-width: 1px; }
 .ami-log__rail i[data-above] { top: 0; height: var(--dot); }
 .ami-log__rail i[data-below] { top: var(--dot); bottom: 0; }
-.ami-log__rail i[data-above][data-below] { top: 0; bottom: 0; height: auto; }
 .ami-log__rail i[data-fork] { top: var(--dot); bottom: 0; border-width: 1px 1px 0 0; border-top-right-radius: 8px; }
 .ami-log__rail i[data-join] { top: 0; height: calc(var(--dot) + 1px); border-width: 0 1px 1px 0; border-bottom-right-radius: 8px; }
 .ami-log__node { position: absolute; top: var(--dot); display: grid; place-items: center; width: 15px; height: 15px; margin-top: -7px; }
@@ -429,9 +496,21 @@ const css = `
 .ami-log blockquote { margin: 5px 0 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
 .ami-log__actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 .ami-log__answer { display: inline-flex; align-items: center; gap: 5px; justify-self: start; margin-top: 5px; border-radius: 4px; font-weight: 500; color: var(--ink); }
-@keyframes ami-log-in { from { opacity: 0; } }
 @container (max-width: 420px) {
   .ami-log__entry { grid-template-columns: minmax(0, 1fr); }
   .ami-log__entry time { grid-column: 1; }
 }
+/* The line runs from the dot before to the new one, a spark at its tip, then the dot lands */
+.ami-log__rail i { transform-origin: top; animation: ami-log-line 200ms linear calc(var(--i, 0) * 45ms) backwards; }
+.ami-log__rail i[data-above], .ami-log__rail i[data-join] { animation-delay: calc(var(--i, 0) * 45ms + 180ms); }
+.ami-log__rail i[data-fork] { animation-name: ami-log-fork; animation-duration: 260ms; }
+.ami-log__rail i[data-join] { animation-name: ami-log-join; animation-duration: 260ms; }
+.ami-log__rail i:is([data-above], [data-below])::after { content: ""; position: absolute; left: -2px; bottom: 0; width: 3px; height: min(14px, 100%); border-radius: 2px; background: var(--accent); opacity: 0; animation: ami-log-spark 420ms linear calc(var(--i, 0) * 45ms) backwards; }
+.ami-log__node.ami-in { animation: ami-log-dot 260ms var(--ease) calc(var(--i, 0) * 45ms + 320ms) backwards; }
+.ami-log__entry.ami-in { animation-name: ami-swap; animation-delay: calc(var(--i, 0) * 45ms + 120ms); }
+@keyframes ami-log-line { from { transform: scaleY(0); } }
+@keyframes ami-log-fork { from { clip-path: inset(0 100% 100% 0); } 50% { clip-path: inset(0 0 calc(100% - 9px) 0); } to { clip-path: inset(0); } }
+@keyframes ami-log-join { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes ami-log-spark { from, 70% { opacity: 1; } to { opacity: 0; } }
+@keyframes ami-log-dot { from { opacity: 0; transform: scale(0.2); } }
 `;
