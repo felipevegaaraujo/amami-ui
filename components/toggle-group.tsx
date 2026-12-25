@@ -1,338 +1,190 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Toggle Group – a row of toggle buttons, in a single self-contained file.
- * type="multiple" (the default): any number can be on – filters, formatting, visible columns.
- * type="single": at most one is on, and pressing it again turns it off – unlike the Segmented Control, which always
- * keeps one picked. "tray" (the default) sits them in a light-gray track like the Segmented Control, pressed ones
- * raised as white pills; "buttons" are separate white chips with an edge that wrap onto a new line when there are many.
- * A pressed item's fill grows in from its middle. One tab stop for the whole group; arrow keys move between the items,
- * Space or Enter flips one.
- * The styles are injected below, so no extra files are needed.
+ * Toggle Group: a row of buttons that each stay on or off, several at once or one that can be
+ * cleared. One tab stop, and the arrow keys only move the focus. Self-contained; MIT, amami-ui.
  */
 
-export type ToggleGroupItem<T extends string = string> = {
-  value: T;
-  label?: ReactNode;
-  icon?: ReactNode;
-  /** Accessible name and tooltip – needed when the item only shows an icon */
+export type ToggleGroupItem = {
+  value: string;
+  label?: string;
+  icon?: React.ReactNode;
+  /** Names an icon-only item and shows as its tooltip */
   ariaLabel?: string;
   disabled?: boolean;
 };
 
-type Shared<T extends string> = {
-  items: ToggleGroupItem<T>[];
-  /** sm 26 · md 30 · lg 36 high – bigger on touch screens */
+type Shared = Omit<React.ComponentProps<"div">, "onChange" | "defaultValue" | "children" | "role"> & {
+  items: ToggleGroupItem[];
+  /** One track with raised pills that scrolls sideways, or separate chips that wrap */
+  variant?: "tray" | "buttons";
   size?: "sm" | "md" | "lg";
-  /** "tray" = a light-gray track, pressed items raised as white pills · "buttons" = separate chips with an edge that wrap */
-  variant?: "buttons" | "tray";
-  /** Disables every item */
   disabled?: boolean;
-  "aria-label"?: string;
-  "aria-labelledby"?: string;
-  className?: string;
 };
+export type ToggleGroupProps = Shared & (
+  | { type?: "multiple"; value?: string[]; defaultValue?: string[]; onChange?: (value: string[]) => void }
+  /** At most one; pressing it again turns it off */
+  | { type: "single"; value?: string | null; defaultValue?: string | null; onChange?: (value: string | null) => void }
+);
 
-export type ToggleGroupProps<T extends string = string> = Shared<T> &
-  (
-    | {
-        /** Any number of items can be on */
-        type?: "multiple";
-        value?: T[];
-        defaultValue?: T[];
-        onChange?: (value: T[]) => void;
-      }
-    | {
-        /** At most one item is on; pressing it again turns it off (null) */
-        type: "single";
-        value?: T | null;
-        defaultValue?: T | null;
-        onChange?: (value: T | null) => void;
-      }
-  );
+/* amami:shared core controlled */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-export function ToggleGroup<T extends string = string>(props: ToggleGroupProps<T>) {
-  const {
-    items: rawItems,
-    size: sizeProp = "md",
-    variant: variantProp = "tray",
-    disabled = false,
-    "aria-label": ariaLabel,
-    "aria-labelledby": ariaLabelledby,
-    className,
-  } = props;
-  const single = props.type === "single";
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  // Gaps and repeated values are dropped – one value, one item
-  const items = useMemo(() => {
-    const seen = new Set<string>();
-    return (Array.isArray(rawItems) ? rawItems : []).filter((it): it is ToggleGroupItem<T> => {
-      if (!it || it.value == null || seen.has(String(it.value))) return false;
-      seen.add(String(it.value));
-      return true;
-    });
-  }, [rawItems]);
-  // Unknown sizes and variants fall back to the defaults
-  const size = sizeProp === "sm" || sizeProp === "lg" ? sizeProp : "md";
-  const variant = variantProp === "buttons" ? "buttons" : "tray";
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-  const [inner, setInner] = useState<T[]>(() => toList(props.defaultValue));
-  const controlled = props.value !== undefined;
-  const on = controlled ? toList(props.value) : inner;
-
-  const group = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState<T | null>(null);
-
-  const toggle = (v: T) => {
-    const item = items.find((it) => it.value === v);
-    if (!item || item.disabled || disabled) return;
-    const pressed = on.includes(v);
-    // Multiple keeps the items' order, whatever order they were pressed in
-    const next = single ? (pressed ? [] : [v]) : items.map((it) => it.value).filter((x) => (x === v ? !pressed : on.includes(x)));
-    if (!controlled) setInner(next);
-    if (props.type === "single") props.onChange?.(next[0] ?? null);
-    else props.onChange?.(next);
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
   };
+  return [value === undefined ? inner : value, set] as const;
+}
+/* amami:end */
 
-  const enabled = items.filter((it) => !it.disabled && !disabled);
-  // One tab stop: the item last focused, else the first one that's on, else the first one
-  const stop =
-    enabled.find((it) => it.value === focused)?.value ??
-    enabled.find((it) => on.includes(it.value))?.value ??
-    enabled[0]?.value;
+const listOf = (value: string[] | string | null | undefined) => (value == null ? [] : Array.isArray(value) ? value : [value]);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!enabled.length || e.altKey || e.ctrlKey || e.metaKey) return;
-    const buttons = Array.from(group.current?.querySelectorAll<HTMLButtonElement>(":scope > .ui-tgl__item:not(:disabled)") ?? []);
-    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+export function ToggleGroup({ items, type = "multiple", value, defaultValue, onChange, variant = "tray", size = "md", disabled = false, className, onKeyDown, ...rest }: ToggleGroupProps) {
+  const [on, setOn] = useControlled<string[]>(value === undefined ? undefined : listOf(value), listOf(defaultValue), (next) => {
+    if (type === "single") (onChange as ((v: string | null) => void) | undefined)?.(next[0] ?? null);
+    else (onChange as ((v: string[]) => void) | undefined)?.(next);
+  });
+  const [last, setLast] = React.useState<string>();
+  const open = disabled ? [] : items.filter((it) => !it.disabled);
+  const stop = open.find((it) => it.value === last) ?? open.find((it) => on.includes(it.value)) ?? open[0];
+
+  const press = (it: ToggleGroupItem) => {
+    const was = on.includes(it.value);
+    if (type === "single") setOn(was ? [] : [it.value]);
+    else setOn(items.map((x) => x.value).filter((v) => (v === it.value ? !was : on.includes(v))));
+  };
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+    const at = buttons.indexOf(e.target as HTMLButtonElement);
     if (at < 0) return;
-    // In right-to-left pages the left arrow goes on to the next item
-    const rtl = group.current ? getComputedStyle(group.current).direction === "rtl" : false;
-    const fwd = rtl ? "ArrowLeft" : "ArrowRight";
-    const back = rtl ? "ArrowRight" : "ArrowLeft";
-    let to = -1;
-    if (e.key === fwd || e.key === "ArrowDown") to = (at + 1) % buttons.length;
-    else if (e.key === back || e.key === "ArrowUp") to = (at - 1 + buttons.length) % buttons.length;
-    else if (e.key === "Home") to = 0;
-    else if (e.key === "End") to = buttons.length - 1;
-    if (to < 0) return;
+    const ahead = getComputedStyle(e.currentTarget).direction === "rtl" ? -1 : 1;
+    const step = { ArrowRight: ahead, ArrowLeft: -ahead, ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const to = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : step && (at + step + buttons.length) % buttons.length;
+    if (to === undefined) return;
     e.preventDefault();
     buttons[to].focus();
   };
 
   return (
-    <div
-      ref={group}
-      role="group"
-      aria-label={ariaLabel}
-      aria-labelledby={ariaLabelledby}
-      aria-disabled={disabled || undefined}
-      className={["ui-tgl", className].filter(Boolean).join(" ")}
-      data-size={size}
-      data-variant={variant}
-      data-disabled={disabled || undefined}
-      onKeyDown={onKeyDown}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many groups render */}
-      <style href="ui-toggle-group" precedence="default">
-        {css}
-      </style>
-      {items.map((it) => {
-        const pressed = on.includes(it.value);
-        // Without a label or icon the value names the item
-        const label = it.label ?? (it.icon ? null : String(it.value));
-        const iconOnly = label == null;
-        return (
-          <button
-            key={String(it.value)}
-            type="button"
-            className="ui-tgl__item"
-            aria-pressed={pressed}
-            aria-label={it.ariaLabel}
-            title={iconOnly ? it.ariaLabel : undefined}
-            data-icon-only={iconOnly || undefined}
-            disabled={it.disabled || disabled}
-            tabIndex={it.value === stop ? 0 : -1}
-            onFocus={() => setFocused(it.value)}
-            onClick={() => toggle(it.value)}
-          >
-            {it.icon != null && (
-              <span className="ui-tgl__icon" aria-hidden="true">
-                {it.icon}
-              </span>
-            )}
-            {label != null && (
-              <span className="ui-tgl__label" dir="auto">
-                {label}
-              </span>
-            )}
-          </button>
-        );
-      })}
+    <div {...rest} role="group" className={cx("ami ami-toggles", className)} data-variant={variant} data-size={size} onKeyDown={move}>
+      <Base />
+      <style href="ami-toggles-1" precedence="ami">{css}</style>
+      {items.map((it) => (
+        <button
+          key={it.value} type="button" aria-pressed={on.includes(it.value)} aria-label={it.ariaLabel} title={it.ariaLabel ?? it.label} data-square={!it.label || undefined}
+          disabled={disabled || it.disabled} tabIndex={it === stop ? 0 : -1} onFocus={() => setLast(it.value)} onClick={() => press(it)}
+        >
+          {it.icon && <span className="ami-toggles__icon" aria-hidden="true">{it.icon}</span>}
+          {it.label && <span className="ami-toggles__label">{it.label}</span>}
+        </button>
+      ))}
     </div>
   );
 }
 
-/** Value or values → a list; null, undefined and gaps drop out */
-function toList<T extends string>(v: T | T[] | null | undefined): T[] {
-  if (Array.isArray(v)) return v.filter((x) => x != null);
-  return v == null ? [] : [v];
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-tgl (see Theming in the docs) */
-.ui-tgl {
-  --ui-tgl-tray: var(--aui-subtle, #f0f0f0);
-  --ui-tgl-pill: var(--aui-surface, #ffffff);
-  --ui-tgl-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 8px -2px rgba(0, 0, 0, 0.06);
-  --ui-tgl-line: var(--aui-border, #e5e5e5);
-  --ui-tgl-line-strong: #d4d4d4;
-  --ui-tgl-chip: var(--aui-surface, #ffffff);
-  --ui-tgl-fill: #f0f0f0;
-  --ui-tgl-wash: rgba(0, 0, 0, 0.04);
-  --ui-tgl-ink: var(--aui-ink, #171717);
-  --ui-tgl-text: var(--aui-muted, #737373);
-  --ui-tgl-hover-text: var(--aui-ink, #404040);
-  --ui-tgl-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-tgl-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  /* Size: md */
-  --ui-tgl-h: 30px;
-  --ui-tgl-px: 12px;
-  --ui-tgl-fs: 13.5px;
-  --ui-tgl-icon-size: 15px;
-  --ui-tgl-gap: 8px;
-  --ui-tgl-pad: 3px;
-  --ui-tgl-r: calc(var(--aui-radius, 10px) + 1px);
-
-  box-sizing: border-box;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-tgl-gap);
-  max-width: 100%;
-  min-width: 0;
-  vertical-align: middle;
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: var(--ui-tgl-fs);
-  font-weight: 500;
-  line-height: 20px;
-  color: var(--ui-tgl-text);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-tgl[data-size="sm"] { --ui-tgl-h: 26px; --ui-tgl-px: 10px; --ui-tgl-fs: 12.5px; --ui-tgl-icon-size: 14px; --ui-tgl-gap: 6px; --ui-tgl-pad: 2px; --ui-tgl-r: calc(var(--aui-radius, 10px) - 1px); }
-.ui-tgl[data-size="lg"] { --ui-tgl-h: 36px; --ui-tgl-px: 16px; --ui-tgl-fs: 14px; --ui-tgl-icon-size: 16px; --ui-tgl-pad: 4px; --ui-tgl-r: calc(var(--aui-radius, 10px) + 3px); }
-.ui-tgl[data-disabled] { opacity: 0.5; }
-.ui-tgl *, .ui-tgl *::before, .ui-tgl *::after { box-sizing: border-box; }
-/* Nothing to show – no empty track */
-.ui-tgl:not(:has(> .ui-tgl__item)) { display: none; }
-
-/* An item: the pressed fill is its own layer, so it can grow in from the middle */
-.ui-tgl__item {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: var(--ui-tgl-h);
-  height: var(--ui-tgl-h);
-  margin: 0;
-  padding: 0 var(--ui-tgl-px);
-  border: 0;
-  border-radius: calc(var(--ui-tgl-r) - var(--ui-tgl-pad));
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: color 200ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 200ms var(--ui-tgl-ease);
-}
-.ui-tgl__item::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--ui-tgl-pill);
-  box-shadow: var(--ui-tgl-pill-shadow);
-  opacity: 0;
-  transform: scale(0.86);
-  pointer-events: none;
-  transition: opacity 160ms ease, transform 320ms var(--ui-tgl-ease);
-}
-.ui-tgl__item[aria-pressed="true"] { color: var(--ui-tgl-ink); }
-.ui-tgl__item[aria-pressed="true"]::before { opacity: 1; transform: none; }
-.ui-tgl__item[data-icon-only] { padding: 0; width: var(--ui-tgl-h); }
-.ui-tgl__item:active:not(:disabled) { transform: scale(0.96); }
-.ui-tgl__item:disabled { opacity: 0.4; cursor: not-allowed; }
-.ui-tgl[data-disabled] .ui-tgl__item:disabled { opacity: 1; }
-.ui-tgl__item:focus-visible { outline: 2px solid var(--ui-tgl-focus); outline-offset: 2px; }
-@media (hover: hover) {
-  .ui-tgl__item:not([aria-pressed="true"]):not(:disabled):hover { color: var(--ui-tgl-hover-text); }
-}
-
-.ui-tgl__icon, .ui-tgl__label { position: relative; z-index: 1; }
-.ui-tgl__icon { display: grid; flex: none; place-items: center; width: var(--ui-tgl-icon-size); height: var(--ui-tgl-icon-size); overflow: hidden; }
-.ui-tgl__icon svg, .ui-tgl__icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
-/* Long labels end in … instead of pushing the row wider than its container */
-.ui-tgl__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-/* Tray (default): the light-gray track of the Segmented Control; it scrolls sideways if it doesn't fit */
-.ui-tgl[data-variant="tray"] {
-  flex-wrap: nowrap;
-  gap: 0;
-  padding: var(--ui-tgl-pad);
-  overflow-x: auto;
-  border-radius: var(--ui-tgl-r);
-  background: var(--ui-tgl-tray);
-  scrollbar-width: none;
-}
-.ui-tgl[data-variant="tray"]::-webkit-scrollbar { display: none; }
-.ui-tgl[data-variant="tray"] .ui-tgl__item:focus-visible { outline-offset: -2px; }
-
-/* Buttons: separate white chips with an edge; pressed ones sink into a gray fill. Many of them wrap */
-.ui-tgl[data-variant="buttons"] .ui-tgl__item {
-  border-radius: calc(var(--ui-tgl-r) - 2px);
-  background: var(--ui-tgl-chip);
-  box-shadow: inset 0 0 0 1px var(--ui-tgl-line), 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-.ui-tgl[data-variant="buttons"] .ui-tgl__item::before { background: var(--ui-tgl-fill); box-shadow: inset 0 0 0 1px var(--ui-tgl-line-strong); }
-.ui-tgl[data-variant="buttons"] .ui-tgl__item[aria-pressed="true"] { box-shadow: none; }
-@media (hover: hover) {
-  .ui-tgl[data-variant="buttons"] .ui-tgl__item:not([aria-pressed="true"]):not(:disabled):hover { background: var(--aui-subtle, #fafafa); box-shadow: inset 0 0 0 1px var(--ui-tgl-line-strong), 0 1px 2px rgba(0, 0, 0, 0.04); }
-}
-
-/* Touch screens: every item at least 36px tall */
-@media (pointer: coarse) {
-  .ui-tgl[data-size] { --ui-tgl-h: 36px; }
-  .ui-tgl[data-size="lg"] { --ui-tgl-h: 40px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-tgl__item, .ui-tgl__item::before { transition: none; }
-  .ui-tgl__item:active:not(:disabled) { transform: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-tgl {
-  --ui-tgl-tray: var(--aui-subtle, #111113);
-  --ui-tgl-pill: var(--aui-surface, #26262a);
-  --ui-tgl-pill-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-tgl-line: var(--aui-border, #2a2a2e);
-  --ui-tgl-line-strong: #3a3a3f;
-  --ui-tgl-chip: var(--aui-surface, #161618);
-  --ui-tgl-fill: #26262a;
-  --ui-tgl-wash: rgba(255, 255, 255, 0.05);
-  --ui-tgl-ink: var(--aui-ink, #ededed);
-  --ui-tgl-text: var(--aui-muted, #8b8b92);
-  --ui-tgl-hover-text: var(--aui-ink, #c8c8cc);
-  --ui-tgl-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
-:where(.dark, [data-theme="dark"]) .ui-tgl[data-variant="buttons"] .ui-tgl__item { box-shadow: inset 0 0 0 1px var(--ui-tgl-line); }
+const css = `
+.ami-toggles { --h: 28px; display: flex; gap: 2px; width: fit-content; max-width: 100%; }
+.ami-toggles[data-size="sm"] { --h: 24px; }
+.ami-toggles[data-size="lg"] { --h: 36px; }
+.ami-toggles[data-variant="tray"] { padding: 2px; border-radius: 8px; background: var(--fill); overflow-x: auto; scrollbar-width: none; }
+.ami-toggles[data-variant="buttons"] { --h: 32px; flex-wrap: wrap; gap: 6px; }
+.ami-toggles[data-variant="buttons"][data-size="sm"] { --h: 28px; }
+.ami-toggles[data-variant="buttons"][data-size="lg"] { --h: 40px; }
+.ami-toggles > button { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: var(--h); max-width: 100%; height: var(--h); padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; isolation: isolate; transition: color 160ms, box-shadow 160ms, transform 160ms var(--ease); }
+.ami-toggles > button[data-square] { padding: 0; }
+.ami-toggles[data-size="lg"] > button:not([data-square]) { padding: 0 14px; }
+.ami-toggles > button::before { content: ""; position: absolute; z-index: -1; inset: 0; border: 1px solid var(--line); border-radius: inherit; background: var(--surface); opacity: 0; transform: scale(0.7); transition: opacity 160ms, transform 240ms var(--ease); }
+.ami-toggles > button:hover:enabled, .ami-toggles > [aria-pressed="true"] { color: var(--ink); }
+.ami-toggles > [aria-pressed="true"]::before { opacity: 1; transform: none; }
+.ami-toggles > button:active:enabled { transform: scale(0.97); }
+.ami-toggles > button:focus-visible { outline-offset: -2px; }
+.ami-toggles[data-variant="buttons"] > button { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.ami-toggles[data-variant="buttons"] > button:hover:enabled { box-shadow: inset 0 0 0 1px var(--strong); }
+.ami-toggles[data-variant="buttons"] > button::before { border-color: var(--ink); background: var(--fill); }
+.ami-toggles[data-variant="buttons"] > button:focus-visible { outline-offset: 2px; }
+.ami-toggles > button:disabled { opacity: 0.55; cursor: default; }
+.ami-toggles__icon { display: flex; }
+.ami-toggles__icon > svg { width: 16px; height: 16px; }
+.ami-toggles[data-size="sm"] .ami-toggles__icon > svg { width: 14px; height: 14px; }
+.ami-toggles__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .ami-toggles, .ami-toggles[data-variant][data-size] { --h: 38px; } .ami-toggles[data-variant][data-size="lg"] { --h: 44px; } }
 `;

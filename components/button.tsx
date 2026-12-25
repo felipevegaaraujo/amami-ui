@@ -1,473 +1,232 @@
 "use client";
 
-import {
-  isValidElement,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentPropsWithRef,
-  type SyntheticEvent,
-  type ReactNode,
-} from "react";
+import * as React from "react";
 
 /*
- * Button – a single self-contained file.
- * The styles are injected below, so no extra files are needed.
+ * Button: a native button in four kinds and three sizes. While it loads it keeps its label and its
+ * focus, and when its label changes the width follows. Self-contained; MIT, amami-ui.
  */
 
-export type ButtonProps = ComponentPropsWithRef<"button"> & {
-  /** primary: dark and filled · secondary: white with an outline · ghost: text only · destructive: red, for deleting */
-  variant?: "primary" | "secondary" | "ghost" | "destructive";
-  size?: "sm" | "md" | "lg";
-  /** Shows a shimmer over the label and blocks clicks */
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive";
+export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonProps = React.ComponentProps<"button"> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  /** Shows a spinner in place of the left icon and ignores clicks; the button stays focusable */
   loading?: boolean;
-  /** Icon before the label, e.g. an inline SVG */
-  icon?: ReactNode;
-  /** Icon after the label */
-  iconRight?: ReactNode;
+  /** Before the label. Without children the button is square and needs an `aria-label` */
+  icon?: React.ReactNode;
+  iconRight?: React.ReactNode;
 };
 
-export function Button({
-  variant = "primary",
-  size = "md",
-  loading = false,
-  icon,
-  iconRight,
-  children,
-  className,
-  disabled,
-  onClick,
-  onPointerEnter,
-  type = "button",
-  ref,
-  ...rest
-}: ButtonProps) {
-  // The shimmer copies the label, so it only works on plain text
-  const text = typeof children === "string" ? children : undefined;
-  // An empty string or false is no label – the icon stays centered
-  const hasLabel = children != null && children !== false && children !== "";
-  const iconOnly = !hasLabel && Boolean(icon || iconRight);
-  // Unknown values fall back to the defaults instead of an unstyled button
-  const tone = VARIANTS.includes(variant) ? variant : "primary";
-  const scale = SIZES.includes(size) ? size : "md";
+/* amami:shared core motion */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-  // Morph: when label or icon change, the width glides to its new size and the new content blurs in.
-  // Nothing animates on the first render.
-  const inner = useRef<HTMLButtonElement | null>(null);
-  const lastWidth = useRef(0);
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  const labelKey = text ?? "label";
-  const iconKey = loading && icon ? "spinner" : contentKey(icon);
-  const iconRightKey = contentKey(iconRight);
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  const content = `${labelKey}|${iconKey}|${iconRightKey}`;
-  const lastContent = useRef(content);
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-  // Runs after every render, so the remembered width is always current
-  useLayoutEffect(() => {
-    const el = inner.current;
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+/* amami:end */
+
+const KINDS = { primary: "primary", secondary: undefined, ghost: "quiet", destructive: "danger" };
+
+/** The words in a label, to notice when they change. */
+const textOf = (node: React.ReactNode): string =>
+  Array.isArray(node) ? node.map(textOf).join("")
+    : React.isValidElement<{ children?: React.ReactNode }>(node) ? textOf(node.props.children)
+      : typeof node === "string" || typeof node === "number" ? `${node}` : "";
+
+/** Glides the button to its new width and brings changed [data-part]s out of a blur. Never on first render. */
+function useSwap(button: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef<{ width: number; parts: Record<string, string> } | null>(null);
+  const glide = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = button.current;
     if (!el) return;
-    const width = el.getBoundingClientRect().width;
-    const from = lastWidth.current;
-    const changed = lastContent.current !== content;
-    lastWidth.current = width;
-    lastContent.current = content;
-    if (!changed || !from || Math.abs(from - width) < 0.5) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    el.animate([{ width: `${from}px` }, { width: `${width}px` }], {
-      duration: 480,
-      easing: "cubic-bezier(0.25, 1, 0.5, 1)",
-    });
+    const before = last.current;
+    const nodes = [...el.querySelectorAll<HTMLElement>(":scope > [data-part]")];
+    const parts = Object.fromEntries(nodes.map((n) => [n.dataset.part!, n.dataset.now ?? ""]));
+    const changed = nodes.filter((n) => before?.parts[n.dataset.part!] !== n.dataset.now);
+    const gliding = glide.current?.playState === "running";
+    if (before && !changed.length && nodes.length === Object.keys(before.parts).length) {
+      if (!gliding) before.width = el.offsetWidth;
+      return;
+    }
+    const from = gliding ? el.offsetWidth : before?.width;
+    glide.current?.cancel();
+    const width = el.offsetWidth;
+    last.current = { width, parts };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (from === undefined || still || !el.animate) return;
+    const timing = { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
+    if (Math.abs(from - width) > 1) {
+      glide.current = el.animate([{ width: `${from}px`, overflow: "clip" }, { width: `${width}px`, overflow: "clip" }], timing);
+    }
+    for (const n of changed) n.animate([{ opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0)" }], timing);
   });
+}
+
+export function Button({ variant = "primary", size = "md", loading = false, icon, iconRight, className, children, onClick, ref, ...rest }: ButtonProps) {
+  const button = React.useRef<HTMLButtonElement>(null);
+  React.useImperativeHandle(ref, () => button.current!);
+  useSwap(button);
+  const words = textOf(children);
+  const bare = children === undefined || children === null || children === false || children === "";
 
   return (
-    <>
-      {/* React 19 hoists this into <head> once, no matter how many buttons render */}
-      <style href="ui-button" precedence="default">
-        {css}
-      </style>
-      <button
-        type={type}
-        className={["ui-button", className].filter(Boolean).join(" ")}
-        data-variant={tone}
-        data-size={scale}
-        data-loading={loading || undefined}
-        data-icon-only={iconOnly || undefined}
-        data-ready={ready || undefined}
-        ref={(el) => {
-          inner.current = el;
-          if (typeof ref === "function") ref(el);
-          else if (ref) ref.current = el;
-        }}
-        disabled={disabled}
-        aria-busy={loading || undefined}
-        aria-disabled={loading || undefined}
-        onClick={(event) => {
-          if (loading) {
-            event.preventDefault();
-            return;
-          }
-          onClick?.(event);
-        }}
-        onPointerEnter={(event) => {
-          // A label cut short shows its full text on hover
-          const label = event.currentTarget.querySelector<HTMLElement>(".ui-button__label");
-          if (label && text && !rest.title) label.title = label.scrollWidth > label.clientWidth + 1 ? text : "";
-          onPointerEnter?.(event);
-        }}
-        {...rest}
-      >
-        {/* New keys remount the parts that changed, which replays their enter animation */}
-        {icon && (
-          <span className="ui-button__icon" aria-hidden="true" key={`icon-${iconKey}`} onErrorCapture={hideBroken}>
-            {loading ? <Spinner /> : icon}
-          </span>
-        )}
-        {hasLabel && (
-          <span className="ui-button__label" data-text={text} dir="auto" key={`label-${labelKey}`}>
-            {children}
-          </span>
-        )}
-        {iconRight && (
-          <span className="ui-button__icon" aria-hidden="true" key={`icon-right-${iconRightKey}`} onErrorCapture={hideBroken}>
-            {iconRight}
-          </span>
-        )}
-      </button>
-    </>
+    <button
+      {...rest} ref={button} className={cx("ami ami-btn ami-button", className)} data-kind={KINDS[variant]} data-size={size} data-square={bare || undefined}
+      aria-busy={loading || rest["aria-busy"]}
+      onClick={(e) => {
+        // Also stops a loading submit button from sending its form again
+        if (loading) { e.preventDefault(); e.stopPropagation(); return; }
+        onClick?.(e);
+      }}
+    >
+      <Base />
+      <MotionStyle />
+      <style href="ami-button-1" precedence="ami">{css}</style>
+      {(loading || icon) && (
+        <span className="ami-button__icon" data-part="icon" data-now={`${loading} ${words}`} aria-hidden="true">
+          {loading ? <svg className="ami-button__spin" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><path d="M8 2a6 6 0 0 1 6 6" /></svg> : icon}
+        </span>
+      )}
+      {!bare && <span className={cx("ami-button__label", loading && "ami-shimmer")} data-part="label" data-now={words}>{children}</span>}
+      {iconRight && <span className="ami-button__icon" aria-hidden="true">{iconRight}</span>}
+    </button>
   );
 }
 
-const VARIANTS = ["primary", "secondary", "ghost", "destructive"];
-const SIZES = ["sm", "md", "lg"];
-
-/** An icon image that fails to load leaves an empty slot instead of a broken-image glyph */
-const hideBroken = (event: SyntheticEvent<HTMLElement>) => {
-  if (event.target instanceof HTMLImageElement) event.target.style.visibility = "hidden";
-};
-
-/** Shown in place of the left icon while loading */
-const Spinner = () => (
-  <svg
-    className="ui-button__spinner"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={2}
-    strokeLinecap="round"
-  >
-    <circle cx="12" cy="12" r="8.5" opacity={0.2} />
-    <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
-  </svg>
-);
-
-/** A stable id per icon component, so swapping e.g. <CopyIcon /> for <CheckIcon /> counts as a change */
-const ids = new WeakMap<object, number>();
-let nextId = 1;
-function contentKey(node: ReactNode) {
-  if (!isValidElement(node) || typeof node.type === "string") return 0;
-  const type = node.type as object;
-  if (!ids.has(type)) ids.set(type, nextId++);
-  return ids.get(type)!;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-button (see Theming in the docs) */
-.ui-button {
-  --ui-btn-ink: var(--aui-ink, #171717);
-  --ui-btn-on-ink: #fafafa;
-  --ui-btn-dark-top: #323137;
-  --ui-btn-dark-bottom: #201e25;
-  --ui-btn-dark-hover-top: #3c3b42;
-  --ui-btn-dark-hover-bottom: #29272f;
-  --ui-btn-edge-top: #4b4951;
-  --ui-btn-edge-mid: #31303a;
-  --ui-btn-edge-bottom: #18171b;
-  --ui-btn-ring: #0d0d0d;
-  --ui-btn-dark-shadow: rgba(0, 0, 0, 0.1);
-  --ui-btn-surface: var(--aui-surface, #ffffff);
-  --ui-btn-surface-hover: #fafafa;
-  --ui-btn-surface-shadow: rgba(0, 0, 0, 0.06);
-  --ui-btn-line: var(--aui-border, #e5e5e5);
-  --ui-btn-muted: var(--aui-muted, #737373);
-  --ui-btn-hover: #404040;
-  --ui-btn-fill: #f0f0f0;
-  --ui-btn-shine: rgba(255, 255, 255, 0.82);
-  --ui-btn-shine-on-ink: rgba(255, 255, 255, 0.95);
-  --ui-btn-danger: var(--aui-danger, #c4320a);
-  --ui-btn-danger-bg: #ffe9e6;
-  --ui-btn-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-btn-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --ui-btn-load: 650ms;
-
-  --h: 40px;
-  --px: 16px;
-  --gap: 8px;
-  --fs: 14px;
-  --icon: 18px;
-  --radius: var(--aui-radius, 12px);
-
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--gap);
-  height: var(--h);
-  padding: 0 var(--px);
-  margin: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: var(--fs);
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.01em;
-  max-width: 100%;
-  min-width: 0;
-  white-space: nowrap;
-  text-decoration: none;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  -webkit-font-smoothing: antialiased;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms var(--ui-btn-ease),
-    opacity 160ms ease;
-}
-
-.ui-button[data-size="sm"] {
-  --h: 32px;
-  --px: 12px;
-  --gap: 6px;
-  --fs: 13px;
-  --icon: 16px;
-  --radius: calc(var(--aui-radius, 12px) - 2px);
-}
-.ui-button[data-size="lg"] {
-  --h: 48px;
-  --px: 20px;
-  --gap: 10px;
-  --fs: 15px;
-  --icon: 20px;
-  --radius: calc(var(--aui-radius, 12px) + 2px);
-}
-.ui-button[data-icon-only] {
-  width: var(--h);
-  padding: 0;
-}
-
-/* primary: like the send button */
-/* primary: a dark gradient with a light edge running down the border and a 1px ring */
-.ui-button[data-variant="primary"] {
-  background:
-    linear-gradient(var(--ui-btn-dark-top), var(--ui-btn-dark-bottom)) padding-box,
-    linear-gradient(var(--ui-btn-edge-top), var(--ui-btn-edge-mid), var(--ui-btn-edge-bottom)) border-box;
-  color: var(--ui-btn-on-ink);
-  box-shadow:
-    0 0 0 1px var(--ui-btn-ring),
-    0 2px 4px var(--ui-btn-dark-shadow);
-}
-.ui-button[data-variant="primary"]:hover:not(:disabled) {
-  background:
-    linear-gradient(var(--ui-btn-dark-hover-top), var(--ui-btn-dark-hover-bottom)) padding-box,
-    linear-gradient(var(--ui-btn-edge-top), var(--ui-btn-edge-mid), var(--ui-btn-edge-bottom)) border-box;
-}
-
-/* secondary: white with the card outline */
-.ui-button[data-variant="secondary"] {
-  background: var(--ui-btn-surface);
-  border-color: var(--ui-btn-line);
-  color: var(--ui-btn-ink);
-  box-shadow: 0 1px 2px var(--ui-btn-surface-shadow);
-}
-.ui-button[data-variant="secondary"]:hover:not(:disabled) {
-  background: var(--ui-btn-surface-hover);
-}
-
-/* ghost: a muted label, the gray layer appears on hover */
-.ui-button[data-variant="ghost"] {
-  background: transparent;
-  color: var(--ui-btn-muted);
-}
-.ui-button[data-variant="ghost"]:hover:not(:disabled) {
-  background: var(--ui-btn-fill);
-  color: var(--ui-btn-hover);
-}
-
-/* destructive: red label on a light red fill */
-.ui-button[data-variant="destructive"] {
-  background: var(--ui-btn-danger-bg);
-  color: var(--ui-btn-danger);
-}
-.ui-button[data-variant="destructive"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-btn-danger-bg) 88%, var(--ui-btn-danger));
-}
-.ui-button[data-variant="destructive"] .ui-button__label::after {
-  --ui-btn-shine: rgba(255, 255, 255, 0.82);
-}
-
-.ui-button:active:not(:disabled):not([data-loading]) {
-  transform: scale(0.97);
-}
-.ui-button:focus-visible {
-  outline: 2px solid var(--ui-btn-focus);
-  outline-offset: 2px;
-}
-.ui-button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.ui-button[data-loading] {
-  cursor: default;
-}
-
-.ui-button__icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--icon);
-  height: var(--icon);
-}
-.ui-button__icon {
-  overflow: hidden;
-}
-.ui-button__icon > svg,
-.ui-button__icon > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.ui-button__icon > img {
-  object-fit: contain;
-}
-
-/* Morph: the button clips while its width glides; changed parts blur in */
-.ui-button {
-  overflow: clip;
-}
-.ui-button[data-ready] .ui-button__label {
-  animation: ui-button-label-in 480ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
-.ui-button[data-ready] .ui-button__icon {
-  animation: ui-button-icon-in 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
-
-/* Loading: a band sweeps across a copy of the label, like "Request approval" in the Chat Composer */
-/* A label too long for its parent ends in "…" – the full text shows on hover */
-.ui-button__label {
-  position: relative;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* Room for descenders now that the label clips */
-  line-height: normal;
-}
-.ui-button__label::after {
-  content: attr(data-text);
-  content: attr(data-text) / "";
-  position: absolute;
-  inset: 0;
-  white-space: nowrap;
-  color: transparent;
-  background: linear-gradient(90deg, transparent 38%, var(--ui-btn-shine) 50%, transparent 62%) 100% 0 / 300% 100%
-    no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  opacity: 0;
-  pointer-events: none;
-}
-.ui-button[data-variant="primary"] .ui-button__label::after {
-  --ui-btn-shine: var(--ui-btn-shine-on-ink);
-}
-.ui-button[data-loading] .ui-button__label {
-  color: color-mix(in srgb, currentColor 55%, transparent);
-}
-.ui-button[data-loading] .ui-button__label::after {
-  opacity: 1;
-  animation: ui-button-sweep calc(var(--ui-btn-load) * 1.6) linear infinite;
-}
-.ui-button__spinner {
-  animation: ui-button-spin 900ms linear infinite;
-}
-
-@keyframes ui-button-label-in {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(25%);
-  }
-}
-@keyframes ui-button-icon-in {
-  from {
-    opacity: 0;
-    filter: blur(2px);
-    transform: scale(0.7);
-  }
-}
-
-@keyframes ui-button-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
-@keyframes ui-button-sweep {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-button[data-ready] .ui-button__label,
-  .ui-button[data-ready] .ui-button__icon {
-    animation: none;
-  }
-  .ui-button {
-    transition-duration: 1ms;
-  }
-  .ui-button[data-loading] .ui-button__label::after {
-    animation: none;
-    opacity: 0;
-  }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-button {
-  /* primary inverts: a light gradient with dark text */
-  --ui-btn-on-ink: #121213;
-  --ui-btn-dark-top: #f4f4f5;
-  --ui-btn-dark-bottom: #e4e4e7;
-  --ui-btn-dark-hover-top: #ffffff;
-  --ui-btn-dark-hover-bottom: #ececef;
-  --ui-btn-edge-top: #ffffff;
-  --ui-btn-edge-mid: #ececef;
-  --ui-btn-edge-bottom: #d4d4d8;
-  --ui-btn-ring: rgba(0, 0, 0, 0.6);
-  --ui-btn-dark-shadow: rgba(0, 0, 0, 0.4);
-  --ui-btn-shine-on-ink: rgba(255, 255, 255, 0.9);
-
-  --ui-btn-ink: var(--aui-ink, #ededed);
-  --ui-btn-surface: var(--aui-surface, #232326);
-  --ui-btn-surface-hover: #2a2a2d;
-  --ui-btn-surface-shadow: rgba(0, 0, 0, 0.4);
-  --ui-btn-line: var(--aui-border, rgba(255, 255, 255, 0.1));
-  --ui-btn-muted: var(--aui-muted, #8f8f8f);
-  --ui-btn-hover: #ededed;
-  --ui-btn-fill: rgba(255, 255, 255, 0.06);
-  --ui-btn-shine: rgba(237, 237, 237, 0.95);
-  --ui-btn-danger: var(--aui-danger, #ff8a7a);
-  --ui-btn-danger-bg: color-mix(in srgb, var(--aui-red, #ff6b5f) 16%, transparent);
-  --ui-btn-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
+const css = `
+.ami-button { max-width: 100%; transition: background-color 120ms, border-color 120ms, transform 160ms var(--ease); }
+.ami-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-button[data-size="sm"] { min-height: 28px; padding: 0 9px; gap: 5px; }
+.ami-button[data-size="lg"] { min-height: 40px; padding: 0 16px; gap: 8px; }
+.ami-button[data-square] { width: 32px; padding: 0; }
+.ami-button[data-square][data-size="sm"] { width: 28px; }
+.ami-button[data-square][data-size="lg"] { width: 40px; }
+.ami-button[data-kind="danger"] { background: var(--bad); border-color: var(--bad); color: var(--surface); }
+.ami-button[data-kind="danger"]:hover { background: color-mix(in srgb, var(--bad) 88%, var(--ink)); border-color: transparent; }
+.ami-button:active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) { transform: scale(0.97); }
+.ami-button[aria-busy="true"] { cursor: default; }
+.ami-button__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ami-button__icon { display: inline-flex; flex: none; }
+.ami-button__icon > svg { width: 16px; height: 16px; }
+.ami-button[data-size="sm"] .ami-button__icon > svg { width: 14px; height: 14px; }
+.ami-button .ami-button__spin { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.ami-button__spin circle { opacity: 0.25; }
+.ami-button__spin path { transform-origin: 8px 8px; animation: ami-button-turn 900ms linear infinite; }
+@keyframes ami-button-turn { to { transform: rotate(360deg); } }
+.ami-button:is(:disabled, [aria-disabled="true"]):not([data-kind]):hover { background: var(--surface); border-color: var(--line); }
+.ami-button:is(:disabled, [aria-disabled="true"])[data-kind="quiet"]:hover { background: transparent; }
+.ami-button:is(:disabled, [aria-disabled="true"])[data-kind="primary"]:hover { background: var(--ink); }
+.ami-button:is(:disabled, [aria-disabled="true"])[data-kind="danger"]:hover { background: var(--bad); }
+@media (pointer: coarse) {
+  .ami-button, .ami-button[data-size] { min-height: 40px; }
+  .ami-button[data-size="lg"] { min-height: 44px; }
+  .ami-button[data-square][data-size] { width: 40px; }
 }
 `;

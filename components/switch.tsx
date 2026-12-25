@@ -1,163 +1,138 @@
 "use client";
 
-import { useId, type ComponentPropsWithRef, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Switch – a single self-contained file.
- * On or off for something that takes effect right away: a real checkbox with role="switch", a label and a quiet
- * second line, the switch at the start or at the end of the row (settings rows put it on the right). The thumb
- * slides and stretches while it's pressed. Focus shows a ring only from the keyboard.
- * The styles are injected below, so no extra files are needed.
+ * Switch: on or off for things that apply right away. A real checkbox with role="switch", before
+ * its label or at the far end of a settings row. Self-contained; MIT, amami-ui.
  */
 
-export type SwitchProps = Omit<ComponentPropsWithRef<"input">, "type" | "size" | "role"> & {
-  /** Shown next to the switch; clicking it toggles */
-  label?: ReactNode;
-  /** A quiet second line under the label */
-  description?: ReactNode;
-  /** start: the switch before the text · end: after it, across the row – the settings look */
+export type SwitchProps = Omit<React.ComponentProps<"input">, "type" | "size" | "role"> & {
+  label?: React.ReactNode;
+  description?: React.ReactNode;
+  /** Before the text, or on the far side of the row */
   placement?: "start" | "end";
-  /** sm 16 · md 20 high */
   size?: "sm" | "md";
 };
 
-export function Switch({ label, description, placement = "start", size = "md", className, id, disabled, ref, "aria-describedby": describedBy, ...rest }: SwitchProps) {
-  const autoId = useId();
-  const inputId = id ?? `${autoId}-input`;
-  const descId = `${autoId}-desc`;
+/* amami:shared core */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+/* amami:end */
+
+export function Switch({ label, description, placement = "start", size = "md", className, style, ...rest }: SwitchProps) {
+  const id = React.useId();
+  const about = [rest["aria-describedby"], description && `${id}-about`].filter(Boolean).join(" ");
   return (
-    <div
-      className={["ui-sw", className].filter(Boolean).join(" ")}
-      data-placement={placement === "end" ? "end" : "start"}
-      data-size={size === "sm" ? "sm" : "md"}
-      data-disabled={disabled || undefined}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many switches render */}
-      <style href="ui-switch" precedence="default">
-        {css}
-      </style>
-      <label className="ui-sw__row" htmlFor={inputId}>
-        <span className="ui-sw__control">
-          <input
-            {...rest}
-            ref={ref}
-            id={inputId}
-            type="checkbox"
-            role="switch"
-            className="ui-sw__input"
-            disabled={disabled}
-            aria-describedby={[describedBy, description ? descId : null].filter(Boolean).join(" ") || undefined}
-          />
-          <span className="ui-sw__track" aria-hidden="true">
-            <span className="ui-sw__thumb" />
-          </span>
-        </span>
-        {(label != null || description != null) && (
-          <span className="ui-sw__text">
-            {label != null && <span className="ui-sw__label">{label}</span>}
-            {description != null && (
-              <span className="ui-sw__desc" id={descId}>
-                {description}
-              </span>
-            )}
-          </span>
-        )}
+    <div className={cx("ami ami-switch", className)} style={style} data-placement={placement} data-size={size}>
+      <Base />
+      <style href="ami-switch-1" precedence="ami">{css}</style>
+      <label>
+        <span className="ami-switch__track"><input {...rest} type="checkbox" role="switch" aria-describedby={about || undefined} /><i aria-hidden="true" /></span>
+        {label && <span className="ami-switch__label">{label}</span>}
       </label>
+      {description && <p id={`${id}-about`}>{description}</p>}
     </div>
   );
 }
 
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-sw (see Theming in the docs) */
-.ui-sw {
-  --ui-sw-ink: var(--aui-ink, #171717);
-  --ui-sw-subtle: var(--aui-muted, #8f8f8f);
-  --ui-sw-off: #e2e2e2;
-  --ui-sw-off-hover: #d4d4d8;
-  --ui-sw-on: var(--aui-primary, #171717);
-  --ui-sw-on-hover: #2e2e2e;
-  --ui-sw-thumb: #ffffff;
-  --ui-sw-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-  --ui-sw-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-sw-ease: cubic-bezier(0.22, 1, 0.36, 1);
-
-  /* The track: --w × --h, the thumb --h minus 4px */
-  --w: 32px;
-  --h: 20px;
-
-  min-width: 0;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  color: var(--ui-sw-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-sw[data-size="sm"] { --w: 26px; --h: 16px; }
-
-.ui-sw__row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-/* At the end: the text first, the switch on the far right */
-.ui-sw[data-placement="end"] .ui-sw__row { flex-direction: row-reverse; justify-content: space-between; gap: 16px; }
-.ui-sw[data-disabled] .ui-sw__row { cursor: not-allowed; opacity: 0.5; }
-
-/* The switch sits on the first line of the label, centered on it */
-.ui-sw__control { position: relative; display: grid; flex: none; place-items: center; height: max(var(--h), 20px); }
-.ui-sw__input { position: absolute; inset: -6px; width: calc(100% + 12px); height: calc(100% + 12px); margin: 0; opacity: 0; cursor: inherit; }
-.ui-sw__track {
-  position: relative;
-  display: block;
-  width: var(--w);
-  height: var(--h);
-  border-radius: 999px;
-  background: var(--ui-sw-off);
-  pointer-events: none;
-  transition: background-color 200ms ease;
-}
-.ui-sw__thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(var(--h) - 4px);
-  height: calc(var(--h) - 4px);
-  border-radius: 999px;
-  background: var(--ui-sw-thumb);
-  box-shadow: var(--ui-sw-thumb-shadow);
-  transition: transform 260ms var(--ui-sw-ease), width 160ms var(--ui-sw-ease);
-}
-.ui-sw__row:hover .ui-sw__input:not(:disabled):not(:checked) + .ui-sw__track { background: var(--ui-sw-off-hover); }
-.ui-sw__input:checked + .ui-sw__track { background: var(--ui-sw-on); }
-.ui-sw__row:hover .ui-sw__input:not(:disabled):checked + .ui-sw__track { background: var(--ui-sw-on-hover); }
-.ui-sw__input:checked + .ui-sw__track .ui-sw__thumb { transform: translateX(calc(var(--w) - var(--h))); }
-/* Pressed: the thumb stretches toward where it's going */
-.ui-sw__input:active:not(:disabled) + .ui-sw__track .ui-sw__thumb { width: calc(var(--h) + 1px); }
-.ui-sw__input:active:not(:disabled):checked + .ui-sw__track .ui-sw__thumb { transform: translateX(calc(var(--w) - var(--h) - 5px)); }
-.ui-sw__input:focus-visible + .ui-sw__track { outline: 2px solid var(--ui-sw-focus); outline-offset: 2px; }
-
-.ui-sw__text { display: grid; flex: 1; min-width: 0; }
-.ui-sw__label { color: var(--ui-sw-ink); overflow-wrap: anywhere; }
-.ui-sw__desc { font-size: 12.5px; line-height: 17px; color: var(--ui-sw-subtle); overflow-wrap: anywhere; }
-
-/* Touch screens: a bigger switch and 15px text */
+const css = `
+.ami-switch { --w: 32px; --h: 20px; --gap: 10px; min-width: 0; line-height: 20px; }
+.ami-switch[data-size="sm"] { --w: 26px; --h: 16px; --gap: 8px; }
+.ami-switch > label { display: flex; width: fit-content; max-width: 100%; gap: var(--gap); cursor: pointer; }
+.ami-switch__track { position: relative; flex: none; width: var(--w); height: var(--h); margin-top: calc((20px - var(--h)) / 2); }
+.ami-switch__track > input { display: block; appearance: none; width: 100%; height: 100%; margin: 0; border-radius: 99px; background: color-mix(in srgb, var(--muted) 80%, var(--surface)); cursor: inherit; transition: background-color 180ms; }
+.ami-switch > label:hover input:enabled { background: var(--muted); }
+.ami-switch__track > input:checked, .ami-switch > label:hover input:enabled:checked { background: var(--ink); }
+.ami-switch__track > i { position: absolute; top: 2px; left: 2px; width: calc(var(--h) - 4px); height: calc(var(--h) - 4px); border-radius: 99px; background: var(--surface); pointer-events: none; transition: left 220ms var(--ease), width 220ms var(--ease); }
+.ami-switch__track > input:checked + i { left: calc(var(--w) - var(--h) + 2px); }
+/* Held down, the thumb stretches toward where it is going */
+.ami-switch > label:active input:enabled + i { width: var(--h); }
+.ami-switch > label:active input:enabled:checked + i { left: calc(var(--w) - var(--h) - 2px); }
+[dir="rtl"] .ami-switch__track { transform: scaleX(-1); }
+.ami-switch__label { min-width: 0; overflow-wrap: anywhere; }
+.ami-switch > p { padding-inline-start: calc(var(--w) + var(--gap)); color: var(--muted); overflow-wrap: anywhere; }
+.ami-switch[data-placement="end"] > label { flex-direction: row-reverse; justify-content: space-between; width: 100%; gap: 16px; }
+.ami-switch[data-placement="end"] > p { padding-inline: 0 calc(var(--w) + 16px); }
+.ami-switch[data-placement="end"] .ami-switch__label { font-weight: 500; }
+.ami-switch:has(input:disabled) { color: var(--muted); }
+.ami-switch:has(input:disabled) > label { cursor: default; }
+.ami-switch__track:has(input:disabled) { opacity: 0.5; }
 @media (pointer: coarse) {
-  .ui-sw { --w: 40px; --h: 24px; font-size: 15px; line-height: 22px; }
-  .ui-sw[data-size="sm"] { --w: 34px; --h: 20px; }
-  .ui-sw__control { height: max(var(--h), 22px); }
+  .ami-switch, .ami-switch[data-size] { --w: 40px; --h: 24px; font-size: 15px; }
+  .ami-switch__track { margin-block: -2px; }
+  .ami-switch__track > input::before { content: ""; position: absolute; inset: -8px; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-sw__track, .ui-sw__thumb { transition-duration: 1ms; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-sw {
-  --ui-sw-ink: var(--aui-ink, #ededed);
-  --ui-sw-subtle: var(--aui-muted, #8b8b92);
-  --ui-sw-off: #3a3a3f;
-  --ui-sw-off-hover: #46464c;
-  --ui-sw-on: var(--aui-primary, #ededed);
-  --ui-sw-on-hover: #d4d4d8;
-  --ui-sw-thumb: #ffffff;
-  --ui-sw-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
-:where(.dark, [data-theme="dark"]) .ui-sw__input:checked + .ui-sw__track .ui-sw__thumb { background: #161618; box-shadow: none; }
+@media (forced-colors: active) { .ami-switch__track > input { appearance: auto; } .ami-switch__track > i { display: none; } }
 `;

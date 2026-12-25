@@ -1,737 +1,401 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * OTP Input – the verification code field, in a single self-contained file.
- * One real input sits under the boxes, so typing, Backspace, paste and the SMS autofill of
- * iOS and Android all work natively; the boxes only draw what it holds.
- * The focus ring glides from box to box with a soft blinking caret, digits pop in, a pasted code
- * fills the boxes one after another. Verifying shimmers, a wrong code shakes and clears for retyping,
- * a right one folds the boxes into a single "Verified" pill. A resend link counts down below.
- * The styles are injected below, so no extra files are needed.
+ * OTP Input: a one-time code in boxes, carried by one real input so paste, SMS autofill and screen
+ * readers just work. Shakes on a wrong code and closes into "Verified". Self-contained; MIT, amami-ui.
  */
 
 export type OtpStatus = "idle" | "verifying" | "error" | "success";
-
-export type OtpInputProps = {
-  /** Number of boxes */
+export type OtpInputProps = Omit<React.ComponentProps<"input">, "value" | "defaultValue" | "onChange" | "type" | "maxLength" | "size" | "readOnly"> & {
   length?: number;
-  /** A small dash between the boxes – `true` puts it in the middle, a number after that many boxes */
+  /** A dash in the middle, or after that many boxes */
   separator?: boolean | number;
-  /** Digits only (numeric keyboard on phones); `false` allows letters too, shown in capitals */
+  /** Digits only; false also takes letters, shown in capitals */
   numeric?: boolean;
-  /** The code – makes it controlled */
   value?: string;
-  /** Starting code when uncontrolled */
   defaultValue?: string;
   onChange?: (code: string) => void;
-  /** Called once the last box is filled – typed, pasted or autofilled */
+  /** The last box was filled: the place to start verifying */
   onComplete?: (code: string) => void;
   status?: OtpStatus;
-  /** Shown below the boxes while `status` is "error" */
-  errorMessage?: ReactNode;
-  /** Clears the boxes shortly after an error, ready for the next try */
+  errorMessage?: React.ReactNode;
+  /** Empties the boxes shortly after an error */
   clearOnError?: boolean;
-  /** Text in the pill after a successful check */
   successLabel?: string;
-  /** Shows "Resend code" below the boxes once the countdown is over */
+  /** Shows a countdown that becomes a Resend button */
   onResend?: () => void;
-  /** Seconds until the code can be resent */
+  /** Seconds until the code can be sent again */
   resendIn?: number;
-  /** Center the boxes and the lines below them */
   align?: "start" | "center";
-  disabled?: boolean;
-  autoFocus?: boolean;
-  /** Accessible name of the field */
+  /** Accessible name; the number of digits is added */
   label?: string;
-  className?: string;
 };
 
-/* ---------- Helpers ---------- */
+/* amami:shared core controlled width motion */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** "0:24", "1:05:00", "3d 1h" */
-const clock = (s: number) => {
-  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
-  if (s >= 3600) return `${Math.floor(s / 3600)}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
-  return `${Math.floor(s / 60)}:${pad(s % 60)}`;
-};
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-/** Longest code the boxes are drawn for – past that the cells get too small to read */
-const MAX_LENGTH = 24;
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-/** Full-width (１２３) and Arabic-Indic digits (٤٨٢) count as the digits they are */
-const normalize = (text: string) =>
-  text
-    .normalize("NFKC")
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
-    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
+  };
+  return [value === undefined ? inner : value, set] as const;
+}
 
-const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The element's width in px; 0 until it is measured. */
+function useWidth(ref: React.RefObject<HTMLElement | null>) {
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
 
-const icons = {
-  check: "M5.5 12.5l4 4L18.5 8",
-  alert: "M12 8v4.5M12 16h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
-};
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+/* amami:end */
+
+const still = () => !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Seconds left of `from`, counting down again for every `round`. */
+function useCountdown(from: number, round: number, active: boolean) {
+  const [left, setLeft] = React.useState(from);
+  React.useEffect(() => {
+    if (!active) return;
+    const end = Date.now() + from * 1000;
+    const tick = () => {
+      const next = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setLeft(next);
+      if (!next) clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1000);
+    tick();
+    return () => clearInterval(timer);
+  }, [from, round, active]);
+  return left;
+}
 
 export function OtpInput({
-  length: lengthProp = 6,
-  separator = false,
-  numeric = true,
-  value,
-  defaultValue = "",
-  onChange,
-  onComplete,
-  status = "idle",
-  errorMessage = "That code didn't work. Try again.",
-  clearOnError = true,
-  successLabel = "Verified",
-  onResend,
-  resendIn: resendInProp = 30,
-  align = "start",
-  disabled = false,
-  autoFocus = false,
-  label = "Verification code",
-  className,
+  length = 6, separator = false, numeric = true, value, defaultValue = "", onChange, onComplete, status = "idle", errorMessage = "That code didn't work. Try again.", clearOnError = true,
+  successLabel = "Verified", onResend, resendIn = 30, align = "start", disabled = false, autoFocus = false, label = "Verification code", className, style, id: ownId,
+  onKeyDown, onFocus, onBlur, onPaste, onClick, ref, ...rest
 }: OtpInputProps) {
-  // A NaN or fractional length and a NaN countdown fall back instead of breaking the field
-  const length = Number.isFinite(lengthProp) ? Math.min(MAX_LENGTH, Math.max(1, Math.floor(lengthProp))) : 6;
-  const resendIn = Number.isFinite(resendInProp) && resendInProp > 0 ? Math.floor(resendInProp) : 0;
+  const madeId = React.useId();
+  const id = ownId ?? madeId;
+  const size = Math.max(1, Math.min(12, Math.round(length) || 6));
+  const clean = (text: string) => (numeric ? text.replace(/\D/g, "") : text.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase()).slice(0, size);
+  const [raw, setRaw] = useControlled(value, defaultValue, onChange);
+  const code = clean(raw ?? "");
+  const input = React.useRef<HTMLInputElement>(null);
+  const row = React.useRef<HTMLDivElement>(null);
+  const ring = React.useRef<HTMLElement>(null);
+  const pill = React.useRef<HTMLSpanElement>(null);
+  React.useImperativeHandle(ref, () => input.current!);
+  const [spot, setSpot] = React.useState(code.length);
+  const at = Math.min(spot, code.length, size - 1);
+  const [focused, setFocused] = React.useState(false);
+  /** Where the last edit began, so a pasted code fills box after box */
+  const [first, setFirst] = React.useState(0);
+  const [edited, setEdited] = React.useState(false);
+  const [round, setRound] = React.useState(0);
+  const locked = status === "verifying" || status === "success";
+  const wrong = status === "error" && !edited;
+  const left = useCountdown(Math.max(0, resendIn) || 0, round, !!onResend);
+  const width = useWidth(row);
 
-  /** Keeps allowed characters only – spaces and dashes of a pasted "482 913" fall away */
-  const clean = (text: string) => {
-    let out = "";
-    for (const ch of normalize(String(text ?? ""))) {
-      const c = numeric ? (/[0-9]/.test(ch) ? ch : "") : /[a-z0-9]/i.test(ch) ? ch.toUpperCase() : "";
-      if (c && out.length < length) out += c;
-    }
-    return out;
-  };
-
-  const [inner, setInner] = useState(() => clean(defaultValue));
-  const code = clean(value ?? inner);
-  const [idx, setIdx] = useState(Math.min(code.length, length - 1));
-  const [focused, setFocused] = useState(false);
-  const [errorShown, setErrorShown] = useState(false);
-  const [clearing, setClearing] = useState(false); // the wrong code fades out
-  const [locked, setLocked] = useState(false); // no typing between the shake and the clearing
-  const [left, setLeft] = useState(resendIn);
-  const [announce, setAnnounce] = useState("");
-
-  const input = useRef<HTMLInputElement>(null);
-  const slots = useRef<HTMLDivElement>(null);
-  const ring = useRef<HTMLSpanElement>(null);
-  const pill = useRef<HTMLSpanElement>(null);
-  const pillInner = useRef<HTMLSpanElement>(null);
-  const boxes = useRef<(HTMLSpanElement | null)[]>([]);
-  const timers = useRef<number[]>([]);
-  const id = useId();
-
-  // Every character remembers when it arrived, so it pops in once; pasted codes arrive one after another
-  const prevCode = useRef(code);
-  const stamps = useRef<number[]>([]);
-  const delays = useRef<number[]>([]);
-  const counter = useRef(0);
-  if (prevCode.current !== code) {
-    const before = prevCode.current;
-    const changed = [...code].map((c, i) => c !== before[i]);
-    const first = changed.indexOf(true);
-    const bulk = changed.filter(Boolean).length > 1;
-    changed.forEach((ch, i) => {
-      if (!ch) return;
-      stamps.current[i] = ++counter.current;
-      delays.current[i] = bulk ? (i - first) * 45 : 0;
-    });
-    prevCode.current = code;
-  }
-
-  // An outside change of the value (or a shorter code) keeps the active box in reach
-  const active = Math.min(idx, code.length, length - 1);
-
-  const sepAt = separator === true ? Math.floor(length / 2) : typeof separator === "number" ? separator : 0;
-  const busy = status === "verifying" || status === "success";
-  const readOnly = busy || locked || disabled;
-  const showError = status === "error" && errorShown;
-  // The ring shows where the next character goes: while focused, or mid-way through a code
-  const showRing = !busy && !disabled && (focused || (code.length > 0 && code.length < length));
-
-  const commit = (next: string, nextIdx: number, user = true) => {
-    if (value === undefined) setInner(next);
-    if (next !== code) onChange?.(next);
-    setIdx(Math.max(0, Math.min(nextIdx, next.length, length - 1)));
-    if (!user) return;
-    if (errorShown && next.length) setErrorShown(false);
-    if (next.length === length && next !== code) onComplete?.(next);
-  };
-
-  /* ---------- Native input ---------- */
-
-  const onInput = (el: HTMLInputElement) => {
-    if (readOnly) return;
-    const raw = el.value;
-    const caretRaw = el.selectionStart ?? raw.length;
-    const next = clean(raw);
-    // The caret counts the kept characters in front of it
-    const caret = clean(raw.slice(0, caretRaw)).length;
-    if (next === code) {
-      el.value = code;
-      syncSelection();
-      return;
-    }
-    commit(next, caret);
-  };
-
-  const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
-    e.preventDefault();
-    if (readOnly) return;
-    const text = clean(e.clipboardData.getData("text"));
-    if (!text) return;
-    // A whole code replaces everything; a part is written from the active box on
-    if (text.length >= length) return commit(text.slice(0, length), length - 1);
-    const next = (code.slice(0, active) + text + code.slice(active + text.length)).slice(0, length);
-    commit(next, active + text.length);
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    const last = Math.min(code.length, length - 1);
-    const moves: Record<string, number> = { ArrowLeft: active - 1, ArrowRight: active + 1, Home: 0, End: last, ArrowUp: 0, ArrowDown: last };
-    if (e.key in moves && !e.shiftKey && !e.metaKey) {
-      e.preventDefault();
-      setIdx(Math.max(0, Math.min(moves[e.key], last)));
-    }
-  };
-
-  /** A tap or click picks the box under the pointer – never beyond the first empty one */
-  const pick = (x: number) => {
-    let i = boxes.current.findIndex((b) => b && x < b.getBoundingClientRect().right + 4);
-    if (i < 0) i = length - 1;
-    setIdx(Math.min(i, code.length, length - 1));
-    requestAnimationFrame(syncSelection);
-  };
-
-  // The real input selects the active character, so typing replaces it and Backspace removes it
-  const syncSelection = () => {
+  // The browser's own selection sits on the active box, so typing there replaces its character
+  const select = (i: number) => {
     const el = input.current;
-    if (!el || document.activeElement !== el) return;
-    const i = Math.min(idx, code.length, length - 1);
-    if (i < code.length) el.setSelectionRange(i, i + 1);
-    else el.setSelectionRange(i, i);
+    if (el && document.activeElement === el) el.setSelectionRange(i, Math.min(i + 1, el.value.length));
   };
-  useLayoutEffect(syncSelection);
+  React.useLayoutEffect(() => { select(at); }, [at, code, focused]);
+  const go = (i: number) => { const to = Math.max(0, Math.min(i, code.length, size - 1)); setSpot(to); select(to); };
+  const edit = (next: string, to: number, from: number) => {
+    setSpot(Math.max(0, to));
+    setFirst(from);
+    if (status === "error") setEdited(true);
+    if (next === code) return;
+    setRaw(next);
+    if (next.length === size) onComplete?.(next);
+  };
 
-  useEffect(() => {
-    if (autoFocus) input.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+  React.useLayoutEffect(() => {
+    const box = row.current?.querySelectorAll<HTMLElement>("[data-box]")[at];
+    if (!box || !ring.current) return;
+    ring.current.style.transform = `translateX(${box.offsetLeft}px)`;
+    ring.current.style.width = `${box.offsetWidth}px`;
+  }, [at, width, size, separator]);
+  React.useEffect(() => { if (autoFocus) input.current?.focus({ preventScroll: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* ---------- The gliding ring and the success pill ---------- */
-
-  useLayoutEffect(() => {
-    const r = ring.current;
-    const box = boxes.current[active];
-    if (r && box) {
-      const first = !r.dataset.ready;
-      if (first) r.style.transition = "none";
-      r.style.width = `${box.offsetWidth}px`;
-      r.style.height = `${box.offsetHeight}px`;
-      r.style.transform = `translate(${box.offsetLeft}px, ${box.offsetTop}px)`;
-      if (first) {
-        r.dataset.ready = "1";
-        void r.offsetWidth;
-        r.style.transition = "";
-      }
-    }
-    // The pill starts as wide as all the boxes and morphs down to its label
-    const p = pill.current;
-    const s = slots.current;
-    if (p && s && pillInner.current) {
-      const w = status === "success" ? pillInner.current.offsetWidth : s.offsetWidth;
-      p.style.width = `${w}px`;
-      // A label wider than the boxes slides back inside the field instead of hanging over its edge
-      const root = s.parentElement?.parentElement;
-      let shift = 0;
-      if (root && w > s.offsetWidth) {
-        const box = root.getBoundingClientRect();
-        const own = s.getBoundingClientRect();
-        const left = own.left + own.width / 2 - w / 2;
-        shift = Math.min(Math.max(left, box.left), box.right - w) - left;
-      }
-      p.style.marginLeft = shift ? `${shift}px` : "";
-    }
+  const wipe = React.useRef(() => {});
+  React.useEffect(() => { wipe.current = () => { setSpot(0); setFirst(0); if (code) setRaw(""); }; });
+  React.useEffect(() => {
+    setEdited(false);
+    if (status !== "error" || !clearOnError) return;
+    const timer = setTimeout(() => wipe.current(), 900);
+    return () => clearTimeout(timer);
+  }, [status, clearOnError]);
+  React.useEffect(() => {
+    const form = input.current?.form;
+    if (!form || value !== undefined) return;
+    const reset = () => { setSpot(defaultValue.length); setRaw(defaultValue); };
+    form.addEventListener("reset", reset);
+    return () => form.removeEventListener("reset", reset);
   });
 
-  // Phones turning, containers resizing: ring and pill follow
-  useEffect(() => {
-    const s = slots.current;
-    if (!s) return;
-    const ro = new ResizeObserver(() => {
-      const r = ring.current;
-      const box = boxes.current[active];
-      if (r && box) {
-        r.style.width = `${box.offsetWidth}px`;
-        r.style.height = `${box.offsetHeight}px`;
-        r.style.transform = `translate(${box.offsetLeft}px, ${box.offsetTop}px)`;
-      }
-      if (pill.current && status !== "success") pill.current.style.width = `${s.offsetWidth}px`;
-    });
-    ro.observe(s);
-    return () => ro.disconnect();
-  }, [active, status]);
-
-  /* ---------- Status ---------- */
-
-  const prevStatus = useRef(status);
-  useEffect(() => {
-    const before = prevStatus.current;
-    prevStatus.current = status;
-    if (status === before) return;
-    if (status === "verifying") setAnnounce("Verifying code");
-    if (status === "success") setAnnounce(successLabel);
-    if (status !== "error") {
-      setErrorShown(false);
-      return;
+  // On success one frame closes from the whole row into the pill
+  const before = React.useRef(status);
+  React.useLayoutEffect(() => {
+    const was = before.current;
+    before.current = status;
+    const el = pill.current;
+    if (status !== "success" || was === "success" || !el || !row.current || still()) return;
+    const boxes = [...row.current.querySelectorAll<HTMLElement>("[data-box]")];
+    const last = boxes[boxes.length - 1];
+    const from = last.offsetLeft + last.offsetWidth - boxes[0].offsetLeft;
+    const timing = { duration: 460, easing: "ease-in-out" };
+    const to = el.offsetWidth;
+    el.animate?.([{ width: `${from}px` }, { width: `${to}px` }], timing);
+    const middle = el.offsetLeft + to / 2;
+    for (const box of boxes) {
+      const move = (middle - box.offsetLeft - box.offsetWidth / 2) * 0.85;
+      box.animate?.([{ transform: "none", opacity: 1, visibility: "visible" }, { transform: `translateX(${move * 0.6}px)`, opacity: 0, offset: 0.5, visibility: "visible" }, { transform: `translateX(${move}px)`, opacity: 0, visibility: "visible" }], timing);
     }
-    setErrorShown(true);
-    setAnnounce(typeof errorMessage === "string" ? errorMessage : "That code didn't work");
-    // A calm shake, then the wrong code fades out so the next try starts fresh
-    if (!reduced()) {
-      slots.current?.animate(
-        [{ transform: "none" }, { transform: "translateX(-6px)" }, { transform: "translateX(5px)" }, { transform: "translateX(-3px)" }, { transform: "translateX(2px)" }, { transform: "none" }],
-        { duration: 420, easing: "ease-out" },
-      );
-    }
-    if (!clearOnError) return;
-    setLocked(true);
-    timers.current.push(
-      window.setTimeout(() => setClearing(true), 700),
-      window.setTimeout(() => {
-        setClearing(false);
-        setLocked(false);
-        commit("", 0, false);
-      }, 980),
-    );
-  }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [status]);
 
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  /* ---------- Resend countdown ---------- */
-
-  useEffect(() => {
-    if (left <= 0) {
-      if (onResend && resendIn > 0) setAnnounce("You can resend the code now");
-      return;
-    }
-    const t = window.setTimeout(() => setLeft((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [left]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const resend = () => {
-    onResend?.();
-    setLeft(resendIn);
-    setAnnounce("A new code is on its way");
-  };
-
-  /* ---------- Render ---------- */
-
-  const cells: ReactNode[] = [];
-  for (let i = 0; i < length; i++) {
-    if (sepAt > 0 && sepAt < length && i === sepAt) cells.push(<span key="sep" className="ui-otp__sep" />);
-    const ch = code[i];
-    cells.push(
-      <span
-        key={i}
-        ref={(el) => {
-          boxes.current[i] = el;
-        }}
-        className="ui-otp__box"
-        data-filled={ch ? "" : undefined}
-        style={{ "--i": i } as CSSProperties}
-      >
-        {ch && (
-          <span key={stamps.current[i]} className="ui-otp__char" style={{ animationDelay: `${delays.current[i] ?? 0}ms` }}>
-            {ch}
-          </span>
-        )}
-      </span>,
-    );
-  }
-
+  const dash = separator === true ? Math.floor(size / 2) : typeof separator === "number" ? separator : 0;
+  const errorId = `${id}-error`;
+  const flagged = wrong || rest["aria-invalid"] === true || rest["aria-invalid"] === "true";
+  const name = rest["aria-label"] ?? `${label}, ${size} ${numeric ? "digits" : "characters"}`;
   return (
-    <div
-      className={["ui-otp", className].filter(Boolean).join(" ")}
-      data-status={status}
-      data-error={showError || undefined}
-      data-align={align}
-      data-disabled={disabled || undefined}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many fields render */}
-      <style href="ui-otp-input" precedence="default">
-        {css}
-      </style>
-
-      <div className="ui-otp__field">
-        <div
-          ref={slots}
-          className="ui-otp__slots"
-          dir="ltr"
-          data-clearing={clearing || undefined}
-          style={{ "--n": length, "--sep-w": sepAt > 0 && sepAt < length ? "calc(var(--ui-otp-gap) + 10px)" : "0px" } as CSSProperties}
-        >
-          {cells}
-          <span ref={ring} className="ui-otp__ring" data-show={showRing || undefined} aria-hidden="true">
-            <span className="ui-otp__caret" data-show={(focused && !code[active] && !readOnly) || undefined} />
-          </span>
-          <span ref={pill} className="ui-otp__pill" aria-hidden="true">
-            <span ref={pillInner} className="ui-otp__pill-inner">
-              <svg viewBox="0 0 24 24" className="ui-otp__check" aria-hidden="true">
-                <path d={icons.check} pathLength={1} />
-              </svg>
-              <span className="ui-otp__pill-text" title={successLabel}>
-                {successLabel}
-              </span>
-            </span>
-          </span>
-          <input
-            ref={input}
-            className="ui-otp__input"
-            type="text"
-            value={code}
-            inputMode={numeric ? "numeric" : "text"}
-            pattern={numeric ? "[0-9]*" : undefined}
-            autoComplete="one-time-code"
-            autoCapitalize={numeric ? "off" : "characters"}
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="done"
-            aria-label={`${label}, ${length} ${numeric ? (length === 1 ? "digit" : "digits") : length === 1 ? "character" : "characters"}`}
-            aria-invalid={showError || undefined}
-            aria-describedby={showError ? `${id}-msg` : undefined}
-            disabled={disabled}
-            readOnly={busy || locked}
-            onChange={(e) => onInput(e.currentTarget)}
-            onPaste={onPaste}
-            onKeyDown={onKeyDown}
-            onFocus={() => {
-              setFocused(true);
-              requestAnimationFrame(syncSelection);
-            }}
-            onBlur={() => setFocused(false)}
-            onPointerUp={(e) => pick(e.clientX)}
-            onSelect={(e) => {
-              // A native caret move (long press, mouse drag) snaps back to a single box
-              const el = e.currentTarget;
-              const want = active < code.length ? [active, active + 1] : [active, active];
-              if (el.selectionStart !== want[0] || el.selectionEnd !== want[1]) syncSelection();
-            }}
-          />
+    <div className={cx("ami ami-otp", className)} style={style} data-status={status} data-align={align} data-disabled={disabled || undefined}>
+      <Base />
+      <MotionStyle />
+      <style href="ami-otp-1" precedence="ami">{css}</style>
+      <div className="ami-otp__stage">
+        <input
+          pattern={numeric ? `[0-9]{${size}}` : `.{${size}}`} title={rest.required ? `${size} ${numeric ? "digits" : "characters"}` : undefined}
+          {...rest} ref={input} id={id} type="text" value={code} disabled={disabled} readOnly={locked} autoComplete="one-time-code" inputMode={numeric ? "numeric" : "text"} autoCapitalize={numeric ? undefined : "characters"} spellCheck={false}
+          aria-label={rest["aria-labelledby"] ? undefined : name} aria-invalid={flagged || undefined} aria-describedby={cx(rest["aria-describedby"], wrong && !!errorMessage && errorId) || undefined} aria-busy={status === "verifying" || undefined}
+          onFocus={(e) => { setFocused(true); onFocus?.(e); }} onBlur={(e) => { setFocused(false); onBlur?.(e); }}
+          onChange={(e) => {
+            if (locked) return;
+            const next = clean(e.target.value);
+            const caret = clean(e.target.value.slice(0, e.target.selectionStart ?? next.length)).length;
+            edit(next, caret, next.length > code.length + 1 ? 0 : caret - 1);
+          }}
+          onPaste={(e) => {
+            onPaste?.(e);
+            if (e.defaultPrevented || locked) return;
+            e.preventDefault();
+            const text = clean(e.clipboardData.getData("text"));
+            if (!text) return;
+            const from = text.length >= size ? 0 : at;
+            edit((code.slice(0, from) + text + code.slice(from + text.length)).slice(0, size), from + text.length, from);
+          }}
+          onClick={(e) => {
+            onClick?.(e);
+            const boxes = [...(row.current?.querySelectorAll<HTMLElement>("[data-box]") ?? [])];
+            const under = boxes.findIndex((b) => e.clientX <= b.getBoundingClientRect().right);
+            if (e.detail) go(under < 0 ? size : under);
+          }}
+          onKeyDown={(e) => {
+            onKeyDown?.(e);
+            if (e.defaultPrevented || locked || e.ctrlKey || e.metaKey || e.altKey) return;
+            const el = e.currentTarget;
+            const to = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowUp: at, ArrowDown: at, Home: 0, End: size }[e.key];
+            if (to !== undefined && !e.shiftKey) go(to);
+            // With more than one character selected the browser deletes the right thing itself
+            else if (e.key === "Backspace" && (el.selectionEnd ?? 0) - (el.selectionStart ?? 0) < 2) {
+              const gone = at < code.length ? at : at - 1;
+              if (gone >= 0) edit(code.slice(0, gone) + code.slice(gone + 1), gone < code.length - 1 ? gone - 1 : gone, 0);
+            } else return;
+            e.preventDefault();
+          }}
+        />
+        <div ref={row} className={cx("ami-otp__row", status === "verifying" && "ami-shimmer")} data-invalid={flagged || undefined} data-clearing={(wrong && clearOnError) || undefined} aria-hidden="true">
+          {Array.from({ length: size }, (_, i) => (
+            <React.Fragment key={i}>
+              {dash > 0 && dash === i && <i className="ami-otp__dash" />}
+              <span data-box="" data-full={i < code.length || undefined}>{code[i] && <b key={code[i]} style={{ "--n": Math.max(0, i - first) } as React.CSSProperties}>{code[i]}</b>}</span>
+            </React.Fragment>
+          ))}
+          <i ref={ring} className="ami-otp__ring" data-on={(focused && !locked && !disabled) || undefined}>{at >= code.length && <u key={at} />}</i>
         </div>
+        {status === "success" && (
+          <span ref={pill} className="ami-otp__pill" aria-hidden="true"><svg viewBox="0 0 16 16"><path className="ami-draw" d="M3 8.5 6.5 12 13 4.5" pathLength={1} /></svg><span className="ami-swap">{successLabel}</span></span>
+        )}
       </div>
-
-      {/* The error message slides in below and folds away once retyping starts */}
-      <div className="ui-otp__msg" data-show={showError || undefined}>
-        <div className="ui-otp__msg-inner">
-          <p id={`${id}-msg`} className="ui-otp__msg-text">
-            <svg viewBox="0 0 24 24" className="ui-otp__alert" aria-hidden="true">
-              <path d={icons.alert} />
-            </svg>
-            <span>{errorMessage}</span>
-          </p>
-        </div>
-      </div>
-
+      <div aria-live="polite">{wrong && errorMessage && <p id={errorId} className="ami-otp__error"><span>{errorMessage}</span></p>}</div>
+      <span className="ami-sr" role="status">{status === "verifying" ? "Checking the code" : status === "success" ? successLabel : round > 0 ? `New code sent${round > 1 ? ` ${round} times` : ""}` : ""}</span>
       {onResend && (
-        <div className="ui-otp__resend" data-hidden={status === "success" || undefined}>
-          <span className="ui-otp__resend-q">Didn't get a code?</span>{" "}
-          {left > 0 ? (
-            <span key="wait" className="ui-otp__swap ui-otp__wait">
-              Resend in{"\u00a0"}
-              <span className="ui-otp__time">{clock(left)}</span>
-            </span>
-          ) : (
-            <button key="go" type="button" className="ui-otp__swap ui-otp__resend-btn" onClick={resend} disabled={disabled || busy}>
-              Resend code
-            </button>
-          )}
-        </div>
+        <p className="ami-otp__again">
+          Didn't get a code?{" "}
+          {left > 0 ? <span>Resend in {Math.floor(left / 60)}:{`${left % 60}`.padStart(2, "0")}</span>
+            : <button type="button" disabled={disabled || status === "verifying"} onClick={() => { setRound(round + 1); onResend(); input.current?.focus(); }}>Resend</button>}
+        </p>
       )}
-
-      <span className="ui-otp__live" aria-live="polite">
-        {announce}
-      </span>
     </div>
   );
 }
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors, size and motion as variables – override them on .ui-otp */
-.ui-otp {
-  --ui-otp-box: 48px;
-  --ui-otp-gap: 8px;
-  --ui-otp-bg: var(--aui-subtle, #fafafa);
-  --ui-otp-card: var(--aui-surface, #ffffff);
-  --ui-otp-line: var(--aui-border, #e4e4e7);
-  --ui-otp-line-strong: var(--aui-border-strong, #cfcfd4);
-  --ui-otp-ink: var(--aui-ink, #171717);
-  --ui-otp-text: var(--aui-ink, #404040);
-  --ui-otp-muted: var(--aui-muted, #8f8f8f);
-  --ui-otp-faint: #c4c4c8;
-  --ui-otp-halo: rgba(23, 23, 23, 0.07);
-  --ui-otp-wait: #f2f2f3;
-  --ui-otp-shine: rgba(255, 255, 255, 0.95);
-  --ui-otp-danger: var(--aui-red, #f04438);
-  --ui-otp-danger-line: color-mix(in srgb, var(--aui-red, #f04438) 60%, transparent);
-  --ui-otp-danger-halo: color-mix(in srgb, var(--aui-red, #f04438) 12%, transparent);
-  --ui-otp-success: var(--aui-success, #1e8a4f);
-  --ui-otp-accent: var(--aui-blue, #4fb0fe);
-  --ui-otp-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-otp-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-sizing: border-box;
-  container-type: inline-size;
-  display: grid;
-  justify-self: stretch; /* it sizes the boxes from its own width, so it must never shrink to fit them */
-  width: 100%;
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--ui-otp-text);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-otp *, .ui-otp *::before, .ui-otp *::after { box-sizing: border-box; }
-.ui-otp[data-align="center"] { justify-items: center; text-align: center; }
-.ui-otp[data-disabled] { opacity: 0.55; }
-
-.ui-otp__field { display: flex; min-width: 0; }
-.ui-otp[data-align="center"] .ui-otp__field { justify-content: center; }
-
-/* The boxes scale down to fit their container (phones at 320px), up to --ui-otp-box */
-.ui-otp__slots {
-  --size: min(var(--ui-otp-box), calc((100cqi - (var(--n) - 1) * var(--ui-otp-gap) - var(--sep-w)) / var(--n)));
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--ui-otp-gap);
-}
-.ui-otp__box {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--size);
-  height: calc(var(--size) * 1.18);
-  overflow: hidden;
-  border-radius: calc(var(--size) * 0.24);
-  background: var(--ui-otp-bg);
-  box-shadow: inset 0 0 0 1px var(--ui-otp-line);
-  font-size: calc(var(--size) * 0.46);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-otp-ink);
-  transition: box-shadow 220ms ease, background-color 220ms ease, transform 380ms var(--ui-otp-ease), opacity 260ms ease;
-}
-.ui-otp__box[data-filled] { background: var(--ui-otp-card); box-shadow: inset 0 0 0 1px var(--ui-otp-line-strong); }
-.ui-otp__sep { flex: none; width: 10px; height: 2px; border-radius: 1px; background: var(--ui-otp-faint); transition: opacity 200ms ease; }
-
-/* Digits pop in – a small lift out of a blur, no bounce */
-.ui-otp__char { display: block; animation: ui-otp-pop 280ms var(--ui-otp-ease) both; }
-.ui-otp__slots[data-clearing] .ui-otp__char { animation: ui-otp-out 240ms ease both; animation-delay: calc((var(--n) - var(--i)) * 22ms) !important; }
-
-/* One ring glides from box to box; its caret blinks softly in an empty box */
-.ui-otp__ring {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  border-radius: calc(var(--size) * 0.24);
-  box-shadow: inset 0 0 0 1.5px var(--ui-otp-ink), 0 0 0 4px var(--ui-otp-halo);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 260ms var(--ui-otp-ease), width 260ms var(--ui-otp-ease), opacity 180ms ease, box-shadow 220ms ease;
-}
-.ui-otp__ring[data-show] { opacity: 1; }
-.ui-otp__caret { width: 1.5px; height: 40%; border-radius: 1px; background: var(--ui-otp-ink); opacity: 0; }
-.ui-otp__caret[data-show] { animation: ui-otp-blink 1.1s ease-in-out infinite; }
-
-/* The real input lies over the boxes, invisible – it takes taps, keys, paste and SMS autofill */
-.ui-otp__input {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  caret-color: transparent;
-  font-size: 16px; /* iOS doesn't zoom into inputs of 16px and up */
-  letter-spacing: -1em;
-  cursor: text;
-  appearance: none;
-}
-.ui-otp__input::selection { background: transparent; }
-.ui-otp__input:-webkit-autofill { -webkit-box-shadow: 0 0 0 100px transparent inset; transition: background-color 9999s; }
-.ui-otp__input[readonly], .ui-otp__input:disabled { cursor: default; }
-
-/* Verifying: a soft light passes over the boxes, one after another */
-.ui-otp__box::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, transparent 20%, var(--ui-otp-shine) 50%, transparent 80%);
-  transform: translateX(-120%);
-  opacity: 0;
-  pointer-events: none;
-}
-.ui-otp[data-status="verifying"] .ui-otp__box::after { opacity: 1; animation: ui-otp-shimmer 1.3s ease-in-out infinite; animation-delay: calc(var(--i) * 70ms); }
-.ui-otp[data-status="verifying"] .ui-otp__box { background: var(--ui-otp-wait); box-shadow: inset 0 0 0 1px var(--ui-otp-line); color: var(--ui-otp-text); }
-
-/* Error: only the borders turn red */
-.ui-otp[data-error] .ui-otp__box { box-shadow: inset 0 0 0 1px var(--ui-otp-danger-line); }
-.ui-otp[data-error] .ui-otp__ring { box-shadow: inset 0 0 0 1.5px var(--ui-otp-danger), 0 0 0 4px var(--ui-otp-danger-halo); }
-.ui-otp[data-error] .ui-otp__caret { background: var(--ui-otp-danger); }
-
-/* Success: the boxes slide together and fade while one frame morphs into the "Verified" pill */
-.ui-otp__pill {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  height: calc(var(--size) * 1.18);
-  overflow: hidden;
-  border-radius: calc(var(--size) * 0.24);
-  background: var(--ui-otp-card);
-  box-shadow: inset 0 0 0 1px var(--ui-otp-line-strong);
-  opacity: 0;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  transition: width 300ms var(--ui-otp-ease), height 300ms var(--ui-otp-ease), border-radius 300ms var(--ui-otp-ease), opacity 160ms ease 140ms;
-}
-.ui-otp__pill-inner {
-  display: inline-flex;
-  max-width: 100cqi; /* a long label shortens instead of leaving the field */
-  align-items: center;
-  gap: 6px;
-  padding: 0 15px 0 12px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-  color: var(--ui-otp-ink);
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-.ui-otp__pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ui-otp__check { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--ui-otp-success); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.ui-otp__check path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 120ms ease; }
-.ui-otp[data-status="success"] .ui-otp__box {
-  transform: translateX(calc(((var(--n) - 1) / 2 - var(--i)) * (var(--size) + var(--ui-otp-gap)))) scale(0.7);
-  opacity: 0;
-  transition: transform 340ms var(--ui-otp-ease), opacity 220ms ease 120ms;
-}
-.ui-otp[data-status="success"] .ui-otp__sep { opacity: 0; }
-/* The pill settles at a compact height, not the height of the boxes */
-.ui-otp[data-status="success"] .ui-otp__pill {
-  height: 36px;
-  border-radius: 999px;
-  opacity: 1;
-  transition: width 460ms var(--ui-otp-ease) 220ms, height 460ms var(--ui-otp-ease) 220ms, border-radius 460ms var(--ui-otp-ease) 220ms, opacity 160ms ease 120ms;
-}
-.ui-otp[data-status="success"] .ui-otp__pill-inner { opacity: 1; transition: opacity 240ms ease 460ms; }
-.ui-otp[data-status="success"] .ui-otp__check path { stroke-dashoffset: 0; transition: stroke-dashoffset 380ms var(--ui-otp-ease) 560ms; }
-
-/* The error message grows in below, then folds away */
-.ui-otp__msg { display: grid; grid-template-rows: 0fr; width: 100%; transition: grid-template-rows 300ms var(--ui-otp-ease); }
-.ui-otp__msg[data-show] { grid-template-rows: 1fr; }
-.ui-otp__msg-inner { min-height: 0; overflow: hidden; }
-.ui-otp__msg-text {
-  margin: 0;
-  overflow-wrap: anywhere;
-  padding-top: 10px;
-  font-size: 13px;
-  text-wrap: balance;
-  color: var(--ui-otp-text);
-  opacity: 0;
-  transform: translateY(-4px);
-  transition: opacity 200ms ease, transform 300ms var(--ui-otp-ease);
-}
-.ui-otp__msg[data-show] .ui-otp__msg-text { opacity: 1; transform: none; transition-delay: 60ms; }
-/* The icon sits inline, so a wrapped message stays centered with it */
-.ui-otp__alert { display: inline-block; width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; fill: none; stroke: var(--ui-otp-danger); stroke-width: 2; stroke-linecap: round; }
-
-/* Resend: a countdown that turns into a button */
-.ui-otp__resend { margin-top: 14px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ui-otp-muted); transition: opacity 220ms ease; }
-.ui-otp__resend[data-hidden] { opacity: 0; visibility: hidden; transition: opacity 220ms ease, visibility 0s 220ms; }
-.ui-otp__swap { display: inline-block; animation: ui-otp-in 260ms var(--ui-otp-ease) both; }
-.ui-otp__wait { color: var(--ui-otp-text); }
-.ui-otp__time { display: inline-block; min-width: 3.4ch; text-align: left; }
-.ui-otp__resend-btn {
-  position: relative;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: 500;
-  border-radius: 4px;
-  color: var(--ui-otp-accent);
-  cursor: pointer;
-}
-.ui-otp__resend-btn::before { content: ""; position: absolute; inset: -6px -8px; border-radius: 8px; }
-.ui-otp__resend-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
-.ui-otp__resend-btn:focus-visible { outline: 2px solid var(--ui-otp-focus); outline-offset: 2px; }
-.ui-otp__resend-btn:disabled { color: var(--ui-otp-muted); cursor: default; text-decoration: none; }
-.ui-otp__live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-@keyframes ui-otp-pop { from { opacity: 0; transform: translateY(4px) scale(0.7); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
-@keyframes ui-otp-out { to { opacity: 0; transform: translateY(-4px) scale(0.8); filter: blur(2px); } }
-@keyframes ui-otp-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
-@keyframes ui-otp-shimmer { 0% { transform: translateX(-120%); } 55%, 100% { transform: translateX(120%); } }
-@keyframes ui-otp-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-
-/* Narrow containers (phones): tighter gaps, the question before "Resend" drops first */
-@container (max-width: 360px) {
-  .ui-otp__slots { --ui-otp-gap: 6px; }
-  .ui-otp__sep { width: 8px; }
-}
-@container (max-width: 250px) {
-  .ui-otp__resend-q { display: none; }
-}
-/* Touch screens: a bigger target for Resend */
-@media (hover: none) and (pointer: coarse) {
-  .ui-otp__resend-btn::before { inset: -11px -12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-otp *, .ui-otp *::before, .ui-otp *::after { animation: none !important; transition: none !important; }
-  .ui-otp__caret[data-show] { opacity: 1; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-otp {
-  --ui-otp-bg: var(--aui-subtle, #1d1d20);
-  --ui-otp-card: var(--aui-surface, #19191b);
-  --ui-otp-line: var(--aui-border, #2a2a2e);
-  --ui-otp-line-strong: var(--aui-border-strong, #3a3a40);
-  --ui-otp-ink: var(--aui-ink, #ededed);
-  --ui-otp-text: var(--aui-ink, #c8c8cc);
-  --ui-otp-muted: var(--aui-muted, #8b8b92);
-  --ui-otp-faint: #4a4a50;
-  --ui-otp-halo: rgba(255, 255, 255, 0.08);
-  --ui-otp-wait: #1d1d20;
-  --ui-otp-shine: rgba(255, 255, 255, 0.07);
-  --ui-otp-danger: var(--aui-red, #ff6b5f);
-  --ui-otp-danger-line: color-mix(in srgb, var(--aui-red, #ff6b5f) 55%, transparent);
-  --ui-otp-danger-halo: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);
-  --ui-otp-success: var(--aui-green, #5fc88a);
-  --ui-otp-accent: var(--aui-blue, #4fb0fe);
-  --ui-otp-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
+const css = `
+.ami-otp { width: 100%; min-width: 0; }
+.ami-otp__stage { position: relative; direction: ltr; height: 44px; }
+.ami-otp__stage > input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: none; font-size: 16px; opacity: 0; cursor: text; }
+.ami-otp__row { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; }
+.ami-otp[data-align="center"] .ami-otp__row { justify-content: center; }
+.ami-otp__row > [data-box] { display: grid; flex: 0 1 40px; place-items: center; min-width: 0; height: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 18px; transition: border-color 160ms; }
+.ami-otp__row > [data-full] { border-color: var(--strong); }
+.ami-otp__row[data-invalid] > [data-box] { border-color: var(--bad); }
+.ami-otp__row b { font-weight: 500; animation: ami-otp-pop 220ms var(--ease) calc(var(--n) * 45ms) backwards; }
+.ami-otp__row[data-clearing] b { animation: ami-otp-clear 220ms ease-in 660ms forwards; }
+.ami-otp__row[data-invalid] { animation: ami-otp-shake 420ms ease-in-out; }
+/* Codes read left to right everywhere, but start where the page starts */
+[dir="rtl"] .ami-otp:not([data-align="center"]) .ami-otp__row { justify-content: flex-end; }
+[dir="rtl"] .ami-otp:not([data-align="center"]) .ami-otp__pill { right: 0; left: auto; }
+.ami-otp__dash { flex: none; width: 10px; height: 1px; background: var(--muted); }
+.ami-otp__ring { position: absolute; top: 0; left: 0; display: grid; place-items: center; height: 44px; border-radius: 6px; outline: 2px solid var(--accent); outline-offset: -1px; opacity: 0; transition: transform 200ms var(--ease), width 200ms var(--ease), opacity 120ms; }
+.ami-otp__ring[data-on] { opacity: 1; }
+.ami-otp__row[data-invalid] > .ami-otp__ring { outline-color: var(--bad); }
+.ami-otp__ring > u { width: 1px; height: 20px; background: var(--ink); animation: ami-otp-blink 1.1s ease-in-out infinite; }
+.ami-otp__pill { position: absolute; inset-block: 0; left: 0; display: flex; align-items: center; justify-content: center; gap: 8px; width: max-content; padding: 0 16px 0 12px; border: 1px solid var(--ink); border-radius: 6px; background: var(--surface); font-weight: 500; white-space: nowrap; overflow: clip; }
+.ami-otp[data-align="center"] .ami-otp__pill { right: 0; margin-inline: auto; }
+.ami-otp__pill > svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ami-otp__pill .ami-swap { animation-delay: 260ms; }
+.ami-otp__pill .ami-draw { animation-duration: 420ms; animation-delay: 340ms; }
+.ami-otp[data-status="success"] .ami-otp__row > * { visibility: hidden; }
+.ami-otp[data-status="success"] input, .ami-otp[data-status="verifying"] input, .ami-otp[data-disabled] input { cursor: default; }
+.ami-otp[data-disabled] [data-box] { background: var(--fill); color: var(--muted); }
+.ami-otp__error { display: grid; padding-top: 8px; color: var(--bad); font-size: 12px; line-height: 16px; animation: ami-otp-open 260ms var(--ease); }
+.ami-otp__error > span { min-height: 0; overflow: hidden; }
+.ami-otp__again { padding-top: 8px; color: var(--muted); font-size: 12px; line-height: 20px; }
+.ami-otp[data-align="center"] :is(.ami-otp__error, .ami-otp__again) { text-align: center; }
+/* Keeps its room, so nothing below jumps */
+.ami-otp[data-status="success"] .ami-otp__again { visibility: hidden; }
+.ami-otp__again > button { padding: 0; border: 0; border-radius: 3px; background: none; color: var(--accent); font-weight: 500; cursor: pointer; }
+.ami-otp__again > button:hover:enabled { text-decoration: underline; text-underline-offset: 3px; }
+.ami-otp__again > button:disabled { color: var(--muted); cursor: default; }
+@keyframes ami-otp-pop { from { opacity: 0; filter: blur(4px); transform: scale(0.7); } }
+@keyframes ami-otp-clear { to { opacity: 0; filter: blur(3px); } }
+@keyframes ami-otp-blink { 45% { opacity: 1; } 60%, 85% { opacity: 0; } }
+@keyframes ami-otp-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 88% { transform: translateX(1px); } }
+@keyframes ami-otp-open { from { grid-template-rows: 0fr; padding-top: 0; opacity: 0; filter: blur(4px); } }
+@media (pointer: coarse) { /* Keeps its room, so nothing below jumps */
+.ami-otp[data-status="success"] .ami-otp__again { visibility: hidden; }
+.ami-otp__again > button { padding: 8px 4px; margin: -8px -4px; } }
 `;

@@ -1,598 +1,314 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from "react";
+import * as React from "react";
 
 /*
- * Segmented Control – switch between two to six options, in a single self-contained file.
- * "tray": a gray track with a white raised pill; "underline": text tabs with a sliding line.
- * The indicator glides to the picked option – its leading edge runs ahead, so it stretches a little and settles.
- * Labels crossfade to semibold without the width jumping, and when a label or count changes the control morphs to its new size.
- * Arrow keys, Home and End move and select; press the pill and drag it across the options to pick as you go.
- * If it doesn't fit (phones), it scrolls sideways with soft edges and keeps the active option in view.
- * The styles are injected below, so no extra files are needed.
+ * Segmented Control: two to six options that all stay visible, one of them picked. The pill glides
+ * to the choice and can be dragged across. Radios or tabs. Self-contained; MIT, amami-ui.
  */
 
-export type SegmentOption<T extends string = string> = {
-  value: T;
-  label?: ReactNode;
-  icon?: ReactNode;
-  /** A small gray number after the label, e.g. unread items */
+export type SegmentOption = {
+  value: string;
+  label?: string;
+  icon?: React.ReactNode;
   count?: number | string;
-  /** A small tinted tag after the label, e.g. "Save 20%" */
-  badge?: ReactNode;
+  /** A short word after the label, such as "New" */
+  badge?: string;
   disabled?: boolean;
-  /** Accessible name – needed when the option only shows an icon */
+  /** Names an icon-only option */
   ariaLabel?: string;
-  /** With kind="tabs": the id of the panel this tab shows */
+  /** With kind="tabs": id of the panel this option shows */
   controls?: string;
 };
 
-export type SegmentedControlProps<T extends string = string> = {
-  options: SegmentOption<T>[];
-  /** Controlled value */
-  value?: T;
-  /** Starting value when uncontrolled – defaults to the first enabled option */
-  defaultValue?: T;
-  onChange?: (value: T) => void;
+export type SegmentedControlProps = Omit<React.ComponentProps<"div">, "onChange" | "defaultValue" | "children" | "role"> & {
+  options: SegmentOption[];
+  value?: string;
+  /** Default: the first option that isn't disabled */
+  defaultValue?: string;
+  onChange?: (value: string) => void;
   size?: "sm" | "md" | "lg";
-  /** "tray" = gray track with a raised pill, "underline" = text tabs with a sliding line */
+  /** A track with a raised pill, or text on a hairline with a sliding line */
   variant?: "tray" | "underline";
-  /** Fill the container with equal segments */
+  /** Fills its container with equal segments */
   fullWidth?: boolean;
-  /** "radio" (a radiogroup, the default) or "tabs" (a tablist that switches panels) */
+  /** A radio group, or a tab list that switches panels */
   kind?: "radio" | "tabs";
   disabled?: boolean;
-  "aria-label"?: string;
-  "aria-labelledby"?: string;
-  className?: string;
 };
 
-export function SegmentedControl<T extends string = string>({
-  options: rawOptions,
-  value,
-  defaultValue,
-  onChange,
-  size: sizeProp = "md",
-  variant: variantProp = "tray",
-  fullWidth = false,
-  kind = "radio",
-  disabled = false,
-  "aria-label": ariaLabel,
-  "aria-labelledby": ariaLabelledby,
-  className,
-}: SegmentedControlProps<T>) {
-  // Gaps and repeated values are dropped – one value, one option
-  const options = useMemo(() => {
-    const seen = new Set<string>();
-    return (Array.isArray(rawOptions) ? rawOptions : []).filter((o): o is SegmentOption<T> => {
-      if (!o || o.value == null || seen.has(String(o.value))) return false;
-      seen.add(String(o.value));
-      return true;
-    });
-  }, [rawOptions]);
-  // Unknown sizes and variants fall back to the defaults
-  const size = sizeProp === "sm" || sizeProp === "lg" ? sizeProp : "md";
-  const variant = variantProp === "underline" ? variantProp : "tray";
-  const [inner, setInner] = useState<T | undefined>(() => defaultValue ?? options.find((o) => !o.disabled)?.value);
-  const current = value !== undefined ? value : inner;
+/* amami:shared core controlled */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-  const root = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const track = useRef<HTMLDivElement>(null);
-  const pill = useRef<HTMLSpanElement>(null);
-  // Latest value without waiting for a render – dragging picks several options in one frame
-  const latest = useRef(current);
-  latest.current = current;
-  const gliding = useRef(false);
-  const glideTimer = useRef(0);
-  const placed = useRef<T | undefined>(undefined);
-  const press = useRef<{ id: number; touch: boolean; drag: boolean; x: number; moved: boolean } | null>(null);
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  const buttons = () => Array.from(track.current?.querySelectorAll<HTMLElement>(":scope > .ui-seg__opt") ?? []);
-  const activeIndex = options.findIndex((o) => o.value === current);
-  const tabbable = activeIndex >= 0 ? activeIndex : options.findIndex((o) => !o.disabled);
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-  const select = (v: T) => {
-    const opt = options.find((o) => o.value === v);
-    if (!opt || opt.disabled || disabled || v === latest.current) return;
-    latest.current = v;
-    if (value === undefined) setInner(v);
-    onChange?.(v);
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
   };
+  return [value === undefined ? inner : value, set] as const;
+}
+/* amami:end */
 
-  /** Buttons get the width of their content, so a changed label or count makes them – and the control – glide to the new size */
-  const measure = () => {
-    const els = buttons();
-    if (!els.length || !track.current) return;
-    const cs = getComputedStyle(els[0]);
-    const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-    const widths = els.map((b) => (b.firstElementChild as HTMLElement).offsetWidth + pad);
-    if (fullWidth) {
-      track.current.style.setProperty("--ui-seg-min", `${Math.max(...widths)}px`);
-      els.forEach((b) => (b.style.width = ""));
-    } else els.forEach((b, i) => (b.style.width = `${widths[i]}px`));
-  };
+const still = () => !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TIMING = { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
-  /** Moves the pill (or line) under the active option. Without `animate` it follows at once – unless a glide is still running */
-  const place = (animate: boolean) => {
-    const t = track.current;
-    const p = pill.current;
-    if (!t || !p) return;
-    const btn = t.querySelector<HTMLElement>(":scope > .ui-seg__opt[data-active]");
-    if (!btn || !btn.offsetWidth) {
-      p.style.opacity = "0";
-      return;
-    }
-    let x = btn.offsetLeft;
-    let w = btn.offsetWidth;
-    // The line sits under the text only, not under the whole button
-    if (variant === "underline") {
-      const content = btn.firstElementChild as HTMLElement;
-      x += content.offsetLeft;
-      w = content.offsetWidth;
-    }
-    const instant = !p.dataset.ready || (!animate && !gliding.current);
-    const prev = parseFloat(p.style.left) || 0;
-    // The edge facing the target leads, the other one trails – the stretch
-    if (!instant && x !== prev) p.dataset.dir = x > prev ? "right" : "left";
-    if (instant) p.style.transition = "none";
-    p.style.opacity = "1";
-    p.style.left = `${x}px`;
-    p.style.right = `${t.clientWidth - x - w}px`;
-    if (instant) {
-      p.dataset.ready = "1";
-      void p.offsetWidth;
-      p.style.transition = "";
-    }
-  };
+/** One option's content. A changed label or count glides to its new width; a changed count also comes out of a blur. */
+function Content({ option: { label, icon, count, badge } }: { option: SegmentOption }) {
+  const box = React.useRef<HTMLSpanElement>(null);
+  const last = React.useRef<{ text: string; count: typeof count; width: number } | null>(null);
+  const text = `${label}/${count}/${badge}`;
+  React.useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const from = last.current;
+    last.current = { text, count, width: el.offsetWidth };
+    if (!from || from.text === text || still() || !el.animate) return;
+    if (from.width !== el.offsetWidth) el.animate([{ width: `${from.width}px` }, { width: `${el.offsetWidth}px` }], TIMING);
+    if (from.count !== count) el.querySelector("[data-count]")?.animate([{ opacity: 0, filter: "blur(4px)" }, { opacity: 1, filter: "blur(0)" }], TIMING);
+  }, [text, count]);
+  return (
+    <span ref={box} className="ami-segment__in">
+      {icon && <span className="ami-segment__icon" aria-hidden="true">{icon}</span>}
+      {/* The second copy is the picked weight; it holds the width, so neighbours never shift */}
+      {label && <span className="ami-segment__label"><span>{label}</span><b aria-hidden="true">{label}</b></span>}
+      {count !== undefined && <span className="ami-segment__count" data-count=""> {typeof count === "number" ? count.toLocaleString("en-US") : count}</span>}
+      {badge && <span className="ami-segment__badge"> {badge}</span>}
+    </span>
+  );
+}
 
-  /** Soft edges only on the sides that can scroll */
-  const fades = () => {
-    const s = scroller.current;
-    if (!s) return;
-    const max = s.scrollWidth - s.clientWidth;
-    root.current?.toggleAttribute("data-overflow", max > 1);
-    s.style.setProperty("--ui-seg-fade-l", s.scrollLeft > 1 ? "24px" : "0px");
-    s.style.setProperty("--ui-seg-fade-r", s.scrollLeft < max - 1 ? "24px" : "0px");
-  };
+export function SegmentedControl({
+  options, value, defaultValue, onChange, size = "md", variant = "tray", fullWidth = false, kind = "radio", disabled = false, className, onKeyDown, ...rest
+}: SegmentedControlProps) {
+  const tabs = kind === "tabs";
+  const [picked, setPicked] = useControlled(value, defaultValue ?? options.find((o) => !o.disabled)?.value ?? "", onChange);
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const pill = React.useRef<HTMLElement>(null);
+  const spot = React.useRef<{ picked: string; left: number; room: number } | null>(null);
+  const drag = React.useRef<{ x: number; on: boolean } | null>(null);
+  const open = disabled ? [] : options.filter((o) => !o.disabled);
+  const stop = open.find((o) => o.value === picked) ?? open[0];
+  const pick = (next: string) => { if (next !== picked) setPicked(next); };
 
-  /** Keeps the active option in view when the control scrolls */
-  const reveal = (smooth: boolean) => {
-    const s = scroller.current;
-    const t = track.current;
-    const btn = t?.querySelector<HTMLElement>(":scope > .ui-seg__opt[data-active]");
-    if (!s || !t || !btn || s.scrollWidth <= s.clientWidth + 1) return;
-    const left = t.offsetLeft + btn.offsetLeft - (s.clientWidth - btn.offsetWidth) / 2;
-    s.scrollTo({ left: Math.max(0, left), behavior: smooth ? "smooth" : "auto" });
-  };
-
-  // Sizes: measured on mount and whenever a label, the container or the font changes
-  useLayoutEffect(() => {
-    const t = track.current;
-    const s = scroller.current;
-    if (!t || !s) return;
-    const sync = () => {
-      measure();
-      place(false);
-      fades();
+  // The pill lives outside React's props: it is placed from the option's measured box
+  const place = React.useRef(() => {});
+  React.useLayoutEffect(() => {
+    place.current = () => {
+      const box = scroller.current;
+      const mark = pill.current;
+      if (!box || !mark) return;
+      const el = box.querySelector<HTMLElement>("[data-on]");
+      mark.hidden = !el;
+      if (el) {
+        const left = el.offsetLeft;
+        const from = spot.current;
+        const glide = !!from && from.picked !== picked;
+        // Only a new choice glides; a new width is followed as it happens
+        if (glide) mark.dataset.to = left > from.left ? "end" : "start";
+        else if (from && mark.dataset.to && !drag.current && from.left !== left) delete mark.dataset.to;
+        mark.style.left = `${left}px`;
+        mark.style.right = `${box.clientWidth - left - el.offsetWidth}px`;
+        if (!from || glide || from.room !== box.clientWidth) {
+          const start = left - 24;
+          const end = left + el.offsetWidth + 24 - box.clientWidth;
+          const to = box.scrollLeft > start ? start : box.scrollLeft < end ? end : null;
+          if (to !== null) box.scrollTo?.({ left: to, behavior: glide && !still() ? "smooth" : "instant" });
+        }
+        spot.current = { picked, left, room: box.clientWidth };
+      } else spot.current = null;
+      edges();
     };
-    sync();
-    // Width transitions only after the first measure, so nothing grows in on load
-    const ready = requestAnimationFrame(() => root.current?.setAttribute("data-ready", ""));
-    // One frame later, so setting widths inside the observer never loops
-    let frame = 0;
-    const ro = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(sync);
-    });
-    ro.observe(s);
-    ro.observe(t);
-    t.querySelectorAll(".ui-seg__opt, .ui-seg__content").forEach((el) => ro.observe(el));
-    return () => {
-      ro.disconnect();
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(ready);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.length, fullWidth, variant, size]);
+    place.current();
+  });
+  const edges = () => {
+    const box = scroller.current;
+    if (!box) return;
+    const room = box.scrollWidth - box.clientWidth;
+    const at = Math.abs(box.scrollLeft);
+    const flipped = getComputedStyle(box).direction === "rtl";
+    box.toggleAttribute("data-before", (flipped ? room - at : at) > 1);
+    box.toggleAttribute("data-after", (flipped ? at : room - at) > 1);
+    box.toggleAttribute("data-scrolls", room > 1);
+  };
+  const keys = options.map((o) => o.value).join("\n");
+  React.useEffect(() => {
+    const box = scroller.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => place.current());
+    watch.observe(box);
+    for (const el of box.querySelectorAll("button")) watch.observe(el);
+    return () => watch.disconnect();
+  }, [keys]);
 
-  // A new value: the pill glides there, focus follows if it was inside, and a scrolling control brings it into view
-  useLayoutEffect(() => {
-    if (placed.current === current) return;
-    const first = placed.current === undefined;
-    placed.current = current;
-    if (!first) {
-      gliding.current = true;
-      clearTimeout(glideTimer.current);
-      glideTimer.current = window.setTimeout(() => (gliding.current = false), 440);
-    }
-    place(!first);
-    reveal(!first);
-    const t = track.current;
-    if (!first && t && t.contains(document.activeElement)) buttons()[activeIndex]?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current]);
-
-  useEffect(() => () => clearTimeout(glideTimer.current), []);
-
-  /* ---------- Keyboard ---------- */
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const enabled = options.filter((o) => !o.disabled);
-    if (!enabled.length || disabled) return;
-    const prevKeys = kind === "radio" ? ["ArrowLeft", "ArrowUp"] : ["ArrowLeft"];
-    const nextKeys = kind === "radio" ? ["ArrowRight", "ArrowDown"] : ["ArrowRight"];
-    const at = enabled.findIndex((o) => o.value === latest.current);
-    let target: SegmentOption<T> | undefined;
-    if (prevKeys.includes(e.key)) target = enabled[(at - 1 + enabled.length) % enabled.length];
-    else if (nextKeys.includes(e.key)) target = enabled[(at + 1) % enabled.length];
-    else if (e.key === "Home") target = enabled[0];
-    else if (e.key === "End") target = enabled[enabled.length - 1];
-    if (!target) return;
+  const focus = (next: string) => scroller.current?.querySelectorAll<HTMLElement>("button")[options.findIndex((o) => o.value === next)]?.focus({ preventScroll: true });
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !stop) return;
+    const at = open.indexOf(stop);
+    const ahead = getComputedStyle(e.currentTarget).direction === "rtl" ? -1 : 1;
+    const step = { ArrowRight: ahead, ArrowLeft: -ahead, ArrowDown: tabs ? 0 : 1, ArrowUp: tabs ? 0 : -1 }[e.key];
+    const to = e.key === "Home" ? 0 : e.key === "End" ? open.length - 1 : step ? (at + step + open.length) % open.length : -1;
+    if (to < 0) return;
     e.preventDefault();
-    select(target.value);
-    buttons()[options.indexOf(target)]?.focus();
+    pick(open[to].value);
+    focus(open[to].value);
   };
-
-  /* ---------- Pointer: press feedback and dragging across options ---------- */
-
-  /** The option under (or nearest to) a horizontal pointer position */
-  const optionAt = (clientX: number) => {
-    let best = -1;
-    let dist = Infinity;
-    buttons().forEach((b, i) => {
-      const r = b.getBoundingClientRect();
-      const d = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
-      if (d < dist) {
-        dist = d;
-        best = i;
-      }
-    });
-    return options[best];
-  };
-
-  const endPress = () => {
-    press.current = null;
-    root.current?.removeAttribute("data-pressed");
-  };
-
-  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (disabled || e.button !== 0) return;
-    const opt = optionAt(e.clientX);
-    if (!opt || opt.disabled) return;
-    const touch = e.pointerType === "touch";
-    // Touch: picks on lift (so swiping to scroll doesn't pick), but the pill itself can be dragged right away
-    const drag = !touch || opt.value === latest.current;
-    press.current = { id: e.pointerId, touch, drag, x: e.clientX, moved: false };
-    if (drag) root.current?.setAttribute("data-pressed", "");
-    if (!touch) {
-      select(opt.value);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        /* capture is a nicety */
-      }
+  const onDrag = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (!d.on) {
+      if (Math.abs(e.clientX - d.x) < 4) return;
+      d.on = true;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
     }
+    const buttons = [...e.currentTarget.querySelectorAll("button")];
+    const under = buttons.findIndex((b) => { const r = b.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right; });
+    const o = options[under];
+    if (!o || o.disabled || o.value === picked) return;
+    pick(o.value);
+    focus(o.value);
   };
-
-  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const p = press.current;
-    if (!p || p.id !== e.pointerId) return;
-    if (!p.moved && Math.abs(e.clientX - p.x) < (p.touch ? 8 : 3)) return;
-    p.moved = true;
-    if (!p.drag) return;
-    const opt = optionAt(e.clientX);
-    if (opt && !opt.disabled) select(opt.value);
-  };
-
-  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const p = press.current;
-    if (!p || p.id !== e.pointerId) return;
-    if (p.touch && !p.moved) {
-      const opt = optionAt(e.clientX);
-      if (opt) select(opt.value);
-    }
-    endPress();
-  };
-
-  const isTabs = kind === "tabs";
 
   return (
-    <div
-      ref={root}
-      className={["ui-seg", className].filter(Boolean).join(" ")}
-      data-size={size}
-      data-variant={variant}
-      data-full={fullWidth || undefined}
-      data-disabled={disabled || undefined}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many controls render */}
-      <style href="ui-segmented-control" precedence="default">
-        {css}
-      </style>
-
-      <div ref={scroller} className="ui-seg__scroller" onScroll={fades}>
-        <div
-          ref={track}
-          className="ui-seg__track"
-          role={isTabs ? "tablist" : "radiogroup"}
-          aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledby}
-          aria-disabled={disabled || undefined}
-          aria-orientation={isTabs ? "horizontal" : undefined}
-          onKeyDown={onKeyDown}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={endPress}
-          onLostPointerCapture={endPress}
-        >
-          <span ref={pill} className="ui-seg__pill" aria-hidden="true" />
-          {options.map((o, i) => {
-            const active = i === activeIndex;
-            // Without a label or icon the value names the option; NaN counts show nothing
-            const label = o.label ?? (o.icon ? null : String(o.value));
-            const count = countText(o.count);
-            return (
-              <button
-                key={String(o.value)}
-                type="button"
-                className="ui-seg__opt"
-                role={isTabs ? "tab" : "radio"}
-                aria-checked={isTabs ? undefined : active}
-                aria-selected={isTabs ? active : undefined}
-                aria-controls={isTabs ? o.controls : undefined}
-                aria-label={o.ariaLabel}
-                data-active={active || undefined}
-                disabled={o.disabled || disabled}
-                tabIndex={i === tabbable ? 0 : -1}
-                // Keyboard (Enter / Space) and screen readers – pointers are handled on the track
-                onClick={() => select(o.value)}
-              >
-                <span className="ui-seg__content">
-                  {o.icon && (
-                    <span className="ui-seg__icon" onErrorCapture={(e) => ((e.target as HTMLElement).style.visibility = "hidden")}>
-                      {o.icon}
-                    </span>
-                  )}
-                  {label != null && (
-                    // The semibold copy reserves the width; the two crossfade, so nothing shifts
-                    <span className="ui-seg__label" dir="auto">
-                      <span className="ui-seg__text">{label}</span>
-                      <span className="ui-seg__text ui-seg__text-bold" aria-hidden="true">
-                        {label}
-                      </span>
-                    </span>
-                  )}
-                  {count != null && count !== "" && (
-                    <span key={String(count)} className="ui-seg__count">
-                      {count}
-                    </span>
-                  )}
-                  {o.badge != null && <span className="ui-seg__badge">{o.badge}</span>}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+    <div {...rest} role={tabs ? "tablist" : "radiogroup"} className={cx("ami ami-segment", className)} data-size={size} data-variant={variant} data-full={fullWidth || undefined} onKeyDown={move}>
+      <Base />
+      <style href="ami-segment-1" precedence="ami">{css}</style>
+      <div
+        ref={scroller} role="none" className="ami-segment__row" onScroll={edges}
+        onPointerDown={(e) => {
+          const from = (e.target as Element).closest?.("[data-on]");
+          if (!from || e.button || disabled || (e.pointerType === "touch" && scroller.current?.hasAttribute("data-scrolls"))) return;
+          drag.current = { x: e.clientX, on: false };
+        }}
+        onPointerMove={onDrag} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onLostPointerCapture={() => { drag.current = null; }}
+      >
+        <i ref={pill} aria-hidden="true" />
+        {options.map((o) => {
+          const on = o.value === picked;
+          return (
+            <button
+              key={o.value} type="button" role={tabs ? "tab" : "radio"} aria-checked={tabs ? undefined : on} aria-selected={tabs ? on : undefined} aria-controls={tabs ? o.controls : undefined}
+              aria-label={o.ariaLabel} title={o.ariaLabel} data-on={on || undefined} data-square={!o.label || undefined} disabled={disabled || o.disabled} tabIndex={o === stop ? 0 : -1} onClick={() => pick(o.value)}
+            >
+              <Content option={o} />
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-/** 1284 → "1,284"; NaN and Infinity show nothing */
-const countText = (c: number | string | undefined) => (typeof c === "number" ? (Number.isFinite(c) ? c.toLocaleString("en-US") : null) : c);
-
-const css = /* css */ `
-/* Animatable custom properties: the equal segment width and the soft edges glide too */
-@property --ui-seg-min { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --ui-seg-fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --ui-seg-fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
-
-.ui-seg {
-  --ui-seg-tray: var(--aui-subtle, #f0f0f0);
-  --ui-seg-pill: var(--aui-surface, #ffffff);
-  --ui-seg-line: var(--aui-border, #ececec);
-  --ui-seg-ink: var(--aui-ink, #171717);
-  --ui-seg-text: var(--aui-ink, #404040);
-  --ui-seg-soft: var(--aui-muted, #737373);
-  --ui-seg-muted: var(--aui-muted, #8f8f8f);
-  --ui-seg-count: rgba(0, 0, 0, 0.06);
-  --ui-seg-accent: var(--aui-blue, #4fb0fe);
-  --ui-seg-accent-soft: color-mix(in srgb, var(--aui-blue, #0190fe) 10%, transparent);
-  --ui-seg-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.08), 0 2px 8px -2px rgba(0, 0, 0, 0.06);
-  --ui-seg-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-seg-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  /* Size: md */
-  --ui-seg-h: 30px;
-  --ui-seg-px: 12px;
-  --ui-seg-fs: 13.5px;
-  --ui-seg-r: calc(var(--aui-radius, 10px) + 1px);
-  --ui-seg-pad: 3px;
-  --ui-seg-icon: 15px;
-  --ui-seg-gap: 20px;
-  box-sizing: border-box;
-  display: inline-flex;
-  max-width: 100%;
-  min-width: 0;
-  vertical-align: middle;
-  border-radius: var(--ui-seg-r);
-  background: var(--ui-seg-tray);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: var(--ui-seg-fs);
-  line-height: 1;
-  color: var(--ui-seg-soft);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-seg[data-size="sm"] { --ui-seg-h: 26px; --ui-seg-px: 10px; --ui-seg-fs: 12.5px; --ui-seg-r: calc(var(--aui-radius, 10px) - 1px); --ui-seg-pad: 2px; --ui-seg-icon: 14px; --ui-seg-gap: 16px; }
-.ui-seg[data-size="lg"] { --ui-seg-h: 36px; --ui-seg-px: 16px; --ui-seg-fs: 14px; --ui-seg-r: calc(var(--aui-radius, 10px) + 3px); --ui-seg-pad: 4px; --ui-seg-icon: 16px; --ui-seg-gap: 24px; }
-.ui-seg[data-full] { display: flex; width: 100%; }
-.ui-seg[data-disabled] { opacity: 0.5; pointer-events: none; }
-.ui-seg *, .ui-seg *::before, .ui-seg *::after { box-sizing: border-box; }
-:where(.ui-seg) button { margin: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
-:where(.ui-seg) svg { display: block; flex: none; }
-
-/* Scrolls sideways only when it doesn't fit; the padding keeps focus rings from being cut off */
-.ui-seg__scroller {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: var(--ui-seg-pad);
-  border-radius: inherit;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--ui-seg-fade-l), #000 calc(100% - var(--ui-seg-fade-r)), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 var(--ui-seg-fade-l), #000 calc(100% - var(--ui-seg-fade-r)), transparent);
-  transition: --ui-seg-fade-l 200ms ease, --ui-seg-fade-r 200ms ease;
-}
-.ui-seg__scroller::-webkit-scrollbar { display: none; }
-
-.ui-seg__track {
-  position: relative;
-  display: flex;
-  width: max-content;
-  min-width: 100%;
-  /* Horizontal drags move the pill; vertical ones still scroll the page */
-  touch-action: pan-y;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-/* When it scrolls, swipes scroll it instead of dragging the pill */
-.ui-seg[data-overflow] .ui-seg__track { touch-action: pan-x pan-y; }
-/* Equal segments, each as wide as the widest one needs */
-.ui-seg[data-full] .ui-seg__track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(var(--ui-seg-min), 1fr); }
-.ui-seg[data-ready] .ui-seg__track { transition: --ui-seg-min 320ms var(--ui-seg-ease); }
-
-/* An option */
-.ui-seg__opt {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  height: var(--ui-seg-h);
-  padding: 0 var(--ui-seg-px);
-  overflow: clip;
-  border-radius: calc(var(--ui-seg-r) - var(--ui-seg-pad));
-  white-space: nowrap;
-  transition: color 200ms ease;
-}
-.ui-seg[data-ready]:not([data-full]) .ui-seg__opt { transition: color 200ms ease, width 320ms var(--ui-seg-ease); }
-.ui-seg__opt[data-active] { color: var(--ui-seg-ink); }
-.ui-seg__opt:disabled { opacity: 0.4; cursor: not-allowed; }
-.ui-seg__opt:focus-visible { outline: 2px solid var(--ui-seg-focus); outline-offset: -2px; }
-@media (hover: hover) {
-  .ui-seg__opt:not([data-active]):not(:disabled):hover { color: var(--ui-seg-text); }
-}
-
-.ui-seg__content { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.ui-seg__icon { display: grid; place-items: center; width: var(--ui-seg-icon); height: var(--ui-seg-icon); }
-.ui-seg__icon svg, .ui-seg__icon img { width: 100%; height: 100%; }
-/* Images fill the tile without leaving it, whatever their shape */
-.ui-seg__icon { overflow: hidden; }
-.ui-seg__icon img { display: block; object-fit: contain; }
-
-/* Regular and semibold copies of the label crossfade */
-.ui-seg__label { display: grid; justify-items: center; }
-.ui-seg__text { grid-area: 1 / 1; font-weight: 500; transition: opacity 200ms ease; }
-.ui-seg__text-bold { font-weight: 600; opacity: 0; }
-.ui-seg__opt[data-active] .ui-seg__text { opacity: 0; }
-.ui-seg__opt[data-active] .ui-seg__text-bold { opacity: 1; }
-
-.ui-seg__count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--ui-seg-count);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-seg-text);
-  animation: ui-seg-in 260ms var(--ui-seg-ease) both;
-}
-.ui-seg[data-size="sm"] .ui-seg__count { min-width: 16px; height: 16px; padding: 0 4px; font-size: 10.5px; }
-.ui-seg__badge {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: calc(var(--aui-radius-sm, 7px) - 1px);
-  background: var(--ui-seg-accent-soft);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ui-seg-accent);
-}
-
-/* The indicator: left and right edges glide separately – the one facing the target leads, so it stretches and settles */
-.ui-seg__pill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 100%;
-  z-index: 0;
-  border-radius: calc(var(--ui-seg-r) - var(--ui-seg-pad));
-  background: var(--ui-seg-pill);
-  box-shadow: var(--ui-seg-pill-shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: left 380ms var(--ui-seg-ease), right 380ms var(--ui-seg-ease), scale 200ms var(--ui-seg-ease), opacity 160ms ease;
-}
-.ui-seg__pill[data-dir="right"] { transition-duration: 400ms, 270ms, 200ms, 160ms; }
-.ui-seg__pill[data-dir="left"] { transition-duration: 270ms, 400ms, 200ms, 160ms; }
-/* Press feedback: the pill gives a little while held or dragged */
-.ui-seg[data-pressed]:not([data-variant="underline"]) .ui-seg__pill { scale: 0.97; }
-
-/* Underline variant: text tabs on a hairline */
-.ui-seg[data-variant="underline"] { --ui-seg-px: 2px; border-radius: 0; background: none; box-shadow: inset 0 -1px 0 var(--ui-seg-line); }
-.ui-seg[data-variant="underline"] .ui-seg__scroller { padding: 0; }
-.ui-seg[data-variant="underline"]:not([data-full]) .ui-seg__track { gap: var(--ui-seg-gap); }
-.ui-seg[data-variant="underline"][data-full] { --ui-seg-px: 10px; }
-.ui-seg[data-variant="underline"] .ui-seg__opt { height: calc(var(--ui-seg-h) + 6px); border-radius: 6px; }
-.ui-seg[data-variant="underline"] .ui-seg__opt:focus-visible { outline-offset: -2px; }
-.ui-seg[data-variant="underline"] .ui-seg__pill { top: auto; height: 2px; border-radius: 2px 2px 0 0; background: var(--ui-seg-ink); box-shadow: none; }
-
-@keyframes ui-seg-in { from { opacity: 0; transform: translateY(3px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
-
-/* Touch screens: every option at least 40px tall */
-@media (hover: none) and (pointer: coarse) {
-  .ui-seg[data-size] { --ui-seg-h: 40px; }
-  .ui-seg[data-size="lg"] { --ui-seg-h: 44px; }
-  .ui-seg[data-variant="underline"] .ui-seg__opt { height: var(--ui-seg-h); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-seg *, .ui-seg *::before, .ui-seg *::after { animation: none !important; transition: none !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-seg {
-  --ui-seg-tray: var(--aui-subtle, #111113);
-  --ui-seg-pill: var(--aui-surface, #26262a);
-  --ui-seg-line: var(--aui-border, #2a2a2e);
-  --ui-seg-ink: var(--aui-ink, #ededed);
-  --ui-seg-text: var(--aui-ink, #c8c8cc);
-  --ui-seg-soft: var(--aui-muted, #8b8b92);
-  --ui-seg-muted: var(--aui-muted, #8b8b92);
-  --ui-seg-count: rgba(255, 255, 255, 0.08);
-  --ui-seg-accent: var(--aui-blue, #4fb0fe);
-  --ui-seg-accent-soft: color-mix(in srgb, var(--aui-blue, #4fb0fe) 14%, transparent);
-  --ui-seg-pill-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-seg-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
+const css = `
+.ami-segment { --h: 28px; width: fit-content; max-width: 100%; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-segment[data-size="sm"] { --h: 24px; }
+.ami-segment[data-size="lg"] { --h: 36px; }
+.ami-segment[data-full] { width: 100%; }
+.ami-segment__row { position: relative; display: flex; gap: 2px; border-radius: 6px; overflow-x: auto; scrollbar-width: none; isolation: isolate; }
+.ami-segment[data-full] .ami-segment__row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); }
+.ami-segment__row[data-before] { mask: linear-gradient(90deg, transparent, #000 28px); }
+.ami-segment__row[data-after] { mask: linear-gradient(270deg, transparent, #000 28px); }
+.ami-segment__row[data-before][data-after] { mask: linear-gradient(90deg, transparent, #000 28px calc(100% - 28px), transparent); }
+.ami-segment__row > i { position: absolute; z-index: -1; top: 0; bottom: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+/* The edge facing the target leads, so the pill stretches a little on the way */
+.ami-segment__row > i[data-to="end"] { transition: right 200ms var(--ease), left 340ms var(--ease), transform 160ms var(--ease); }
+.ami-segment__row > i[data-to="start"] { transition: left 200ms var(--ease), right 340ms var(--ease), transform 160ms var(--ease); }
+.ami-segment__row:has([data-on]:active:enabled) > i { transform: scale(0.97); }
+.ami-segment__row > button { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: var(--h); height: var(--h); padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); white-space: nowrap; cursor: pointer; transition: color 200ms; }
+.ami-segment__row > button[data-square] { padding: 0; }
+.ami-segment[data-size="lg"] .ami-segment__row > button:not([data-square]) { padding: 0 14px; }
+.ami-segment__row:not([data-scrolls]) > [data-on] { touch-action: pan-y; }
+.ami-segment__row > button:hover:enabled, .ami-segment__row > [data-on] { color: var(--ink); }
+.ami-segment__row > button:focus-visible { outline-offset: -2px; }
+.ami-segment__row > button:disabled { opacity: 0.55; cursor: default; }
+.ami-segment__in { display: inline-flex; align-items: center; justify-content: center; gap: 6px; overflow: clip; }
+.ami-segment__icon { display: flex; flex: none; }
+.ami-segment__icon > svg { width: 16px; height: 16px; }
+.ami-segment[data-size="sm"] .ami-segment__icon > svg { width: 14px; height: 14px; }
+.ami-segment__label, .ami-segment__count { align-self: baseline; }
+.ami-segment__label { display: grid; justify-items: center; }
+.ami-segment__label > * { grid-area: 1 / 1; font-weight: 400; transition: opacity 200ms; }
+.ami-segment__label > b { font-weight: 500; opacity: 0; }
+[data-on] > .ami-segment__in > .ami-segment__label > span { opacity: 0; }
+[data-on] > .ami-segment__in > .ami-segment__label > b { opacity: 1; }
+.ami-segment__count { color: var(--muted); font-size: 12px; }
+.ami-segment__badge { padding: 0 5px; border: 1px solid var(--strong); border-radius: 4px; font-size: 12px; line-height: 16px; }
+.ami-segment[data-variant="underline"] { width: 100%; padding: 0; border-radius: 0; background: none; box-shadow: inset 0 -1px var(--line); }
+.ami-segment[data-variant="underline"] .ami-segment__row { gap: 20px; border-radius: 0; }
+.ami-segment[data-variant="underline"] .ami-segment__row > button { height: calc(var(--h) + 8px); padding: 0; }
+.ami-segment[data-variant="underline"] .ami-segment__row > i { z-index: 0; top: auto; height: 2px; border: 0; border-radius: 0; background: var(--ink); }
+@media (pointer: coarse) { .ami-segment, .ami-segment[data-size] { --h: 40px; } }
 `;
