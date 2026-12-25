@@ -29,7 +29,7 @@ export type KpiChartProps = {
   className?: string;
 };
 
-/* amami:shared core pick series panel real short chart charttip chartplot chartvalues chartline chartlegend */
+/* amami:shared core pick series panel real short chart charttip chartplot chartvalues chartline chartglide chartlegend motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -158,35 +158,38 @@ function short(n: number) {
 }
 
 function ChartStyle() {
-  return <style href="ami-chart-1" precedence="ami-base">{chartCss}</style>;
+  return <style href="ami-chart-2" precedence="ami-base">{chartCss}</style>;
 }
 
 const chartCss = `
 .ami-plot { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); padding: 6px 5px 0 0; }
-.ami-plot__y { display: flex; flex-direction: column-reverse; justify-content: space-between; padding-right: 10px; color: var(--muted); font-size: 11px; text-align: right; }
-.ami-plot__y span { height: 0; line-height: 0; white-space: nowrap; }
+.ami-plot__y { display: grid; grid-template-rows: 100%; padding-right: 10px; color: var(--muted); font-size: 11px; text-align: right; }
+.ami-plot__y span { position: relative; grid-area: 1 / 1; height: 0; line-height: 0; white-space: nowrap; }
+:is(.ami-plot__y span, .ami-plot__area > hr) { transition: top 500ms var(--ease); }
 .ami-plot__area { position: relative; grid-column: 2; min-width: 0; border-radius: 2px; touch-action: pan-y; }
 .ami-plot__area > hr { position: absolute; left: 0; right: 0; height: 1px; margin: 0; border: 0; background: var(--line); }
 .ami-plot__area > hr[data-zero] { background: var(--strong); }
 .ami-plot__area > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .ami-plot__area > svg path { vector-effect: non-scaling-stroke; }
-.ami-plot__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); pointer-events: none; }
-.ami-plot__dot { position: absolute; width: 12px; height: 12px; margin: -6px; border: 2px solid var(--surface); border-radius: 50%; pointer-events: none; }
+.ami-plot__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); pointer-events: none; transition: left 160ms var(--ease); }
+.ami-plot__dot { position: absolute; width: 12px; height: 12px; margin: -6px; border: 2px solid var(--surface); border-radius: 50%; pointer-events: none; transition: left 160ms var(--ease), top 160ms var(--ease); }
+svg[data-easing] ~ .ami-plot__dot { transition: none; }
 .ami-plot__none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .ami-plot__x { position: relative; grid-column: 2; height: 24px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ami-plot__x span { position: absolute; top: 8px; line-height: 16px; transform: translateX(-50%); }
 .ami-plot__x [data-edge] { min-width: max-content; text-align: center; transform: none; }
 @container (max-width: 250px) { .ami-plot__x span:not([data-edge]) { display: none; } }
-.ami-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 3px; min-width: 120px; max-width: min(260px, 100%); padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+.ami-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 3px; min-width: 120px; max-width: min(260px, 100%); padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; transition: left 160ms var(--ease), top 160ms var(--ease); animation: ami-tip 140ms var(--ease); }
+@keyframes ami-tip { from { opacity: 0; } }
 .ami-tip p { color: var(--muted); }
 .ami-tip div { display: flex; align-items: center; gap: 7px; }
 .ami-tip span { min-width: 0; overflow: hidden; color: var(--body); text-overflow: ellipsis; white-space: nowrap; }
 .ami-tip b { margin-left: auto; padding-left: 10px; font-weight: 600; white-space: nowrap; }
 .ami-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--body); font-size: 12px; }
 .ami-legend li { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-:is(.ami-tip, .ami-legend) i { flex: none; width: 12px; height: 0; border-top: 2px solid; border-radius: 1px; }
-:is(.ami-tip, .ami-legend) i[data-shape="dash"] { width: 14px; height: 2px; border: 0; background: linear-gradient(90deg, currentColor 5px, transparent 5px 9px, currentColor 9px); }
-:is(.ami-tip, .ami-legend) i[data-shape="box"] { width: 8px; height: 8px; border: 0; border-radius: 2px; background: currentColor; }
+:is(.ami-tip, .ami-legend) i { flex: none; width: 14px; height: 3px; border-radius: 2px; background: currentColor; }
+:is(.ami-tip, .ami-legend) i[data-shape="dash"] { background: linear-gradient(90deg, currentColor 5px, transparent 5px 9px, currentColor 9px); }
+:is(.ami-tip, .ami-legend) i[data-shape="box"] { width: 8px; height: 8px; }
 `;
 /* End of chart parts */
 
@@ -197,6 +200,7 @@ type ChartRow = Partial<ChartKey> & { label: React.ReactNode; value: React.React
 /** The readout. Sits beside `x` (0 to 1 across its parent), or centred on it when `under` a mark, and stays inside. */
 function ChartTip({ x, title, rows, under }: { x: number; title: React.ReactNode; rows: ChartRow[]; under?: boolean }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  const placed = React.useRef(false);
   React.useLayoutEffect(() => {
     const el = ref.current;
     const room = el?.parentElement?.clientWidth ?? 0;
@@ -204,9 +208,12 @@ function ChartTip({ x, title, rows, under }: { x: number; title: React.ReactNode
     const [at, wide] = [x * room, el.offsetWidth];
     const side = under ? at - wide / 2 : at + 14 + wide <= room ? at + 14 : at - 14 - wide >= 0 ? at - 14 - wide : null;
     const want = side ?? at - wide / 2;
+    // It opens in place and glides from there
+    if (!placed.current) el.style.transition = "none";
     // No room beside the point: go above the plot rather than over it
     el.style.top = side === null ? `${-6 - el.offsetHeight}px` : "0px";
     el.style.left = `${Math.max(0, Math.min(room - wide, want))}px`;
+    if (!placed.current) { void el.offsetWidth; el.style.transition = ""; placed.current = true; }
   });
   return (
     <div ref={ref} className="ami-pop ami-tip" aria-hidden="true">
@@ -269,16 +276,14 @@ function useReader({ count, band, value, onChange }: { count: number; band?: boo
 }
 
 /** Value axis, hairline grid, the marks and the labels under them. */
-function ChartPlot({ name, height, scale, format, axisTop = 0, under = [], reader, say, children }: {
+function ChartPlot({ name, height, scale, format, under = [], reader, say, children }: {
   name: string; height: number; scale?: ReturnType<typeof chartScale>; format?: (n: number) => string;
-  /** Room kept above the axis */
-  axisTop?: number;
   under?: { at: number; text: React.ReactNode }[]; reader?: ReturnType<typeof useReader>; say?: string; children?: React.ReactNode;
 }) {
   return (
     <div className="ami-plot">
       <ChartStyle />
-      {scale && format && <div className="ami-plot__y" style={{ height, paddingTop: axisTop }} aria-hidden="true">{scale.ticks.map((t) => <span key={t}>{format(t)}</span>)}</div>}
+      {scale && format && <div className="ami-plot__y" style={{ height }} aria-hidden="true">{scale.ticks.map((t) => <span key={t} style={{ top: `${scale.y(t)}%` }}>{format(t)}</span>)}</div>}
       <div className="ami-plot__area" style={{ height }} role="group" aria-label={name} {...reader?.bind}>
         {scale && format && scale.ticks.map((t) => <hr key={t} aria-hidden="true" data-zero={t === 0 || undefined} style={{ top: `${scale.y(t)}%` }} />)}
         {children}
@@ -321,11 +326,129 @@ function chartLine(values: Array<number | null | undefined>, x: (i: number) => n
   }).join("");
 }
 
+/** Eases chart lines (or rows of bars) to their new places, also between ranges of different length. Values in percent. */
+function useGlide(to: Array<Array<number | null>>, ms = 500) {
+  // The old shape, read at as many points as the new one has
+  const fit = (from: typeof to) => to.map((line, s) => line.map((v, i) => {
+    const old = (from[s] ?? []).filter(real);
+    if (v === null || !old.length) return v;
+    const at = line.length > 1 ? (i / (line.length - 1)) * (old.length - 1) : 0;
+    const low = old[Math.floor(at)];
+    return low + (old[Math.ceil(at)] - low) * (at % 1);
+  }));
+  const key = JSON.stringify(to);
+  const [now, setNow] = React.useState({ key, lines: to });
+  const last = React.useRef(to);
+  React.useEffect(() => {
+    const from = fit(last.current);
+    const show = (lines: typeof to) => { last.current = lines; setNow({ key, lines }); };
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (quiet || JSON.stringify(from) === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(t === 1 ? to : to.map((line, s) => line.map((v, i) => { const a = from[s][i]; return v === null || a === null ? v : a + (v - a) * eased; })));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Right after new data comes in, still the old shape
+  const lines = now.key === key ? now.lines : fit(now.lines);
+  return { lines, easing: JSON.stringify(lines) !== key };
+}
+
 function ChartLegend({ items }: { items: ChartKey[] }) {
   return (
     <ul className="ami-legend">
       {items.map((it, i) => <li key={i}><i data-shape={it.shape ?? "line"} style={{ color: it.color }} />{it.label}</li>)}
     </ul>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
   );
 }
 /* amami:end */
@@ -334,6 +457,8 @@ export function KpiChart({
   title, value, delta, deltaLabel, labels, tooltipLabels, series: given, format = short, footer, defaultIndex, emptyText = "No data yet", className,
 }: KpiChartProps) {
   const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const count = labels.length;
   const lines = given.map((s, i) => ({ ...s, color: s.color ?? series(i) }));
   const numbers = lines.flatMap((s) => s.values.slice(0, count)).filter(real);
@@ -342,21 +467,23 @@ export function KpiChart({
   const reader = useReader({ count: empty ? 0 : count });
   const scale = chartScale(Math.min(...numbers, Infinity), Math.max(...numbers, -Infinity));
   const x = (i: number) => (count > 1 ? i / (count - 1) : 0.5) * 100;
+  const drawn = useGlide(lines.map((s) => labels.map((_, i) => (real(s.values[i]) ? scale.y(s.values[i]) : null))));
   const at = reader.at;
   const marked = at ?? (defaultIndex !== undefined && defaultIndex >= 0 && defaultIndex < count ? defaultIndex : null);
   const read = (s: KpiSeries, i: number) => (real(s.values[i]) ? format(s.values[i]) : "No data");
   const change = real(delta) ? `${delta < 0 ? "−" : delta > 0 ? "+" : ""}${format(Math.abs(delta))}` : null;
 
   return (
-    <section className={cx("ami ami-panel ami-kpi", className)} aria-labelledby={id}>
+    <section ref={root} className={cx("ami ami-panel ami-kpi", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-kpi-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-kpi-2" precedence="ami">{css}</style>
       <h3 id={id}>{title}</h3>
       <p className="ami-kpi__value">
-        <b>{value}</b>
-        {change && <span data-change={Math.sign(delta!)}>{change}</span>}
+        <b><Roll text={value} /></b>
+        {change && <span data-change={Math.sign(delta!)}><Roll text={change} /></span>}
         {change && deltaLabel && <span>{deltaLabel}</span>}
       </p>
       <ChartPlot
@@ -367,11 +494,11 @@ export function KpiChart({
         {empty ? <p className="ami-plot__none">{emptyText}</p> : (
           <>
             {marked !== null && <span className="ami-plot__guide" style={{ left: `${x(marked)}%` }} />}
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              {[...lines].reverse().map((s, i) => <path key={i} d={chartLine(s.values.slice(0, count), x, scale.y)} stroke={s.color} />)}
+            <svg className="ami-wipe" data-easing={drawn.easing || undefined} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {lines.map((s, i) => <path key={i} d={chartLine(drawn.lines[i], x, (n) => n)} stroke={s.color} />).reverse()}
             </svg>
-            {marked !== null && lines.map((s, i) => real(s.values[marked]) && (
-              <span key={i} className="ami-plot__dot" style={{ left: `${x(marked)}%`, top: `${scale.y(s.values[marked])}%`, background: s.color }} />
+            {marked !== null && lines.map((s, i) => drawn.lines[i][marked] !== null && (
+              <span key={i} className="ami-plot__dot" style={{ left: `${x(marked)}%`, top: `${drawn.lines[i][marked]}%`, background: s.color }} />
             ))}
             {at !== null && <ChartTip x={x(at) / 100} title={tooltipLabels?.[at] ?? labels[at]} rows={lines.map((s) => ({ label: s.label, value: read(s, at), color: s.color }))} />}
           </>

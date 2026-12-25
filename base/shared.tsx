@@ -435,14 +435,17 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     el.setAttribute("data-unseen", "");
-    const watch = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
+    const show = () => {
       el.removeAttribute("data-unseen");
       watch.disconnect();
-    }, { rootMargin: "0px 0px -8% 0px" });
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
     watch.observe(el);
-    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+    window.addEventListener("beforeprint", show);
+    return show;
   }, [ref]);
 }
 // #endregion

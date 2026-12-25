@@ -42,7 +42,7 @@ export type DataTableProps = {
   className?: string;
 };
 
-/* amami:shared core pick series panel icon */
+/* amami:shared core pick series panel icon motion */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -183,6 +183,41 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
 /* amami:end */
 
 const TONES: Record<TagTone, number> = { blue: 0, green: 1, amber: 2, pink: 3, violet: 4, gray: -1 };
@@ -253,12 +288,14 @@ export function DataTable({
   const [range, setRange] = React.useState<Range>({ at: { r: 0, c: 0 }, to: { r: 0, c: 0 } });
   const [used, setUsed] = React.useState(false);
   const [edit, setEdit] = React.useState<{ id: string; key: string; text: string; all: boolean } | null>(null);
+  const [hint, setHint] = React.useState(-1);
   const [ticked, setTicked] = React.useState<string[]>([]);
   const [note, setNote] = React.useState("");
   const wantFocus = React.useRef(false);
   const leaving = React.useRef(false);
   const editing = React.useRef<typeof edit>(null);
   const drag = React.useRef(false);
+  const added = React.useRef(new Set<string>());
 
   // Sorting fixes an order once; editing never makes a row jump away
   const place = new Map(sort?.order.map((rowId, i) => [rowId, i]));
@@ -352,6 +389,7 @@ export function DataTable({
     setRange({ at: cell, to: cell });
     editing.current = { id: row.id, key: column.key, text: text ?? raw(row, column), all: text === undefined };
     setEdit(editing.current);
+    setHint(-1);
     setNote("");
   };
   const finish = (save: boolean, move?: Cell) => {
@@ -421,7 +459,9 @@ export function DataTable({
     const first = { r: rows.length, c: 0 };
     wantFocus.current = true;
     setUsed(true);
-    commit([...doc.rows, blank()], { at: first, to: first });
+    const row = blank();
+    added.current.add(row.id);
+    commit([...doc.rows, row], { at: first, to: first });
     setNote("Row added");
   };
   const removeTicked = () => {
@@ -442,10 +482,32 @@ export function DataTable({
     setSort({ key: c.key, down, order: order.map((r) => r.id) });
   };
 
+  // Tags already in use, narrowed down once something is typed
+  const tagColumn = columns.find((c) => c.key === edit?.key && c.type === "tag");
+  const typed = edit && !edit.all ? edit.text.trim().toLowerCase() : "";
+  const tags = tagColumn ? [...new Set([...(tagColumn.options ?? []), ...doc.rows.map((r) => raw(r, tagColumn))])].filter((t) => t && t.toLowerCase().includes(typed)) : [];
+  const pickTag = (tag: string) => { if (editing.current) editing.current = { ...editing.current, text: tag }; };
+  const placeTags = React.useCallback((el: HTMLUListElement | null) => {
+    if (!el) return;
+    const put = () => {
+      const cell = el.parentElement!.getBoundingClientRect();
+      const above = cell.bottom + 4 + el.offsetHeight > window.innerHeight && cell.top > el.offsetHeight + 4;
+      el.style.left = `${Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, cell.left))}px`;
+      el.style.top = `${above ? cell.top - el.offsetHeight - 4 : cell.bottom + 4}px`;
+    };
+    el.showPopover?.(); // The top layer, so the table's own scrolling never cuts it
+    put();
+    window.addEventListener("scroll", put, true);
+    window.addEventListener("resize", put);
+    return () => { window.removeEventListener("scroll", put, true); window.removeEventListener("resize", put); };
+  }, []);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
     if (edit) {
+      if (tags.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setHint(e.key === "ArrowDown" ? (hint + 1) % tags.length : (Math.max(hint, 0) + tags.length - 1) % tags.length); return; }
+      if ((e.key === "Enter" || e.key === "Tab") && tags[hint]) pickTag(tags[hint]);
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false, at); }
       else if (e.key === "Enter") { e.preventDefault(); finish(true, { r: at.r + (e.shiftKey ? -1 : 1), c: at.c }); }
       else if (e.key === "Tab") { e.preventDefault(); finish(true, tabTo(e.shiftKey) ?? at); }
@@ -500,8 +562,9 @@ export function DataTable({
     <section className={cx("ami ami-panel ami-table", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <SeriesStyle />
-      <style href="ami-table-1" precedence="ami">{css}</style>
+      <style href="ami-table-2" precedence="ami">{css}</style>
       <header className="ami-head">
         {icon && <span aria-hidden="true">{icon}</span>}
         <h3 id={id}>{title}</h3>
@@ -531,7 +594,7 @@ export function DataTable({
                   <th key={c.key} scope="col" aria-sort={on ? (sort.down ? "descending" : "ascending") : "none"} data-type={c.type}>
                     <button type="button" onClick={() => sortBy(c)} title={c.label}>
                       {c.icon && <span className="ami-table__icon" aria-hidden="true">{c.icon}</span>}<span>{c.label}</span>
-                      <span className="ami-table__sort" data-on={on || undefined} aria-hidden="true"><Icon name={on && !sort.down ? "up" : on ? "down" : "sort"} size={12} /></span>
+                      <span className="ami-table__sort" data-on={on || undefined} data-up={!(on && sort.down) || undefined} aria-hidden="true"><Icon name="down" size={12} /></span>
                     </button>
                   </th>
                 );
@@ -556,7 +619,7 @@ export function DataTable({
             onDoubleClick={(e) => { const cell = isControl(e) ? null : cellAt(e); if (cell && cell.c >= 0) start(undefined, cell); }}
           >
             {rows.map((row, r) => (
-              <tr key={row.id} data-ticked={ticked.includes(row.id) || undefined}>
+              <tr key={row.id} className={added.current.has(row.id) ? "ami-in" : undefined} data-ticked={ticked.includes(row.id) || undefined}>
                 <td className="ami-table__tick">
                   <input
                     type="checkbox" data-cell={`${r}:-1`} tabIndex={to.r === r && to.c === -1 ? 0 : -1} checked={ticked.includes(row.id)}
@@ -577,10 +640,21 @@ export function DataTable({
                       {open ? (
                         <>
                           <input
-                            aria-label={`${c.label}, row ${r + 1}`} value={edit.text} list={c.type === "tag" ? `${id}-${i}` : undefined} inputMode={c.type === "number" ? "decimal" : undefined}
-                            onChange={(e) => { editing.current = { ...edit, text: e.target.value }; setEdit(editing.current); }} onBlur={() => finish(true)}
+                            aria-label={`${c.label}, row ${r + 1}`} value={edit.text} {...(c.type === "tag" && { role: "combobox", autoComplete: "off", "aria-autocomplete": "list", "aria-expanded": tags.length > 0, "aria-controls": `${id}-tags`, "aria-activedescendant": tags[hint] ? `${id}-tag-${hint}` : undefined })} inputMode={c.type === "number" ? "decimal" : undefined}
+                            onChange={(e) => { editing.current = { ...edit, text: e.target.value, all: false }; setEdit(editing.current); setHint(-1); }} onBlur={() => finish(true)}
                           />
-                          {c.type === "tag" && <datalist id={`${id}-${i}`}>{[...new Set([...(c.options ?? []), ...doc.rows.map((x) => raw(x, c))])].filter(Boolean).map((o) => <option key={o} value={o} />)}</datalist>}
+                          {tags.length > 0 && (
+                            <ul
+                              ref={placeTags} id={`${id}-tags`} popover="manual" role="listbox" aria-label={c.label} className="ami-pop ami-pop-in ami-table__tags"
+                              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }} onMouseDown={(e) => e.preventDefault()} onDoubleClick={(e) => e.stopPropagation()}
+                            >
+                              {tags.map((t, n) => (
+                                <li key={t} id={`${id}-tag-${n}`} role="option" aria-selected={n === hint} onPointerMove={() => setHint(n)} onClick={(e) => { e.stopPropagation(); pickTag(t); finish(true, at); }}>
+                                  <i style={{ background: series(tagTones[t] ? TONES[tagTones[t]] : -1) }} />{t}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </>
                       ) : (
                         <span className="ami-table__cell">
@@ -619,9 +693,17 @@ const css = `
 .ami-table__icon { display: flex; flex: none; }
 .ami-table__sort { display: flex; flex: none; margin-left: auto; visibility: hidden; }
 .ami-table th > button:is(:hover, :focus-visible) .ami-table__sort, .ami-table__sort[data-on] { visibility: visible; }
+.ami-table__sort svg { transition: transform 260ms var(--ease); }
+.ami-table__sort[data-up] svg { transform: rotate(180deg); }
 .ami-table__sort[data-on] { color: var(--ink); }
 .ami-table .ami-table__tick { width: 40px; text-align: center; }
 .ami-table__tick input { width: 15px; height: 15px; margin: 0; vertical-align: middle; accent-color: var(--ink); cursor: pointer; }
+.ami-table__tick input:is(:checked, :indeterminate) { animation: ami-table-tick 260ms var(--ease); }
+@keyframes ami-table-tick { from { transform: scale(0.6); } 55% { transform: scale(1.18); } }
+.ami-table__tags { position: fixed; inset: auto; min-width: 150px; max-height: 220px; margin: 0; padding: 4px; overflow-y: auto; border-radius: 8px; cursor: default; }
+.ami-table__tags li { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.ami-table__tags li[aria-selected="true"] { background: var(--fill); }
+.ami-table__tags i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .ami-table tbody { user-select: none; -webkit-user-select: none; }
 .ami-table td[data-cell] { position: relative; cursor: cell; }
 .ami-table tbody tr:hover td { background: var(--bg); }

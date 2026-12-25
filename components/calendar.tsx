@@ -45,7 +45,7 @@ export type CalendarProps = {
   className?: string;
 };
 
-/* amami:shared core clock controlled pick series panel icon */
+/* amami:shared core clock controlled pick series panel icon motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -207,6 +207,60 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 /* Days are "YYYY-MM-DD" and all maths is in UTC, where every day has 24 hours */
@@ -270,6 +324,7 @@ export function Calendar({
 }: CalendarProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const scroller = React.useRef<HTMLDivElement>(null);
   const clock = new Date(useClock(today === undefined, 30_000));
   const nowText = today ?? `${clock.getFullYear()}-${two(clock.getMonth() + 1)}-${two(clock.getDate())}T${two(clock.getHours())}:${two(clock.getMinutes())}`;
@@ -289,6 +344,10 @@ export function Calendar({
   const from = view === "day" ? date : view === "week" ? startOfWeek(date, first) : view === "month" ? startOfWeek(`${month}-01`, weekStartsOn) : `${date.slice(0, 4)}-01-01`;
   const count = view === "day" ? 1 : view === "week" ? days : view === "month" ? 42 : 366;
   const shown = Array.from({ length: count }, (_, i) => addDays(from, i));
+
+  // Stepping slides the next stretch in from the side it lies on; a new view fades in
+  const turn = React.useRef({ view, from, move: "" });
+  if (turn.current.view !== view || turn.current.from !== from) turn.current = { view, from, move: turn.current.view !== view ? "view" : from > turn.current.from ? "next" : "back" };
 
   const byDay = new Map<string, Part[]>();
   for (const event of events) {
@@ -364,13 +423,13 @@ export function Calendar({
   const closes = Math.max(opens + 1, Math.min(24, Math.ceil(endHour)));
   const inside = (p: Part) => p.from < closes * 60 && (p.to > opens * 60 || (p.from === p.to && p.from >= opens * 60));
 
-  const card = (p: Placed, day: string) => {
+  const card = (p: Placed, day: string, order: number) => {
     const top = Math.max(p.from, opens * 60) - opens * 60;
     const height = Math.max(20, ((Math.min(p.to, closes * 60) - opens * 60 - top) / 60) * HOUR - 2);
     const { event } = p;
     return (
-      <div key={event.id} className="ami-cal__event" data-line={height < 36 || undefined} data-picked={(view === "day" && chosen?.event.id === event.id) || undefined}
-        style={{ ...color(event), top: (top / 60) * HOUR + 1, height, left: `${(p.lane / p.lanes) * 100}%`, width: `calc(${100 / p.lanes}% - 3px)` }}>
+      <div key={event.id} className="ami-cal__event ami-in" data-line={height < 36 || undefined} data-picked={(view === "day" && chosen?.event.id === event.id) || undefined}
+        style={{ ...color(event), "--i": Math.min(14, order), top: (top / 60) * HOUR + 1, height, left: `${(p.lane / p.lanes) * 100}%`, width: `calc(${100 / p.lanes}% - 3px)` } as React.CSSProperties}>
         <button type="button" data-focus={`event-${event.id}`} title={`${event.title}, ${time(p)}`} onClick={() => clickEvent(event, day)}>
           <b>{event.title}</b> <span>{p.lanes > 1 && view === "week" ? clockText(p.start) : time(p)}</span>
         </button>
@@ -417,10 +476,10 @@ export function Calendar({
         </div>
         <div className="ami-cal__hours" style={{ ...template, height: (closes - opens) * HOUR + 10 }}>
           <div className="ami-cal__clock" aria-hidden="true">{Array.from({ length: closes - opens }, (_, i) => <span key={i} style={{ top: i * HOUR }}>{opens + i}:00</span>)}</div>
-          {shown.map((d) => (
+          {shown.map((d, column) => (
             <div key={d} className="ami-cal__column" data-chosen={d === date || undefined} style={{ backgroundSize: `100% ${HOUR}px` }}>
               {d === nowDay && line >= 0 && line <= (closes - opens) * HOUR && <span className="ami-cal__now" style={{ top: line }} aria-hidden="true" />}
-              {placeParts(on(d).filter(inside).map((p) => ({ ...p, from: Math.max(p.from, opens * 60) }))).map((p) => card(p, d))}
+              {placeParts(on(d).filter(inside).map((p) => ({ ...p, from: Math.max(p.from, opens * 60) }))).map((p, i) => card(p, d, column * 2 + i))}
             </div>
           ))}
         </div>
@@ -449,7 +508,7 @@ export function Calendar({
               <div key={d} role="gridcell" data-out={!d.startsWith(month) || undefined}>
                 {dayButton(d)}
                 <div className="ami-cal__items">
-                  {list.slice(0, room).map((p) => <button key={p.event.id} type="button" style={color(p.event)} title={`${p.event.title}, ${time(p)}`} onClick={() => clickEvent(p.event, d)}><i /><b>{p.event.title}</b><span>{clockText(p.start)}</span></button>)}
+                  {list.slice(0, room).map((p, i) => <button key={p.event.id} type="button" className="ami-in" style={{ ...color(p.event), "--i": Math.min(14, shown.indexOf(d) / 3 + i) } as React.CSSProperties} title={`${p.event.title}, ${time(p)}`} onClick={() => clickEvent(p.event, d)}><i /><b>{p.event.title}</b><span>{clockText(p.start)}</span></button>)}
                   {list.length > room && <span>{list.length - room} more</span>}
                 </div>
                 <div className="ami-cal__dots" aria-hidden="true">{list.slice(0, 4).map((p, i) => <i key={i} style={color(p.event)} />)}</div>
@@ -484,8 +543,9 @@ export function Calendar({
     <section ref={root} className={cx("ami ami-panel ami-cal", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <SeriesStyle />
-      <style href="ami-cal-1" precedence="ami">{css}</style>
+      <style href="ami-cal-2" precedence="ami">{css}</style>
       <header className={bar ? "ami-head" : "ami-sr"}>
         <h3 id={id} tabIndex={-1} data-focus="title" aria-live="polite" suppressHydrationWarning>{heading}</h3>
         {bar && (
@@ -501,21 +561,23 @@ export function Calendar({
           </div>
         )}
       </header>
+      <div key={`${view}-${from}`} className="ami-cal__body" data-move={turn.current.move || undefined}>
       {view === "month" ? monthGrid() : view === "year" ? yearGrid() : view === "week" ? hours() : (
         <div className="ami-cal__split">
           {hours()}
           <aside aria-label="Meeting">
             {chosen ? (
-              <>
+              <div key={chosen.event.id} className="ami-swap">
                 <h4>{chosen.event.title}</h4>
                 <p>{time(chosen)}{iso(chosen.end * 60_000) !== iso(chosen.start * 60_000) ? `, ends ${words(iso(chosen.end * 60_000), { month: "short", day: "numeric" })}` : ""}</p>
                 {!!chosen.event.people?.length && <ul>{chosen.event.people.map((p, i) => <li key={i}><span className="ami-cal__face" aria-hidden="true">{p.avatar ? <img src={p.avatar} alt="" /> : initials(p.name)}</span><bdi>{p.name}</bdi></li>)}</ul>}
                 {chosen.event.link && <a className="ami-btn" data-kind="primary" href={chosen.event.link.href} target="_blank" rel="noreferrer">{chosen.event.link.icon}{chosen.event.link.label ?? "Join"}</a>}
-              </>
+              </div>
             ) : <p>No meetings on this day.</p>}
           </aside>
         </div>
       )}
+      </div>
     </section>
   );
 }
@@ -523,6 +585,10 @@ export function Calendar({
 const css = `
 .ami-cal { container-type: inline-size; }
 .ami-cal h3:focus { outline: none; }
+.ami-cal__body[data-move] { animation: ami-cal-slide 360ms var(--ease) backwards; }
+.ami-cal__body[data-move="next"] { --from: 48px; }
+.ami-cal__body[data-move="back"] { --from: -48px; }
+@keyframes ami-cal-slide { from { opacity: 0; transform: translateX(var(--from, 0)); } }
 .ami-cal__nav { display: flex; gap: 4px; }
 .ami-cal__nav .ami-btn[aria-label] { width: 32px; padding: 0; }
 .ami-cal__scroll { position: relative; max-height: 640px; overflow: auto; overscroll-behavior-x: contain; }
@@ -565,7 +631,7 @@ const css = `
 .ami-cal__split { display: grid; grid-template-columns: minmax(0, 1fr) 260px; }
 .ami-cal aside { padding: 16px; border-left: 1px solid var(--line); }
 .ami-cal aside h4 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.ami-cal aside > p { color: var(--muted); }
+.ami-cal aside p { color: var(--muted); }
 .ami-cal aside ul { display: grid; gap: 8px; margin-top: 14px; }
 .ami-cal aside li { display: flex; align-items: center; gap: 9px; min-width: 0; overflow-wrap: anywhere; }
 .ami-cal aside .ami-btn { margin-top: 16px; max-width: 100%; text-decoration: none; }

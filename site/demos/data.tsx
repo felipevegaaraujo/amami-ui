@@ -17,20 +17,34 @@ const row: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat
 /** n day labels from a start date */
 const dates = (month: number, day: number, n: number) => Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, month, day + i)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }));
 
-const latency = [812, 790, 845, 910, 872, 1240, 1385, 1190, 960, 905, 880, 860, 842, 815];
-const latencyBefore = [1020, 1005, 990, 1040, 1010, 985, 1000, 1030, 1015, 990, 975, 1010, 1000, 980];
+/** A row of choices above a demo, for data that changes */
+function Pick<T extends string>({ label, options, value, onPick }: { label: string; options: readonly T[]; value: T; onPick: (v: T) => void }) {
+  return (
+    <div role="group" aria-label={label} style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {options.map((o) => <button key={o} type="button" aria-pressed={value === o} onClick={() => onPick(o)} style={{ padding: "5px 12px", border: "1px solid", borderColor: value === o ? "var(--ami-ink)" : "var(--ami-line)", borderRadius: 6, background: "var(--ami-surface)", color: "inherit", font: "inherit", cursor: "pointer" }}>{o}</button>)}
+    </div>
+  );
+}
+
+const latency = {
+  "Europe": { now: [812, 790, 845, 910, 872, 1240, 1385, 1190, 960, 905, 880, 860, 842, 815], before: [1020, 1005, 990, 1040, 1010, 985, 1000, 1030, 1015, 990, 975, 1010, 1000, 980] },
+  "Asia": { now: [1480, 1420, 1390, 1450, 1310, 1280, 1190, 1120, 1090, 1010, 980, 995, 940, 910], before: [1390, 1410, 1450, 1430, 1470, 1440, 1400, 1460, 1490, 1450, 1420, 1470, 1500, 1480] },
+};
+const KINDS = { Line: "line", Area: "area", Bars: "bar" } as const;
 
 function Trend() {
-  const [kind, setKind] = useState<"line" | "area" | "bar">("line");
+  const [kind, setKind] = useState<keyof typeof KINDS>("Line");
+  const [region, setRegion] = useState<keyof typeof latency>("Europe");
   return (
     <div style={{ display: "grid", gap: 16, maxWidth: 720 }}>
-      <div style={{ display: "flex", gap: 8 }}>
-        {(["line", "area", "bar"] as const).map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} style={{ padding: "5px 12px", border: "1px solid", borderColor: kind === k ? "var(--ami-ink)" : "var(--ami-line)", borderRadius: 6, background: "var(--ami-surface)", color: "inherit", font: "inherit", cursor: "pointer" }}>{k === "bar" ? "Bars" : k === "area" ? "Area" : "Line"}</button>)}
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
+        <Pick label="Kind of chart" options={["Line", "Area", "Bars"]} value={kind} onPick={setKind} />
+        <Pick label="Region" options={["Europe", "Asia"]} value={region} onPick={setRegion} />
       </div>
       <TrendChart
-        variant={kind} label="Median response time" labels={dates(10, 2, 14)} height={200}
+        variant={KINDS[kind]} label={`Median response time, ${region}`} labels={dates(10, 2, 14)} height={200}
         format={(n) => `${n.toLocaleString("en-US")} ms`} axisFormat={(n) => (n ? `${n / 1000}s` : "0")}
-        series={[{ label: "These two weeks", values: latency }, { label: "Two weeks before", values: latencyBefore, previous: true }]}
+        series={[{ label: "These two weeks", values: latency[region].now }, { label: "Two weeks before", values: latency[region].before, previous: true }]}
       />
     </div>
   );
@@ -41,11 +55,17 @@ const signups = [
   { label: "Referrals", values: [210, 198, 240, 262, 255, 240, 251, 270, 318, 342] },
   { label: "Paid ads", values: [310, 322, 298, 305, 280, 190, 182, 260, 244, 231] },
 ];
+const signupsBefore = [[388, 402, 395, 410, 371, 330, 342, 405, 412, 418], [160, 172, 181, 169, 190, 174, 188, 201, 196, 207], [402, 420, 431, 418, 440, 352, 340, 398, 371, 325]];
 
 function Kpi() {
+  const [span, setSpan] = useState<"10 days" | "20 days">("10 days");
+  const long = span === "20 days";
+  const lines = signups.map((s, i) => ({ ...s, values: long ? [...signupsBefore[i], ...s.values] : s.values }));
+  const total = lines.reduce((n, s) => n + s.values.reduce((a, b) => a + b, 0), 0);
   return (
-    <div style={{ maxWidth: 560 }}>
-      <KpiChart title="New signups" value="10,109" delta={940} deltaLabel="vs the 10 days before" labels={dates(2, 3, 10)} series={signups} footer="Referrals passed paid ads on March 8." format={(n) => n.toLocaleString("en-US")} />
+    <div style={{ display: "grid", gap: 16, maxWidth: 560 }}>
+      <Pick label="Period" options={["10 days", "20 days"]} value={span} onPick={setSpan} />
+      <KpiChart title="New signups" value={total.toLocaleString("en-US")} delta={long ? 2170 : 940} deltaLabel={`vs the ${span} before`} labels={long ? dates(1, 21, 20) : dates(2, 3, 10)} series={lines} footer="Referrals passed paid ads on March 8." format={(n) => n.toLocaleString("en-US")} />
     </div>
   );
 }
@@ -69,21 +89,35 @@ function Metering() {
   return <MeteringChart title="Pages processed" live period="Sep 1 to Sep 21" data={data} axisFormat={(n) => (n >= 1000 ? `${n / 1000}k` : `${n}`)} totals={[{ label: "Pages", value: sum }, { label: "Cost", value: sum * 0.012, format: (n) => `$${n.toFixed(2)}` }]} />;
 }
 
+const support = {
+  "This week": { open: 184, openBy: -12.5, reply: "2m 40s", replyBy: 8.3, solved: 71, solvedBy: 4.1, sent: 48_210, sentBy: 0, lines: [[240, 231, 236, 228, 219, 224, 210, 206, 211, 198, 190, 184], [148, 142, 150, 139, 144, 151, 149, 158, 155, 162, 157, 160], [62, 64, 63, 66, 65, 67, 66, 69, 68, 70, 70, 71], [3800, 4100, 3950, 4020, 3890, 4080, 4010, 3990, 4060, 4110, 3970, 4230]] },
+  "Last week": { open: 210, openBy: 6.1, reply: "2m 28s", replyBy: -3.2, solved: 68, solvedBy: 2.6, sent: 48_205, sentBy: 5.4, lines: [[198, 204, 201, 215, 222, 219, 231, 236, 228, 219, 214, 210], [160, 158, 161, 152, 155, 149, 151, 146, 150, 144, 147, 148], [60, 59, 62, 61, 63, 62, 64, 66, 65, 67, 66, 68], [3420, 3510, 3600, 3480, 3700, 3820, 3790, 3910, 4000, 3950, 4090, 4180]] },
+};
+
 function Stats() {
   const [picked, setPicked] = useState(0);
+  const [week, setWeek] = useState<keyof typeof support>("This week");
+  const [refunds, setRefunds] = useState<number | null>(null);
+  useEffect(() => {
+    if (refunds !== null) return;
+    const timer = setTimeout(() => setRefunds(12), 2600);
+    return () => clearTimeout(timer);
+  }, [refunds]);
+  const s = support[week];
   const days = dates(5, 8, 12);
   const spark = (label: string, values: number[]) => <TrendChart variant="sparkline" label={label} labels={days} series={[{ label, values }]} />;
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      <Pick label="Week" options={["This week", "Last week"]} value={week} onPick={(w) => { setWeek(w); setRefunds(null); }} />
       <div style={row}>
-        <StatCard label="Open tickets" value={184} change={-12.5} changeLabel="vs last week" lowerIsBetter onClick={() => setPicked(0)} selected={picked === 0} chart={spark("Open tickets", [240, 231, 236, 228, 219, 224, 210, 206, 211, 198, 190, 184])} />
-        <StatCard label="First reply" value="2m 40s" change={8.3} changeLabel="vs last week" lowerIsBetter onClick={() => setPicked(1)} selected={picked === 1} chart={spark("First reply, seconds", [148, 142, 150, 139, 144, 151, 149, 158, 155, 162, 157, 160])} />
-        <StatCard label="Solved without a person" value={71} format={(n) => `${n}%`} change={4.1} changeLabel="vs last week" onClick={() => setPicked(2)} selected={picked === 2} chart={spark("Solved without a person, percent", [62, 64, 63, 66, 65, 67, 66, 69, 68, 70, 70, 71])} />
+        <StatCard label="Open tickets" value={s.open} change={s.openBy} changeLabel="vs the week before" lowerIsBetter onClick={() => setPicked(0)} selected={picked === 0} chart={spark("Open tickets", s.lines[0])} />
+        <StatCard label="First reply" value={s.reply} change={s.replyBy} changeLabel="vs the week before" lowerIsBetter onClick={() => setPicked(1)} selected={picked === 1} chart={spark("First reply, seconds", s.lines[1])} />
+        <StatCard label="Solved without a person" value={s.solved} format={(n) => `${n}%`} change={s.solvedBy} changeLabel="vs the week before" onClick={() => setPicked(2)} selected={picked === 2} chart={spark("Solved without a person, percent", s.lines[2])} />
       </div>
       <div style={row}>
-        <StatCard label="Messages" value={48_210} layout="inline" change={0} chart={spark("Messages", [3800, 4100, 3950, 4020, 3890, 4080, 4010, 3990, 4060, 4110, 3970, 4230])} />
-        <StatCard label="Rating" value="4.7 of 5" footer="From 312 replies this week" />
-        <StatCard label="Refunds" value={0} loading change={1} chart={<span />} />
+        <StatCard label="Messages" value={s.sent} layout="inline" change={s.sentBy} chart={spark("Messages", s.lines[3])} />
+        <StatCard label="Rating" value={week === "This week" ? "4.7 of 5" : "4.5 of 5"} footer="From customer replies" />
+        <StatCard label="Refunds" value={refunds ?? 0} loading={refunds === null} change={-20} lowerIsBetter changeLabel="vs the week before" />
       </div>
     </div>
   );
@@ -166,7 +200,7 @@ function Forecast() {
 
 const plans = {
   month: { used: [3980, 1640, 1210, 590], from: 1, days: 31, now: 17 },
-  last: { used: [2900, 2210, 640, 180], from: 1, days: 30, now: 30 },
+  last: { used: [3290, 2640], from: 1, days: 30, now: 30 },
 };
 
 function Usage() {
@@ -177,7 +211,7 @@ function Usage() {
   return (
     <UsageMeter
       title="Studio North" plan="Team plan" total={total} periods={[{ id: "month", label: "This month" }, { id: "last", label: "Last month" }]} period={period} onPeriodChange={setPeriod}
-      used={["Chat", "Image edits", "Voice notes", "Search"].map((label, i) => ({ label, value: p.used[i] }))}
+      used={["Chat", "Image edits", "Voice notes", "Search"].slice(0, p.used.length).map((label, i) => ({ label, value: p.used[i] }))}
       limits={[{ label: "Seats", used: 8, total: 10 }, { label: "Storage", used: 3.2, total: 5, unit: "GB" }, { label: "Projects", used: 12, total: null }]}
       daily={Array.from({ length: p.days }, (_, i) => ({ label: `${period === "month" ? "Dec" : "Nov"} ${i + 1}`, value: i < p.now ? 180 + ((i * 97) % 420) : null }))}
       resetAt="2027-01-01" onUpgrade={(state: UsageState) => setAdded(added + (state === "ok" ? 1000 : 5000))}
@@ -232,18 +266,18 @@ const meetings: CalendarEvent[] = [
 ];
 
 export const demos: Demo[] = [
-  { slug: "stat-card", name: "Stat card", about: "One number, how it changed and a small chart; the whole card can be a link or a button.", Demo: Stats },
-  { slug: "trend-chart", name: "Trend chart", about: "Values over time as a line, area, bars or sparkline, with the period before for comparison.", Demo: Trend },
-  { slug: "kpi-chart", name: "KPI chart", about: "A headline number with a line for each part of it.", Demo: Kpi },
-  { slug: "metering-chart", name: "Metering chart", about: "Usage per day with today still counting, and what each day was made of.", Demo: Metering },
-  { slug: "token-forecast", name: "Token forecast", about: "What agents used week by week, what changed on the way and where it is heading.", Demo: Forecast },
-  { slug: "model-usage", name: "Model usage", about: "Tokens, cost and requests by AI company, with a segment per model and what it went into.", Demo: () => <ModelUsage companies={companies} previous={{ tokens: 47_800_000, cost: 402, requests: 20_100 }} /> },
-  { slug: "breakdown-chart", name: "Breakdown chart", about: "A set of records split two ways, with a table that repeats every number.", Demo: Tickets },
-  { slug: "compact-breakdown", name: "Compact breakdown", about: "One total and its ranked parts, which trade places when the period changes.", Demo: Compact },
-  { slug: "usage-meter", name: "Usage meter", about: "How much of a plan is used, what it went into, and a button that speaks up near the limit.", Demo: Usage },
-  { slug: "data-table", name: "Data table", about: "A small table to edit in place, with ranges, copy and paste to a spreadsheet, undo and sorting.", Demo: Suppliers },
+  { slug: "stat-card", name: "Stat Card", about: "One number, how it changed and a small chart; the whole card can be a link or a button.", Demo: Stats },
+  { slug: "trend-chart", name: "Trend Chart", about: "Values over time as a line, area, bars or sparkline, with the period before for comparison.", Demo: Trend },
+  { slug: "kpi-chart", name: "KPI Chart", about: "A headline number with a line for each part of it.", Demo: Kpi },
+  { slug: "metering-chart", name: "Metering Chart", about: "Usage per day with today still counting, and what each day was made of.", Demo: Metering },
+  { slug: "token-forecast", name: "Token Forecast", about: "What agents used week by week, what changed on the way and where it is heading.", Demo: Forecast },
+  { slug: "model-usage", name: "Model Usage", about: "Tokens, cost and requests by AI company, with a segment per model and what it went into.", Demo: () => <ModelUsage companies={companies} previous={{ tokens: 47_800_000, cost: 402, requests: 20_100 }} /> },
+  { slug: "breakdown-chart", name: "Breakdown Chart", about: "A set of records split two ways, with a table that repeats every number.", Demo: Tickets },
+  { slug: "compact-breakdown", name: "Compact Breakdown", about: "One total and its ranked parts, which trade places when the period changes.", Demo: Compact },
+  { slug: "usage-meter", name: "Usage Meter", about: "How much of a plan is used, what it went into, and a button that speaks up near the limit.", Demo: Usage },
+  { slug: "data-table", name: "Data Table", about: "A small table to edit in place, with ranges, copy and paste to a spreadsheet, undo and sorting.", Demo: Suppliers },
   { slug: "calendar", name: "Calendar", about: "Meetings by day, week, month or year, with who is in them and a link to join.", Demo: () => <Calendar events={meetings} today="2026-02-04T10:20" /> },
-  { slug: "billing-schedule", name: "Billing schedule", about: "One phase of a contract: when it runs, what is billed and how often, with the total and invoices worked out live.", Demo: () => (
+  { slug: "billing-schedule", name: "Billing Schedule", about: "One phase of a contract: when it runs, what is billed and how often, with the total and invoices worked out live.", Demo: () => (
     <BillingSchedule
       title="Clinic rollout, billing" phase="First two clinics" defaultStart="2027-01-31" defaultDuration={12}
       catalog={[{ name: "On-site set-up", repeat: "once", price: 4800 }, { name: "Scheduling licence", repeat: "month", price: 1150 }, { name: "Support visits", repeat: "quarter", price: 720 }, { name: "Data backup", repeat: "year", price: 390 }]}

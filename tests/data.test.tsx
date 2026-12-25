@@ -415,3 +415,16 @@ describe("BillingSchedule", () => {
     expect(screen.getByText(/Nothing is billed yet/)).toBeTruthy();
   });
 });
+
+it("offers the tags in use while a tag cell is edited, and takes one with the arrow keys", async () => {
+  render(<DataTable title="Stalls" columns={[{ key: "name", label: "Name", type: "title" }, { key: "kind", label: "Kind", type: "tag", options: ["Food", "Print"] }]} rows={[{ id: "a", name: "Oak", kind: "Food" }]} />);
+  await userEvent.dblClick(screen.getByText("Food"));
+  const box = screen.getByRole("combobox");
+  expect(screen.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual(["Food", "Print"]);
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.getElementById(box.getAttribute("aria-activedescendant")!)!.textContent).toBe("Print");
+  await userEvent.keyboard("{Enter}");
+  expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0);
+  expect(screen.getByText("Print")).toBeTruthy();
+  expect(screen.queryByText("Food")).toBeNull();
+});

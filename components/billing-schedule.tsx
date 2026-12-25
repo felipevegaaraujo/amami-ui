@@ -41,7 +41,7 @@ export type BillingScheduleProps = {
   className?: string;
 };
 
-/* amami:shared core panel icon */
+/* amami:shared core panel icon motion roll morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -168,6 +168,91 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const EVERY: Record<BillingRepeat, number> = { once: 0, month: 1, quarter: 3, year: 12 };
@@ -251,6 +336,8 @@ export function BillingSchedule({
 }: BillingScheduleProps) {
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
+  const table = React.useRef<HTMLDivElement>(null);
+  useMorph(table);
   const made = React.useRef(defaultLines.length);
   const focusLine = React.useRef<string | null>(null);
   const [plan, setPlan] = React.useState<Plan>(() => ({
@@ -282,7 +369,8 @@ export function BillingSchedule({
     <section ref={root} className={cx("ami ami-panel ami-bill", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
-      <style href="ami-bill-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-bill-2" precedence="ami">{css}</style>
       <header className="ami-head"><h3 id={id}>{title}</h3></header>
       <div className="ami-bill__fields">
         <label><span>Phase</span><input className="ami-input" value={plan.phase} onChange={(e) => update({ phase: e.target.value })} /></label>
@@ -300,13 +388,14 @@ export function BillingSchedule({
           </select>
         </label>
       </div>
+      <div ref={table}>
       <table role="table" aria-label="What is billed">
         <thead role="rowgroup"><tr role="row"><th role="columnheader">Item</th><th role="columnheader">Repeats</th><th role="columnheader">Billed</th><th role="columnheader">Price</th><th role="columnheader"><span className="ami-sr">Remove</span></th></tr></thead>
         <tbody role="rowgroup">
           {plan.lines.map((l, i) => {
             const name = l.kind === "product" ? l.name : l.kind === "discount" ? "Discount" : "Minimum";
             return (
-              <tr key={l.id} role="row" data-line={l.id} data-kind={l.kind}>
+              <tr key={l.id} role="row" className={l.id.startsWith("new-") ? "ami-in" : undefined} data-line={l.id} data-kind={l.kind}>
                 <td role="cell">{name}</td>
                 {l.kind === "product" ? (
                   <>
@@ -334,6 +423,7 @@ export function BillingSchedule({
         </tbody>
       </table>
       {!plan.lines.length && <p className="ami-bill__none">Nothing is billed yet. Add a product to start.</p>}
+      </div>
       <div className="ami-bill__add">
         {catalog.length > 0 && (
           <select className="ami-input" data-add="" aria-label="Add product" value="" onChange={(e) => { const item = catalog[Number(e.target.value)]; if (item) add({ kind: "product", billed: "start", ...item }); }}>
@@ -346,11 +436,11 @@ export function BillingSchedule({
       </div>
       <footer>
         <dl>
-          <div><dt>{plan.phase || "Phase"}</dt><dd>{inWords(plan.start)} to {inWords(sums.end)}</dd></div>
+          <div><dt>{plan.phase || "Phase"}</dt><dd>{inWords(plan.start)} to <span key={sums.end} className="ami-bill__end ami-swap">{inWords(sums.end)}</span></dd></div>
           {(sums.discount > 0 || sums.topUp > 0) && <div><dt>Items</dt><dd>{money(sums.products)}</dd></div>}
           {sums.discount > 0 && <div><dt>Discount</dt><dd>{money(-sums.discount)}</dd></div>}
           {sums.topUp > 0 && <div><dt>Added to reach the minimum</dt><dd>{money(sums.topUp)}</dd></div>}
-          <div data-total=""><dt>Total</dt><dd><span role="status">{money(sums.total)}</span></dd></div>
+          <div data-total=""><dt>Total</dt><dd><span role="status"><Roll text={money(sums.total)} /></span></dd></div>
         </dl>
         {sums.invoices.length > 0 && (
           <details>
@@ -392,6 +482,7 @@ const css = `
 .ami-bill__add select { width: 150px; font-weight: 500; }
 .ami-bill footer { padding: 12px 16px 14px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-bill dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding: 3px 0; }
+.ami-bill__end { display: inline-block; }
 .ami-bill dt { min-width: 0; color: var(--body); overflow-wrap: anywhere; }
 .ami-bill [data-total] { align-items: baseline; margin-top: 4px; }
 .ami-bill [data-total] dt { color: var(--ink); font-weight: 500; }

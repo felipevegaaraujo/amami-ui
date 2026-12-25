@@ -35,7 +35,7 @@ export type ModelUsageProps = {
   className?: string;
 };
 
-/* amami:shared core pick series panel icon real short chart charttip chartplot chartvalues */
+/* amami:shared core pick series panel icon real short chart charttip chartplot chartvalues motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -188,35 +188,38 @@ function short(n: number) {
 }
 
 function ChartStyle() {
-  return <style href="ami-chart-1" precedence="ami-base">{chartCss}</style>;
+  return <style href="ami-chart-2" precedence="ami-base">{chartCss}</style>;
 }
 
 const chartCss = `
 .ami-plot { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); padding: 6px 5px 0 0; }
-.ami-plot__y { display: flex; flex-direction: column-reverse; justify-content: space-between; padding-right: 10px; color: var(--muted); font-size: 11px; text-align: right; }
-.ami-plot__y span { height: 0; line-height: 0; white-space: nowrap; }
+.ami-plot__y { display: grid; grid-template-rows: 100%; padding-right: 10px; color: var(--muted); font-size: 11px; text-align: right; }
+.ami-plot__y span { position: relative; grid-area: 1 / 1; height: 0; line-height: 0; white-space: nowrap; }
+:is(.ami-plot__y span, .ami-plot__area > hr) { transition: top 500ms var(--ease); }
 .ami-plot__area { position: relative; grid-column: 2; min-width: 0; border-radius: 2px; touch-action: pan-y; }
 .ami-plot__area > hr { position: absolute; left: 0; right: 0; height: 1px; margin: 0; border: 0; background: var(--line); }
 .ami-plot__area > hr[data-zero] { background: var(--strong); }
 .ami-plot__area > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .ami-plot__area > svg path { vector-effect: non-scaling-stroke; }
-.ami-plot__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); pointer-events: none; }
-.ami-plot__dot { position: absolute; width: 12px; height: 12px; margin: -6px; border: 2px solid var(--surface); border-radius: 50%; pointer-events: none; }
+.ami-plot__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); pointer-events: none; transition: left 160ms var(--ease); }
+.ami-plot__dot { position: absolute; width: 12px; height: 12px; margin: -6px; border: 2px solid var(--surface); border-radius: 50%; pointer-events: none; transition: left 160ms var(--ease), top 160ms var(--ease); }
+svg[data-easing] ~ .ami-plot__dot { transition: none; }
 .ami-plot__none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .ami-plot__x { position: relative; grid-column: 2; height: 24px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ami-plot__x span { position: absolute; top: 8px; line-height: 16px; transform: translateX(-50%); }
 .ami-plot__x [data-edge] { min-width: max-content; text-align: center; transform: none; }
 @container (max-width: 250px) { .ami-plot__x span:not([data-edge]) { display: none; } }
-.ami-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 3px; min-width: 120px; max-width: min(260px, 100%); padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+.ami-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 3px; min-width: 120px; max-width: min(260px, 100%); padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; transition: left 160ms var(--ease), top 160ms var(--ease); animation: ami-tip 140ms var(--ease); }
+@keyframes ami-tip { from { opacity: 0; } }
 .ami-tip p { color: var(--muted); }
 .ami-tip div { display: flex; align-items: center; gap: 7px; }
 .ami-tip span { min-width: 0; overflow: hidden; color: var(--body); text-overflow: ellipsis; white-space: nowrap; }
 .ami-tip b { margin-left: auto; padding-left: 10px; font-weight: 600; white-space: nowrap; }
 .ami-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--body); font-size: 12px; }
 .ami-legend li { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-:is(.ami-tip, .ami-legend) i { flex: none; width: 12px; height: 0; border-top: 2px solid; border-radius: 1px; }
-:is(.ami-tip, .ami-legend) i[data-shape="dash"] { width: 14px; height: 2px; border: 0; background: linear-gradient(90deg, currentColor 5px, transparent 5px 9px, currentColor 9px); }
-:is(.ami-tip, .ami-legend) i[data-shape="box"] { width: 8px; height: 8px; border: 0; border-radius: 2px; background: currentColor; }
+:is(.ami-tip, .ami-legend) i { flex: none; width: 14px; height: 3px; border-radius: 2px; background: currentColor; }
+:is(.ami-tip, .ami-legend) i[data-shape="dash"] { background: linear-gradient(90deg, currentColor 5px, transparent 5px 9px, currentColor 9px); }
+:is(.ami-tip, .ami-legend) i[data-shape="box"] { width: 8px; height: 8px; }
 `;
 /* End of chart parts */
 
@@ -227,6 +230,7 @@ type ChartRow = Partial<ChartKey> & { label: React.ReactNode; value: React.React
 /** The readout. Sits beside `x` (0 to 1 across its parent), or centred on it when `under` a mark, and stays inside. */
 function ChartTip({ x, title, rows, under }: { x: number; title: React.ReactNode; rows: ChartRow[]; under?: boolean }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  const placed = React.useRef(false);
   React.useLayoutEffect(() => {
     const el = ref.current;
     const room = el?.parentElement?.clientWidth ?? 0;
@@ -234,9 +238,12 @@ function ChartTip({ x, title, rows, under }: { x: number; title: React.ReactNode
     const [at, wide] = [x * room, el.offsetWidth];
     const side = under ? at - wide / 2 : at + 14 + wide <= room ? at + 14 : at - 14 - wide >= 0 ? at - 14 - wide : null;
     const want = side ?? at - wide / 2;
+    // It opens in place and glides from there
+    if (!placed.current) el.style.transition = "none";
     // No room beside the point: go above the plot rather than over it
     el.style.top = side === null ? `${-6 - el.offsetHeight}px` : "0px";
     el.style.left = `${Math.max(0, Math.min(room - wide, want))}px`;
+    if (!placed.current) { void el.offsetWidth; el.style.transition = ""; placed.current = true; }
   });
   return (
     <div ref={ref} className="ami-pop ami-tip" aria-hidden="true">
@@ -299,16 +306,14 @@ function useReader({ count, band, value, onChange }: { count: number; band?: boo
 }
 
 /** Value axis, hairline grid, the marks and the labels under them. */
-function ChartPlot({ name, height, scale, format, axisTop = 0, under = [], reader, say, children }: {
+function ChartPlot({ name, height, scale, format, under = [], reader, say, children }: {
   name: string; height: number; scale?: ReturnType<typeof chartScale>; format?: (n: number) => string;
-  /** Room kept above the axis */
-  axisTop?: number;
   under?: { at: number; text: React.ReactNode }[]; reader?: ReturnType<typeof useReader>; say?: string; children?: React.ReactNode;
 }) {
   return (
     <div className="ami-plot">
       <ChartStyle />
-      {scale && format && <div className="ami-plot__y" style={{ height, paddingTop: axisTop }} aria-hidden="true">{scale.ticks.map((t) => <span key={t}>{format(t)}</span>)}</div>}
+      {scale && format && <div className="ami-plot__y" style={{ height }} aria-hidden="true">{scale.ticks.map((t) => <span key={t} style={{ top: `${scale.y(t)}%` }}>{format(t)}</span>)}</div>}
       <div className="ami-plot__area" style={{ height }} role="group" aria-label={name} {...reader?.bind}>
         {scale && format && scale.ticks.map((t) => <hr key={t} aria-hidden="true" data-zero={t === 0 || undefined} style={{ top: `${scale.y(t)}%` }} />)}
         {children}
@@ -338,6 +343,89 @@ function ChartValues({ caption, head, rows }: { caption: string; head: string[];
     </div>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const METRICS: Record<UsageMetric, { label: string; unit: string }> = {
@@ -358,6 +446,8 @@ export function ModelUsage({
   companies, metrics = DEFAULT_METRICS, defaultMetric, title = "This week", previous, since = "last week", kinds = {}, className,
 }: ModelUsageProps) {
   const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const [picked, setMetric] = React.useState<UsageMetric>(defaultMetric ?? metrics[0] ?? "tokens");
   const [open, setOpen] = React.useState<string | null>(null);
   const [stop, setStop] = React.useState(0);
@@ -379,7 +469,9 @@ export function ModelUsage({
   const active = rows[at];
   const entry = Math.min(stop, rows.length - 1);
 
+  // Every kind keeps its row, so pointing at a company only changes the numbers
   const tasks = new Map<string, number>();
+  for (const [kind] of companies.flatMap((c) => c.models).flatMap((m) => Object.entries(m.tasks ?? {}).map(([k, a]) => [k, amount(a, metrics[0] ?? "tokens")] as const)).sort((a, b) => b[1] - a[1])) tasks.set(kind, 0);
   for (const m of (active ? [active] : rows).flatMap((r) => r.models)) for (const [kind, a] of Object.entries(m.tasks ?? {})) tasks.set(kind, (tasks.get(kind) ?? 0) + amount(a, metric));
   const spent = [...tasks.values()].reduce((a, b) => a + b, 0);
   const hasTasks = companies.some((c) => c.models.some((m) => m.tasks && Object.keys(m.tasks).length));
@@ -394,15 +486,16 @@ export function ModelUsage({
   };
 
   return (
-    <section className={cx("ami ami-panel ami-modeluse", className)} aria-labelledby={id}>
+    <section ref={root} className={cx("ami ami-panel ami-modeluse", className)} aria-labelledby={id}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <SeriesStyle />
-      <style href="ami-modeluse-1" precedence="ami">{css}</style>
+      <style href="ami-modeluse-2" precedence="ami">{css}</style>
       <header>
         <div>
           <h3 id={id}>{title}</h3>
-          <p><b>{write(total, metric)}</b><span>{METRICS[metric].unit}</span></p>
+          <p><b><Roll text={write(total, metric)} /></b><span>{METRICS[metric].unit}</span></p>
           {change !== undefined && <p>{change === 0 ? "Same as" : `${change > 0 ? "+" : "−"}${Math.abs(change)}% since`} {since}</p>}
         </div>
         {metrics.length > 1 && (
@@ -421,8 +514,8 @@ export function ModelUsage({
               aria-label={`${r.name}, ${write(r.n, metric)}${METRICS[metric].unit}`} aria-describedby={open === r.id && r.n > 0 ? `${id}-say` : undefined}
               onPointerEnter={() => setOpen(r.id)} onFocus={() => { setStop(i); setOpen(r.id); }} onBlur={() => setOpen(null)} onClick={() => setOpen(r.id)} onKeyDown={(e) => go(e, i)}
             >
-              <span className="ami-modeluse__stack">
-                {[...r.models].reverse().map((m) => m.n > 0 && <i key={m.id} style={{ height: `${100 - scale.y(m.n)}%`, background: m.color }} />)}
+              <span className="ami-modeluse__stack ami-grow-y" style={{ "--i": i * 3 } as React.CSSProperties}>
+                {[...r.models].reverse().map((m) => <i key={m.id} data-none={m.n === 0 || undefined} style={{ height: `${100 - scale.y(m.n)}%`, background: m.color }} />)}
               </span>
               <span className="ami-modeluse__name" title={r.name}>{r.logo && <span className="ami-modeluse__logo">{r.logo}</span>}<span>{r.name}</span></span>
             </button>
@@ -441,12 +534,12 @@ export function ModelUsage({
           <h4 id={`${id}-tasks`}>What it went into <span>{active ? active.name : "All models"}</span></h4>
           {spent > 0 ? (
             <ul aria-labelledby={`${id}-tasks`}>
-              {[...tasks].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([kind, n]) => (
-                <li key={kind}>
+              {[...tasks].map(([kind, n], i) => (
+                <li key={kind} className="ami-in" style={{ "--i": i } as React.CSSProperties}>
                   <span className="ami-modeluse__icon" aria-hidden="true">{kinds[kind]?.icon ?? (Object.hasOwn(KINDS, kind) ? <Icon name={KINDS[kind].icon} /> : <i />)}</span>
                   <span>{kinds[kind]?.label ?? (Object.hasOwn(KINDS, kind) ? KINDS[kind].label : kind)}</span>
-                  <b>{write(n, metric)}</b>
-                  <span className="ami-modeluse__line" aria-hidden="true"><i style={{ width: `${(n / spent) * 100}%` }} /></span>
+                  <b><Roll text={write(n, metric)} /></b>
+                  <span className="ami-modeluse__line" aria-hidden="true"><i style={{ width: `${spent ? (n / spent) * 100 : 0}%` }} /></span>
                 </li>
               ))}
             </ul>
@@ -462,13 +555,14 @@ const css = `
 .ami-modeluse > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; padding: 14px 16px 4px; }
 .ami-modeluse h3 { font-size: 14px; font-weight: 500; color: var(--body); }
 .ami-modeluse > header p { color: var(--muted); }
-.ami-modeluse > header b { font-size: 28px; font-weight: 600; line-height: 36px; letter-spacing: -0.04em; font-variant-numeric: normal; color: var(--ink); }
+.ami-modeluse > header b { font-size: 28px; font-weight: 600; line-height: 36px; letter-spacing: -0.04em; color: var(--ink); }
 .ami-modeluse__plot { padding: 8px 12px 0 16px; }
 .ami-modeluse__plot .ami-plot { padding-bottom: 38px; }
 .ami-modeluse__bar { position: absolute; top: 0; bottom: -34px; display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 6px; background: none; cursor: default; }
 .ami-modeluse__stack { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; width: min(24px, 60%); min-height: 0; margin: 0 auto; transition: opacity 160ms; }
 .ami-modeluse__bar[data-quiet] .ami-modeluse__stack { opacity: 0.35; }
-.ami-modeluse__stack i { flex: none; border-top: 2px solid var(--surface); transition: height 320ms var(--ease); }
+.ami-modeluse__stack i { flex: none; border-top: 2px solid var(--surface); transition: height 600ms var(--ease); }
+.ami-modeluse__stack i[data-none] { border: 0; }
 .ami-modeluse__stack i:first-child { border-top: 0; border-radius: 3px 3px 0 0; }
 .ami-modeluse__name { display: flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 34px; padding: 0 4px; color: var(--body); font-size: 12px; }
 .ami-modeluse__name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -485,6 +579,6 @@ const css = `
 .ami-modeluse__icon { display: grid; place-items: center; color: var(--muted); }
 .ami-modeluse__icon > i { width: 8px; height: 8px; border-radius: 2px; background: var(--c0); }
 .ami-modeluse__line { grid-column: 2 / -1; height: 3px; border-radius: 2px; background: var(--fill); }
-.ami-modeluse__line i { display: block; height: 100%; border-radius: 2px; background: var(--ink); transition: width 320ms var(--ease); }
+.ami-modeluse__line i { display: block; height: 100%; border-radius: 2px; background: var(--ink); transition: width 600ms var(--ease); }
 @container (max-width: 420px) { .ami-modeluse__tasks ul { grid-template-columns: minmax(0, 1fr); } .ami-modeluse__logo + span { display: none; } }
 `;
