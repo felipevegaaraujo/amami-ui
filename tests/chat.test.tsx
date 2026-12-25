@@ -174,12 +174,12 @@ describe("ModelPicker", () => {
   it("multiplies the wait by the effort, and only shows effort while thinking", async () => {
     render(<ModelPicker models={models} defaultOpen />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
-    expect(screen.getByText("about 1.0s")).toBeTruthy();
+    expect(screen.getByText("1.0s")).toBeTruthy();
     await userEvent.click(screen.getByRole("switch", { name: "Extended thinking" }));
-    expect(screen.getByText("about 2.5s")).toBeTruthy();
+    expect(screen.getByText("2.5s")).toBeTruthy();
     screen.getByRole("radio", { name: "Medium" }).focus();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByText("about 4.0s")).toBeTruthy();
+    expect(screen.getByText("4.0s")).toBeTruthy();
     expect(document.activeElement?.textContent).toBe("High");
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -245,6 +245,23 @@ describe("WritingAssistant", () => {
     expect(await screen.findByText("Short.")).toBeTruthy();
     expect(respond.mock.calls).toEqual([["Shorten"], ["Shorten"]]);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+  it("sends what was dictated when listening ends, and says when nothing was heard", async () => {
+    let live: Record<string, (e?: unknown) => void> = {};
+    class Fake { constructor() { live = this as unknown as typeof live; } start() {} stop() { live.onend(); } abort() {} }
+    vi.stubGlobal("SpeechRecognition", Fake);
+    const respond = vi.fn(() => "Done.");
+    render(<WritingAssistant respond={respond} />);
+    await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    act(() => live.onresult({ results: [Object.assign([{ transcript: "Write to " }], { isFinal: true }), [{ transcript: "Sam" }]] }));
+    expect((box() as HTMLTextAreaElement).value).toBe("Write to Sam");
+    await userEvent.click(screen.getByRole("button", { name: "Stop dictating" }));
+    expect(respond).toHaveBeenCalledExactlyOnceWith("Write to Sam");
+    await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    act(() => { live.onerror({ error: "no-speech" }); live.onend(); });
+    expect(respond).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status").textContent).toContain("Nothing was heard");
+    vi.unstubAllGlobals();
   });
   it("drops a late answer after New chat", async () => {
     let finish = (_: string) => {};
@@ -334,12 +351,12 @@ describe("MailCompose", () => {
     const props = { from, lines, subject: "Yo", to: [noah], speed: 1, onWritten };
     const { rerender } = render(<MailCompose {...props} writing />);
     const step = () => act(() => { vi.advanceTimersByTime(1); });
-    for (let i = 0; i < 5; i++) step();
+    for (let i = 0; i < 10; i++) step(); // with a beat after the subject
     expect(message().value).toBe("Hi ");
     expect(message().readOnly).toBe(true);
     step();
     expect(message().value).toBe("Hi {name}");
-    for (let i = 0; i < 40; i++) step();
+    for (let i = 0; i < 90; i++) step();
     expect(onWritten).toHaveBeenCalledOnce();
     rerender(<MailCompose {...props} writing={false} />);
     fireEvent.change(message(), { target: { value: "Mine" } });

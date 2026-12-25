@@ -41,7 +41,7 @@ export type AIAnswerProps = {
   className?: string;
 };
 
-/* amami:shared core panel icon */
+/* amami:shared core panel motion seen morph icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -145,6 +145,78 @@ function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
 // Drawn for amami-ui on a 16px grid.
 const ICONS = {
   check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
@@ -173,6 +245,19 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
 const REASONS = ["Not accurate", "Wrong source", "Too long", "Out of date"];
 const CITE = /(\[\d+(?:\s*,\s*\d+)*\])/;
 const SHOWN = 3;
+/** Stands for every source behind "Show all" */
+const REST = -2;
+
+/** The newest words of growing text fade in; everything before them is plain. */
+function fresh(text: string) {
+  let at = text.lastIndexOf(" ", Math.max(0, text.length - 90)) + 1;
+  const out: React.ReactNode[] = [text.slice(0, at)];
+  for (const word of text.slice(at).match(/^\s+|\S+\s*/g) ?? []) {
+    out.push(<span key={at} className="ami-swap">{word}</span>);
+    at += word.length;
+  }
+  return out;
+}
 
 /** Moves `at` forward by whole words. */
 function skipWords(text: string, at: number, words: number) {
@@ -186,7 +271,7 @@ function skipWords(text: string, at: number, words: number) {
 }
 
 /** How many characters of `text` to show. Text that isn't a continuation starts over. */
-function useReveal(text: string, speed: number, animate: boolean) {
+function useReveal(text: string, speed: number, animate: boolean, wait: number) {
   const [at, setAt] = React.useState(0);
   const [quiet, setQuiet] = React.useState(false);
   const [stopped, setStopped] = React.useState(false);
@@ -198,8 +283,13 @@ function useReveal(text: string, speed: number, animate: boolean) {
     latest.current = text;
   }, [text]);
   const moving = animate && !quiet && !stopped && at < text.length;
+  const first = at === 0;
   React.useEffect(() => {
     if (!moving) return;
+    if (first && wait) {
+      const timer = setTimeout(() => setAt((n) => skipWords(latest.current, n, 1)), wait);
+      return () => clearTimeout(timer);
+    }
     let owed = 0;
     const timer = setInterval(() => {
       owed += Math.max(1, speed) * 0.05;
@@ -208,7 +298,7 @@ function useReveal(text: string, speed: number, animate: boolean) {
       if (words) setAt((n) => skipWords(latest.current, n, words));
     }, 50);
     return () => clearInterval(timer);
-  }, [moving, speed]);
+  }, [moving, speed, first, wait]);
   return { shown: animate && !quiet ? Math.min(at, text.length) : text.length, stopped, stop: () => setStopped(true), restart };
 }
 
@@ -255,7 +345,9 @@ export function AIAnswer({
   const [lit, setLit] = React.useState<number | null>(null);
   const [vote, setVote] = React.useState<"up" | "down" | "asking" | null>(null);
   const [note, setNote] = React.useState("");
-  const { shown, stopped, stop, restart } = useReveal(answer, speed, animate);
+  const { shown, stopped, stop, restart } = useReveal(answer, speed, animate, sources.length ? 900 : 0);
+  useSeen(root);
+  useMorph(root);
   const writing = !stopped && (streaming || shown < answer.length);
 
   React.useEffect(() => () => clearTimeout(leave.current), []);
@@ -291,15 +383,18 @@ export function AIAnswer({
     footer.current?.querySelector("button")?.focus();
   };
 
-  const bold = (text: string) => text.split(/(\*\*[^*]+\*\*)/).map((t, i) => (i % 2 ? <strong key={i}>{t.slice(2, -2)}</strong> : t));
-  const inline = (line: string, key: string) => {
+  const bold = (text: string, live = false) => text.split(/(\*\*[^*]+\*\*)/).map((t, i, all) => {
+    const show = (s: string) => (live && i >= all.length - 2 ? fresh(s) : s);
+    return i % 2 ? <strong key={i}>{show(t.slice(2, -2))}</strong> : <React.Fragment key={i}>{show(t)}</React.Fragment>;
+  });
+  const inline = (line: string, key: string, live = false) => {
     const parts = line.split(CITE);
     return parts.map((part, i) => {
       if (i % 2) return null;
       const cite = parts[i + 1];
       const nums = cite?.match(/\d+/g)?.map((n) => Number(n) - 1) ?? [];
       const ids = [...new Set(nums)].filter((n) => sources[n]);
-      if (!ids.length) return <React.Fragment key={i}>{bold(part)}{cite}</React.Fragment>;
+      if (!ids.length) return <React.Fragment key={i}>{bold(part, live && i >= parts.length - 1)}{cite}</React.Fragment>;
       // The number stays on the line of the word it follows
       const [, before, word] = /^([\s\S]*?)([^\s*]*)\s*$/.exec(part)!;
       const chip = `${key}-${i}`;
@@ -309,7 +404,7 @@ export function AIAnswer({
           <span className="ami-answer__hold">
             {word}
             <button
-              type="button" className="ami-answer__cite" data-lit={ids.includes(lit ?? -1) || tip?.key === chip || undefined}
+              type="button" className="ami-answer__cite ami-pop-in" data-lit={ids.some((n) => n === lit || (lit === REST && n >= SHOWN)) || tip?.key === chip || undefined}
               aria-label={`${ids.length > 1 ? "Sources" : "Source"} ${ids.map((n) => n + 1).join(", ")}: ${ids.map((n) => sources[n].name).join("; ")}`}
               aria-describedby={tip?.key === chip ? `${id}-tip` : undefined}
               onPointerEnter={(e) => { if (e.pointerType !== "touch") show(chip, ids, e.currentTarget); }} onPointerLeave={hide}
@@ -334,6 +429,7 @@ export function AIAnswer({
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-answer-1" precedence="ami">{css}</style>
       {question && <h3>{question}</h3>}
       {sources.length > 0 && (
@@ -347,7 +443,7 @@ export function AIAnswer({
             );
             const light = { "data-lit": tip?.ids.includes(i) || undefined, onPointerEnter: () => setLit(i), onPointerLeave: () => setLit(null) };
             return (
-              <li key={i}>
+              <li key={i} className="ami-in" style={{ "--i": i * 2 } as React.CSSProperties}>
                 {s.href
                   ? <a href={s.href} target="_blank" rel="noreferrer" {...light} onFocus={() => setLit(i)} onBlur={() => setLit(null)}>{inner}</a>
                   : <div {...light}>{inner}</div>}
@@ -357,18 +453,21 @@ export function AIAnswer({
         </ol>
       )}
       {sources.length > SHOWN && (
-        <button type="button" className="ami-answer__all" aria-expanded={all} onClick={() => setAll(!all)}>
+        <button type="button" className="ami-answer__all" aria-expanded={all} data-lit={(!all && tip?.ids.some((n) => n >= SHOWN)) || undefined}
+          onPointerEnter={() => { if (!all) setLit(REST); }} onPointerLeave={() => setLit(null)} onClick={() => { setLit(null); setAll(!all); }}
+        >
           {all ? "Show fewer sources" : `Show all ${sources.length} sources`}<Icon name={all ? "up" : "down"} size={14} />
         </button>
       )}
       <div className="ami-answer__text" dir="auto" aria-busy={writing}>
         {parsed.map((b, i) => {
-          const end = i === parsed.length - 1 && caret;
+          const live = writing && i === parsed.length - 1;
+          const end = live && caret;
           return b.list
-            ? <ul key={i}>{b.lines.map((l, j) => <li key={j}>{inline(l, `${i}-${j}`)}{j === b.lines.length - 1 && end}</li>)}</ul>
-            : <p key={i}>{inline(b.lines.join(" "), `${i}`)}{end}</p>;
+            ? <ul key={i}>{b.lines.map((l, j) => <li key={j}>{inline(l, `${i}-${j}`, live && j === b.lines.length - 1)}{j === b.lines.length - 1 && end}</li>)}</ul>
+            : <p key={i}>{inline(b.lines.join(" "), `${i}`, live)}{end}</p>;
         })}
-        {!parsed.length && (writing ? <p className="ami-answer__wait">{sources.length ? `Reading ${sources.length} ${sources.length === 1 ? "source" : "sources"}` : "Thinking"}</p> : <p className="ami-answer__wait">The answer will appear here.</p>)}
+        {!parsed.length && (writing ? <p className="ami-answer__wait"><span className="ami-shimmer">{sources.length ? `Reading ${sources.length} ${sources.length === 1 ? "source" : "sources"}` : "Thinking"}</span></p> : <p className="ami-answer__wait">The answer will appear here.</p>)}
       </div>
       {(writing || parsed.length > 0) && (
         <footer ref={footer} onFocus={() => { held.current = true; }} onBlur={() => { held.current = false; }}>
@@ -382,7 +481,7 @@ export function AIAnswer({
                   <Icon name="retry" size={14} />Regenerate
                 </button>
               )}
-              <span className="ami-answer__note" aria-hidden="true">{note || (stopped ? "Stopped early" : "")}</span>
+              <span key={note} className="ami-answer__note ami-swap" aria-hidden="true">{note || (stopped ? "Stopped early" : "")}</span>
               {onFeedback && vote !== "up" && vote !== "down" && (
                 <span className="ami-answer__vote" role="group" aria-label="Was this helpful?">
                   <button type="button" className="ami-btn" data-kind="quiet" onClick={() => send("up")}>Helpful</button>
@@ -397,7 +496,7 @@ export function AIAnswer({
             </>
           )}
           {vote === "asking" && !writing && (
-            <div className="ami-answer__why" role="group" aria-label="What was wrong?">
+            <div className="ami-answer__why ami-in" role="group" aria-label="What was wrong?">
               <span>What was wrong?</span>
               {feedbackReasons.map((r) => <button key={r} type="button" className="ami-btn" onClick={() => send("down", r)}>{r}</button>)}
               <button type="button" className="ami-btn" onClick={() => send("down")}>Something else</button>
@@ -408,11 +507,11 @@ export function AIAnswer({
       <span role="status" className="ami-sr">{writing ? "Writing the answer" : note || (stopped ? "Stopped" : parsed.length ? "Answer ready" : "")}</span>
       {!writing && followUps.length > 0 && (
         <ul className="ami-answer__next" aria-label="Follow-up questions">
-          {followUps.map((q) => <li key={q}><button type="button" onClick={() => onFollowUp?.(q)}><span>{q}</span><Icon name="right" size={14} /></button></li>)}
+          {followUps.map((q, i) => <li key={q} className="ami-in" style={{ "--i": i + 1 } as React.CSSProperties}><button type="button" onClick={() => onFollowUp?.(q)}><span>{q}</span><Icon name="right" size={14} /></button></li>)}
         </ul>
       )}
       {tip && (
-        <div id={`${id}-tip`} role="tooltip" className="ami-pop ami-answer__tip" style={{ left: tip.x, top: tip.y }} onPointerEnter={() => clearTimeout(leave.current)} onPointerLeave={hide}>
+        <div id={`${id}-tip`} key={tip.key} role="tooltip" className="ami-pop ami-pop-in ami-answer__tip" style={{ left: tip.x, top: tip.y }} onPointerEnter={() => clearTimeout(leave.current)} onPointerLeave={hide}>
           {tip.ids.filter((n) => sources[n]).map((n) => (
             <div key={n}>
               <span>{n + 1}, {sources[n].name}</span>
@@ -431,7 +530,7 @@ const css = `
 .ami-answer[data-framed] { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ami-answer h3 { margin-bottom: 14px; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.03em; overflow-wrap: anywhere; text-wrap: balance; }
 .ami-answer__sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ami-answer__sources li > * { display: grid; align-content: start; gap: 4px; height: 100%; padding: 9px 12px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-decoration: none; }
+.ami-answer__sources li > * { display: grid; align-content: start; gap: 4px; height: 100%; padding: 9px 12px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-decoration: none; transition: border-color 160ms; }
 .ami-answer__sources a:hover { border-color: var(--strong); }
 .ami-answer__sources [data-lit] { border-color: var(--accent); }
 .ami-answer__sources li > * > span:first-child { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
@@ -440,6 +539,7 @@ const css = `
 .ami-answer__sources li > * > span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .ami-answer__all { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; padding: 4px 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 12px; cursor: pointer; }
 .ami-answer__all:hover { color: var(--ink); }
+.ami-answer__all[data-lit] { color: var(--accent); }
 .ami-answer__text { display: grid; gap: 14px; max-width: 68ch; margin-top: 18px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .ami-answer__text:first-of-type:nth-child(3) { margin-top: 0; }
 .ami-answer__text strong { font-weight: 600; }
@@ -447,11 +547,13 @@ const css = `
 .ami-answer__text li { position: relative; padding-left: 18px; }
 .ami-answer__text li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 4px; height: 4px; border-radius: 50%; background: var(--strong); }
 .ami-answer__wait { color: var(--muted); }
+.ami-answer__wait > span { display: inline-block; }
 .ami-answer__hold { white-space: nowrap; }
-.ami-answer__cite { position: relative; min-width: 17px; margin: 0 1px 0 4px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 16px; vertical-align: 1px; cursor: pointer; }
+.ami-answer__cite { position: relative; min-width: 17px; margin: 0 1px 0 4px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 16px; vertical-align: 1px; cursor: pointer; transition: border-color 160ms, color 160ms; }
 .ami-answer__cite::after { content: ""; position: absolute; inset: -5px -3px; }
 .ami-answer__cite:is(:hover, [data-lit]) { border-color: var(--accent); color: var(--accent); }
-.ami-answer__caret { display: inline-block; width: 2px; height: 16px; margin-left: 3px; vertical-align: -3px; background: var(--accent); }
+.ami-answer__caret { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; vertical-align: 1px; background: var(--accent); animation: ami-answer-pulse 900ms ease-in-out infinite alternate; }
+@keyframes ami-answer-pulse { to { transform: scale(0.6); opacity: 0.4; } }
 .ami-answer footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
 .ami-answer__note { color: var(--muted); font-size: 12px; }
 .ami-answer__vote { display: flex; margin-left: auto; }

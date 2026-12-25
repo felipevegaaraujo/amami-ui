@@ -34,7 +34,7 @@ export type ThinkingStateProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration icon */
+/* amami:shared core mark clock duration motion morph panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -171,6 +171,91 @@ function formatDuration(ms: number) {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
 // Drawn for amami-ui on a 16px grid.
 const ICONS = {
   check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
@@ -197,25 +282,50 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
 /* amami:end */
 
 function Sources({ step }: { step: ThinkingStep }) {
-  const [all, setAll] = React.useState(false);
+  const id = React.useId();
+  const list = React.useRef<HTMLDivElement>(null);
   const first = React.useRef<HTMLLIElement>(null);
+  const [all, setAll] = React.useState(false);
+  const [tip, setTip] = React.useState<{ at: number; text: string; x: number; y: number } | null>(null);
   const more = step.moreSources ?? [];
   const kept = step.sources ?? [];
   // The chip that was pressed is gone, so the first new source takes the focus
   React.useEffect(() => { if (all) first.current?.querySelector<HTMLElement>("a, span")?.focus(); }, [all]);
   if (!kept.length && !more.length) return null;
+  const show = (at: number, text: string | undefined, el: HTMLElement) => {
+    if (!text) return;
+    const box = list.current!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    setTip({ at, text, x: Math.max(0, Math.min(r.left - box.left, box.width - Math.min(260, box.width))), y: r.bottom - box.top + 5 });
+  };
   return (
-    <ul className="ami-thinking__sources" aria-label={`Sources for ${step.label}`}>
-      {(all ? [...kept, ...more] : kept).map((s, i) => (
-        <li key={i} ref={i === kept.length ? first : undefined}>
-          {s.href
-            ? <a href={s.href} target="_blank" rel="noreferrer" title={s.tooltip ?? s.href}>{s.icon}<span>{s.label}</span></a>
-            : <span title={s.tooltip} tabIndex={i === kept.length ? -1 : undefined}>{s.icon}<span>{s.label}</span></span>}
-        </li>
-      ))}
-      {more.length > 0 && !all && <li><button type="button" onClick={() => setAll(true)}>+{more.length} more</button></li>}
-    </ul>
+    <div ref={list} className="ami-thinking__sources" onKeyDown={(e) => { if (e.key === "Escape" && tip) { e.stopPropagation(); setTip(null); } }}>
+      <ul aria-label={`Sources for ${step.label}`}>
+        {(all ? [...kept, ...more] : kept).map((s, i) => {
+          const text = s.tooltip ?? s.href;
+          const about = {
+            "aria-describedby": tip?.at === i ? `${id}-tip` : undefined, onPointerLeave: () => setTip(null), onBlur: () => setTip(null),
+            onPointerEnter: (e: React.PointerEvent<HTMLElement>) => show(i, text, e.currentTarget), onFocus: (e: React.FocusEvent<HTMLElement>) => show(i, text, e.currentTarget),
+          };
+          return (
+            <li key={i} ref={i === kept.length ? first : undefined} className="ami-pop-in" style={{ animationDelay: `${(i < kept.length ? i * 90 + 160 : (i - kept.length) * 60)}ms` }}>
+              {s.href
+                ? <a href={s.href} target="_blank" rel="noreferrer" {...about}>{s.icon}<span>{s.label}</span></a>
+                : <span tabIndex={i === kept.length ? -1 : undefined} {...about}>{s.icon}<span>{s.label}</span></span>}
+            </li>
+          );
+        })}
+        {more.length > 0 && !all && <li className="ami-pop-in" style={{ animationDelay: `${kept.length * 90 + 160}ms` }}><button type="button" onClick={() => setAll(true)}>+{more.length} more</button></li>}
+      </ul>
+      {tip && <div id={`${id}-tip`} role="tooltip" className="ami-pop ami-pop-in" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>}
+    </div>
   );
+}
+
+/** The only part that renders on every tick. */
+function Elapsed({ from, to, live }: { from: number; to?: number; live: boolean }) {
+  const now = useClock(live, 100);
+  return <span suppressHydrationWarning>{formatDuration(from ? (to ?? now) - from : 0)}</span>;
 }
 
 export function ThinkingState({ steps, doneLabel = "Finished thinking", stepMs = 1300, loop = false, onDone, className }: ThinkingStateProps) {
@@ -226,8 +336,8 @@ export function ThinkingState({ steps, doneLabel = "Finished thinking", stepMs =
   const [span, setSpan] = React.useState<{ from: number; to?: number }>({ from: 0 });
   const finished = steps.length > 0 && at >= steps.length;
   const working = steps.length > 0 && !finished;
-  const now = useClock(working, 100);
-  const took = span.from ? (span.to ?? now) - span.from : 0;
+  const root = React.useRef<HTMLElement>(null);
+  useMorph(root, 260);
 
   const finish = React.useRef(() => {});
   React.useEffect(() => {
@@ -254,13 +364,15 @@ export function ThinkingState({ steps, doneLabel = "Finished thinking", stepMs =
 
   const visible = steps.slice(0, at + 1);
   return (
-    <section className={cx("ami ami-thinking", className)} aria-label="Thinking">
+    <section ref={root} className={cx("ami ami-thinking", className)} aria-label="Thinking">
       <Base />
+      <PanelStyle />
+      <MotionStyle />
       <style href="ami-thinking-1" precedence="ami">{css}</style>
       <button type="button" className="ami-thinking__head" aria-expanded={open} aria-controls={`${id}-steps`} onClick={() => setOpen(!open)}>
         <Mark state={working ? "running" : finished ? "done" : "queued"} />
-        <b>{working ? "Thinking" : finished ? "Worked for" : "Not started"}</b>
-        {steps.length > 0 && <span suppressHydrationWarning>{formatDuration(took)}</span>}
+        <b key={working ? "on" : "off"} className={working ? "ami-shimmer" : "ami-swap"}>{working ? "Thinking" : finished ? "Worked for" : "Not started"}</b>
+        {steps.length > 0 && <Elapsed from={span.from} to={span.to} live={working} />}
         <Icon name={open ? "up" : "down"} size={14} />
       </button>
       {open && (
@@ -270,11 +382,11 @@ export function ThinkingState({ steps, doneLabel = "Finished thinking", stepMs =
             return (
               <li key={`${round}-${i}`} data-live={live || undefined}>
                 <span className="ami-thinking__dot" aria-hidden="true">{step.kind === "search" && <Icon name="search" size={14} />}</span>
-                <div><p>{step.label}</p><Sources step={step} /></div>
+                <div><p><span className={live ? "ami-shimmer" : undefined}>{step.label}</span></p><Sources step={step} /></div>
               </li>
             );
           })}
-          {finished && <li><span className="ami-thinking__dot" aria-hidden="true"><Icon name="check" size={14} /></span><div><p>{doneLabel}</p></div></li>}
+          {finished && <li><span className="ami-thinking__dot" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="7" /><path className="ami-draw" pathLength={1} d="M5 8.3 7.2 10.5 11 6" /></svg></span><div><p>{doneLabel}</p></div></li>}
           {!steps.length && <li><span className="ami-thinking__dot" /><div><p>Steps will appear here.</p></div></li>}
         </ol>
       )}
@@ -291,15 +403,23 @@ const css = `
 .ami-thinking__head > span:not(.ami-mark), .ami-thinking__head .ami-icon { color: var(--muted); }
 .ami-thinking ol { padding-top: 6px; }
 .ami-thinking ol > li { position: relative; display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 10px; padding: 4px 0; color: var(--body); animation: ami-thinking-in 260ms var(--ease); }
-.ami-thinking ol > li:not(:last-child)::after { content: ""; position: absolute; left: 6.5px; top: 25px; bottom: -4px; border-left: 1px solid var(--line); }
+.ami-thinking ol > li:not(:last-child)::after { content: ""; position: absolute; left: 6.5px; top: 25px; bottom: -4px; border-left: 1px solid var(--line); transform-origin: top; animation: ami-thinking-grow 360ms var(--ease) backwards; }
+@keyframes ami-thinking-grow { from { transform: scaleY(0); } }
+.ami-thinking ol p > span { display: inline-block; transition: color 200ms; }
 .ami-thinking ol > li[data-live] { color: var(--ink); }
 .ami-thinking ol > li[data-live] p { font-weight: 500; }
 .ami-thinking ol p { overflow-wrap: anywhere; }
 .ami-thinking__dot { display: grid; place-items: center; width: 14px; height: 20px; color: var(--muted); }
 .ami-thinking__dot:empty::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--strong); }
+.ami-thinking__dot svg:not(.ami-icon) { fill: none; stroke: var(--surface); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; animation: ami-pop-in 260ms var(--ease) backwards; }
+.ami-thinking__dot circle { fill: var(--ink); stroke: none; }
+.ami-thinking__dot .ami-draw { animation-duration: 400ms; animation-delay: 160ms; }
 .ami-thinking [data-live] .ami-thinking__dot { color: var(--accent); }
-.ami-thinking [data-live] .ami-thinking__dot:empty::before { background: var(--accent); }
-.ami-thinking__sources { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 4px; }
+.ami-thinking [data-live] .ami-thinking__dot:empty::before { background: var(--accent); animation: ami-thinking-pulse 800ms ease-in-out infinite alternate; }
+@keyframes ami-thinking-pulse { to { transform: scale(1.6); } }
+.ami-thinking__sources { position: relative; }
+.ami-thinking__sources ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 4px; }
+.ami-thinking__sources .ami-pop { position: absolute; z-index: 5; max-width: min(260px, 100%); padding: 5px 9px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .ami-thinking__sources li { min-width: 0; max-width: 100%; }
 .ami-thinking__sources li > * { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 12px; text-decoration: none; }
 .ami-thinking__sources li > * > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

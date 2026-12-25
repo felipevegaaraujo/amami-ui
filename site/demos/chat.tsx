@@ -1,5 +1,5 @@
 import type { Demo } from "../groups";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AIAnswer, type AnswerSource } from "../../components/ai-answer";
 import { CitedAnswer, type CitedSegment, type CitedSource } from "../../components/cited-answer";
 import { ChatComposer, type ChatModel } from "../../components/chat-composer";
@@ -13,7 +13,18 @@ import { ThinkingState, type ThinkingStep } from "../../components/thinking-stat
 import { VoiceSession, type VoiceStatus, type VoiceTurn } from "../../components/voice-session";
 import { WritingAssistant } from "../../components/writing-assistant";
 
-const boot = Date.now() - 2400;
+/** Starts a live demo over when it is first scrolled into view. */
+function Live({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const watch = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { setRun(1); watch.disconnect(); } }, { rootMargin: "0px 0px -20% 0px" });
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={box}><Fragment key={run}>{children}</Fragment></div>;
+}
 
 const ferrySources: AnswerSource[] = [
   { name: "Help centre", title: "Travelling with pets", href: "#ai-answer", snippet: "Dogs up to 20 kg travel in the pet room on deck 3. Larger dogs stay in the vehicle." },
@@ -144,12 +155,20 @@ const reasonModels: ReasonModel[] = [
   { id: "sonnet", name: "Sonnet 5.6", effort: "medium", role: "Checking the fix", provider: "Anthropic", tokens: { input: 6_200, output: 480 }, cost: 0.026 },
   { id: "haiku", name: "Haiku 5.5", effort: "low", role: "Gathering", provider: "Anthropic", tokens: { input: 31_000, output: 900 }, cost: 0.035 },
 ];
-const Reasoning = () => (
-  <ReasoningSummary
-    steps={reasonSteps} models={reasonModels} sourceCount={42}
+function Reasoning() {
+  // Four times as fast as it was
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    if (done >= reasonSteps.length) return;
+    const t = setTimeout(() => setDone(done + 1), reasonSteps[done].ms! / 4);
+    return () => clearTimeout(t);
+  }, [done]);
+  const steps = reasonSteps.slice(0, done + 1).map((s, i) => (i < done ? s : { ...s, ms: undefined, running: true }));
+  return <ReasoningSummary
+    steps={steps} running={done < reasonSteps.length} estimate={16_300} models={reasonModels} sourceCount={42}
     sources={[{ name: "coupon.spec.ts", detail: "Expires at midnight, local time" }, { name: "Run 8812", detail: "Failed at 00:02" }]}
-  />
-);
+  />;
+}
 
 const history: PromptTurn[] = [
   { id: "p1", prompt: "Plan a two-week onboarding for a new nurse", files: ["onboarding.docx"], cost: 0.05 },
@@ -233,6 +252,7 @@ const level = (t: number) => { const { beat } = at(t); return { person: beat?.sp
 const START = 2400;
 const heard = Array.from({ length: START / 90 }, (_, i) => level(i * 90));
 function Voice() {
+  const [boot] = useState(() => Date.now() - START);
   const [t, setT] = useState(START);
   const [paused, setPaused] = useState(false);
   const [cut, setCut] = useState<Record<string, number>>({});
@@ -265,16 +285,16 @@ function Voice() {
 }
 
 export const demos: Demo[] = [
-  { slug: "ai-answer", name: "AI Answer", about: "An answer that writes itself in, with a number behind every claim.", Demo: Ferry },
+  { slug: "ai-answer", name: "AI Answer", about: "An answer that writes itself in, with a number behind every claim.", Demo: () => <Live><Ferry /></Live> },
   { slug: "cited-answer", name: "Cited Answer", about: "Check a finished answer against the passages it rests on.", Demo: Heat },
-  { slug: "response-stream", name: "Response Stream", about: "One answer you can stop and pick up again from the same word.", Demo: Stream },
+  { slug: "response-stream", name: "Response Stream", about: "One answer you can stop and pick up again from the same word.", Demo: () => <Live><Stream /></Live> },
   { slug: "chat-composer", name: "Chat Composer", about: "Write a message and set what it goes to: a model, a folder and your apps.", Demo: Composer },
   { slug: "model-picker", name: "Model Picker", about: "Compare models on speed, quality and cost before you pick one.", Demo: Picker },
-  { slug: "thinking-state", name: "Thinking State", about: "What the assistant is doing right now, with the sources it opened.", Demo: Thinking },
+  { slug: "thinking-state", name: "Thinking State", about: "What the assistant is doing right now, with the sources it opened.", Demo: () => <Live><Thinking /></Live> },
   { slug: "comments-panel", name: "Comments Panel", about: "Comments beside a document. One that starts with /edit can be run.", Demo: Comments },
   { slug: "writing-assistant", name: "Writing Assistant", about: "A small chat for drafts, by keyboard or voice.", Demo: Writer },
-  { slug: "reasoning-summary", name: "Reasoning Summary", about: "Where the time behind one answer went, by step, kind and model.", Demo: Reasoning },
+  { slug: "reasoning-summary", name: "Reasoning Summary", about: "Where the time behind one answer went, by step, kind and model.", Demo: () => <Live><Reasoning /></Live> },
   { slug: "prompt-history", name: "Prompt History", about: "Edit any earlier prompt and a new version branches off. The old one stays.", Demo: History },
-  { slug: "mail-compose", name: "Mail Compose", about: "An agent drafts the email while you watch, then it's yours to edit.", Demo: Mailer },
-  { slug: "voice-session", name: "Voice Session", about: "A live call, with the pause before each answer measured.", Demo: Voice },
+  { slug: "mail-compose", name: "Mail Compose", about: "An agent drafts the email while you watch, then it's yours to edit.", Demo: () => <Live><Mailer /></Live> },
+  { slug: "voice-session", name: "Voice Session", about: "A live call, with the pause before each answer measured.", Demo: () => <Live><Voice /></Live> },
 ];

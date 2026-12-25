@@ -52,7 +52,7 @@ export type ReasoningSummaryProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration series panel icon */
+/* amami:shared core mark clock duration series motion seen roll morph panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -200,6 +200,107 @@ function SeriesStyle() {
   return <style href="ami-series-2" precedence="ami-base">{seriesCss}</style>;
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -285,6 +386,10 @@ export function ReasoningSummary({
   const [pinned, setPinned] = React.useState<Lit>(null);
   const [stops, setStops] = React.useState({ kind: 0, model: 0 });
   const [since, setSince] = React.useState<Record<string, number>>({});
+  const root = React.useRef<HTMLElement>(null);
+  const time = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useMorph(time);
   const live = running || steps.some((s) => s.running);
   const now = useClock(live, 200);
 
@@ -312,7 +417,7 @@ export function ReasoningSummary({
 
   return (
     <section
-      className={cx("ami ami-reason ami-panel", className)} aria-label="Reasoning summary"
+      ref={root} className={cx("ami ami-reason ami-panel", className)} aria-label="Reasoning summary"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !open) return;
         e.stopPropagation();
@@ -323,18 +428,21 @@ export function ReasoningSummary({
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-reason-1" precedence="ami">{css}</style>
       <header>
         {live && <Mark state="running" />}
-        <h3 suppressHydrationWarning>{named}</h3>
+        <h3 key={live ? "on" : "off"} className={live ? undefined : "ami-swap"} suppressHydrationWarning>
+          <span className={live ? "ami-shimmer" : undefined}>{live ? "Reasoning" : "Reasoned"}</span> for {live ? formatDuration(total) : <Roll text={formatDuration(total)} />}
+        </h3>
         <span>{plural(steps.length, "step")}{models.length > 0 && `, ${plural(models.length, "model")}`}</span>
       </header>
       {steps.length ? (
-        <div className="ami-reason__time">
+        <div ref={time} className="ami-reason__time">
           <div className="ami-reason__bar" role="img" aria-label={`Time by kind: ${used.map((k) => `${kindOf(k).label} ${formatDuration(sum(steps.filter((s) => s.kind === k)))}`).join(", ")}`}>
             {steps.map((s) => (
               <i
-                key={s.id} data-dim={!match(s) || undefined} title={`${s.label ?? kindOf(s.kind).label}, ${formatDuration(msOf(s))}`}
+                key={s.id} data-dim={!match(s) || undefined} data-live={(s.running && live) || undefined} title={`${s.label ?? kindOf(s.kind).label}, ${formatDuration(msOf(s))}`}
                 style={{ flexGrow: msOf(s) || 0.001, background: kindOf(s.kind).color }} onPointerEnter={() => setOver({ by: "id", is: s.id })} onPointerLeave={() => setOver(null)}
               />
             ))}
@@ -346,7 +454,7 @@ export function ReasoningSummary({
               const on = pinned?.by === "kind" && pinned.is === k;
               return (
                 <button
-                  key={k} type="button" data-walk="" tabIndex={Math.min(stops.kind, used.length - 1) === i ? 0 : -1} aria-pressed={on}
+                  key={k} type="button" className="ami-in" style={{ "--i": i } as React.CSSProperties} data-walk="" tabIndex={Math.min(stops.kind, used.length - 1) === i ? 0 : -1} aria-pressed={on}
                   {...point({ by: "kind", is: k })} onFocus={() => { setOver({ by: "kind", is: k }); setStops((s) => ({ ...s, kind: i })); }}
                   onClick={() => setPinned(on ? null : { by: "kind", is: k })}
                 >
@@ -369,7 +477,7 @@ export function ReasoningSummary({
               m.cost !== undefined && ["Cost", dollars(m.cost)],
             ].filter((x): x is string[] => !!x);
             return (
-              <li key={m.id}>
+              <li key={m.id} className="ami-in" style={{ "--i": used.length + i } as React.CSSProperties}>
                 <button
                   type="button" data-walk="" tabIndex={Math.min(stops.model, models.length - 1) === i ? 0 : -1} aria-expanded={open === key} aria-controls={`${id}-${m.id}`}
                   {...point({ by: "model", is: m.id })} onFocus={() => { setOver({ by: "model", is: m.id }); setStops((s) => ({ ...s, model: i })); }} onClick={() => toggle(key)}
@@ -435,16 +543,20 @@ export function ReasoningSummary({
 const css = `
 .ami-reason { container-type: inline-size; max-width: 480px; }
 .ami-reason > header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 14px 16px 0; }
+.ami-reason h3 > span:first-child { display: inline-block; }
 .ami-reason h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
 .ami-reason > header > span:last-child { margin-left: auto; color: var(--muted); }
 .ami-reason__empty { padding: 6px 16px 16px; color: var(--muted); }
 .ami-reason__time { padding: 12px 16px; }
 .ami-reason__bar { display: flex; gap: 2px; height: 12px; border-radius: 3px; overflow: hidden; }
-.ami-reason__bar i { flex: 1 1 0; min-width: 2px; transition: opacity 160ms; }
+.ami-reason__bar i { position: relative; flex: 1 1 0; min-width: 2px; overflow: hidden; transition: opacity 160ms, flex-grow 220ms linear; animation: ami-reason-open 700ms var(--ease) backwards; }
+[data-unseen] .ami-reason__bar i { animation-play-state: paused; }
+.ami-reason__bar i[data-live]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.45; transform: translateX(-100%); animation: ami-sheen 1.4s ease-in-out infinite; }
+@keyframes ami-reason-open { from { flex-grow: 0; min-width: 0; } }
 .ami-reason__bar i[data-dim] { opacity: 0.22; }
 .ami-reason__bar i[data-rest] { background: var(--fill); }
 .ami-reason__kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; margin: 8px -6px 0; }
-.ami-reason__kinds button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.ami-reason__kinds button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; transition: background-color 160ms; }
 .ami-reason__kinds button:is(:hover, [aria-pressed="true"]) { background: var(--fill); }
 .ami-reason__kinds i, .ami-reason ol i { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .ami-reason__kinds span:nth-of-type(1) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -458,6 +570,7 @@ const css = `
 .ami-reason__models b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .ami-reason__role { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ami-reason__effort { display: flex; align-items: flex-end; gap: 2px; flex: none; }
+.ami-reason ol li { transition: color 160ms; }
 .ami-reason__effort i { width: 3px; border-radius: 1px; background: var(--strong); }
 .ami-reason__effort i[data-on] { background: var(--ink); }
 .ami-reason__ms { min-width: 38px; text-align: right; }

@@ -33,7 +33,7 @@ export type ChatComposerProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel icon */
+/* amami:shared core mark motion panel icon dictation */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -149,6 +149,41 @@ function Mark({ state }: { state: MarkState }) {
   );
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -201,6 +236,64 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+type HeardWords = ArrayLike<{ transcript: string }> & { isFinal?: boolean };
+type Recognizer = {
+  lang: string; continuous: boolean; interimResults: boolean; start: () => void; stop: () => void; abort: () => void;
+  onresult: ((e: { results: ArrayLike<HeardWords> }) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null;
+};
+
+/** Puts a space between typed and spoken text where one is missing. */
+const joinHeard = (typed: string, heard: string) => (typed && !/\s$/.test(typed) ? `${typed} ${heard}` : typed + heard);
+
+/**
+ * Speech to text where the browser has it; `ready` stays false everywhere else.
+ * `onHeard` gets everything heard so far and how much of its end may still change.
+ * `onDone` runs when listening ended by itself or by `stop`, not after `cancel` or an error.
+ */
+function useDictation({ continuous = false, onHeard, onDone }: { continuous?: boolean; onHeard: (heard: string, unsure: number) => void; onDone?: () => void }) {
+  const [ready, setReady] = React.useState(false);
+  const [on, setOn] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const current = React.useRef<Recognizer | null>(null);
+  const handlers = React.useRef({ onHeard, onDone });
+  React.useEffect(() => { handlers.current = { onHeard, onDone }; });
+  const find = () => {
+    const w = window as unknown as Record<string, (new () => Recognizer) | undefined>;
+    return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  };
+  const drop = () => {
+    const r = current.current;
+    current.current = null;
+    if (r) { r.onresult = r.onerror = r.onend = null; r.abort(); }
+  };
+  React.useEffect(() => { setReady(!!find()); return drop; }, []);
+  const start = () => {
+    const Recognition = find();
+    if (!Recognition || current.current) return;
+    const r = new Recognition();
+    let failed = false;
+    r.lang = document.documentElement.lang || navigator.language;
+    r.continuous = continuous;
+    r.interimResults = true;
+    r.onresult = (e) => {
+      const parts = Array.from(e.results);
+      const text = (list: HeardWords[]) => list.map((p) => p[0].transcript).join("");
+      handlers.current.onHeard(text(parts), text(parts.filter((p) => !p.isFinal)).length);
+    };
+    r.onerror = (e) => {
+      failed = true;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") setError("The microphone is blocked. Allow it in your browser.");
+      else if (e.error === "no-speech") setError("Nothing was heard. Try again or type.");
+      else if (e.error !== "aborted") setError("Dictation stopped working. Try again or type.");
+    };
+    r.onend = () => { current.current = null; setOn(false); if (!failed) handlers.current.onDone?.(); };
+    current.current = r;
+    setError("");
+    try { r.start(); setOn(true); } catch { drop(); setError("Dictation could not start. Try again or type."); }
+  };
+  return { ready, on, error, start, stop: () => current.current?.stop(), cancel: () => { drop(); setOn(false); } };
+}
 /* amami:end */
 
 type Item = { id: string; name: string; description?: string; icon?: React.ReactNode };
@@ -217,10 +310,19 @@ function Menu({ name, children, items, picked, many = false, onPick, root }: {
   const [place, setPlace] = React.useState<React.CSSProperties | null>(null);
   const [at, setAt] = React.useState(0);
   const typed = React.useRef({ text: "", when: 0 });
+  const glide = React.useRef<HTMLElement>(null);
   const open = place !== null;
 
   React.useEffect(() => { if (open) list.current?.focus({ preventScroll: true }); }, [open]);
   React.useEffect(() => { if (open) document.getElementById(`${id}-${at}`)?.scrollIntoView?.({ block: "nearest" }); }, [open, at, id]);
+
+  // One highlight that slides from row to row
+  React.useLayoutEffect(() => {
+    const row = document.getElementById(`${id}-${at}`);
+    if (!open || !row || !glide.current) return;
+    glide.current.style.height = `${row.offsetHeight}px`;
+    glide.current.style.transform = `translateY(${row.offsetTop}px)`;
+  }, [open, at, id]);
 
   const show = () => {
     const box = root.current!.getBoundingClientRect();
@@ -230,7 +332,7 @@ function Menu({ name, children, items, picked, many = false, onPick, root }: {
     setAt(Math.max(0, items.findIndex((i) => i.id === picked[0])));
     setPlace({
       width, left: Math.max(0, Math.min(b.left - box.left, box.width - width)),
-      ...(up ? { bottom: box.bottom - b.top + 6 } : { top: b.bottom - box.top + 6 }),
+      ...(up ? { bottom: box.bottom - b.top + 6, transformOrigin: "bottom left" } : { top: b.bottom - box.top + 6, transformOrigin: "top left" }),
     });
   };
   const close = (back = true) => { setPlace(null); if (back) button.current?.focus(); };
@@ -269,6 +371,7 @@ function Menu({ name, children, items, picked, many = false, onPick, root }: {
           ref={list} role={many ? "menu" : "listbox"} aria-label={name} tabIndex={-1} aria-activedescendant={`${id}-${at}`}
           className="ami-pop ami-composer__list" style={place} onKeyDown={onKeyDown} onBlur={() => close(false)}
         >
+          <i ref={glide} aria-hidden="true" />
           {items.map((item, i) => {
             const on = picked.includes(item.id);
             return (
@@ -279,7 +382,7 @@ function Menu({ name, children, items, picked, many = false, onPick, root }: {
               >
                 {item.icon}
                 <span><span title={item.name}>{item.name}</span>{item.description && <small>{item.description}</small>}</span>
-                {on && <Icon name="check" size={14} />}
+                {on && <span className="ami-composer__check ami-pop-in"><Icon name="check" size={14} /></span>}
               </div>
             );
           })}
@@ -289,48 +392,6 @@ function Menu({ name, children, items, picked, many = false, onPick, root }: {
   );
 }
 
-type Heard = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-type Recognizer = {
-  lang: string; continuous: boolean; interimResults: boolean; start: () => void; stop: () => void; abort: () => void;
-  onresult: ((e: Heard) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null;
-};
-
-/** Speech to text where the browser has it. `ready` stays false everywhere else. */
-function useDictation(onText: (heard: string) => void) {
-  const [ready, setReady] = React.useState(false);
-  const [on, setOn] = React.useState(false);
-  const [error, setError] = React.useState("");
-  const current = React.useRef<Recognizer | null>(null);
-  const make = () => {
-    const w = window as unknown as Record<string, (new () => Recognizer) | undefined>;
-    return w.SpeechRecognition ?? w.webkitSpeechRecognition;
-  };
-  const drop = () => {
-    const r = current.current;
-    current.current = null;
-    if (r) { r.onresult = r.onerror = r.onend = null; r.abort(); }
-  };
-  React.useEffect(() => { setReady(!!make()); return drop; }, []);
-  const start = () => {
-    const Recognition = make();
-    if (!Recognition || current.current) return;
-    const r = new Recognition();
-    r.lang = document.documentElement.lang || navigator.language;
-    r.continuous = r.interimResults = true;
-    r.onresult = (e) => onText(Array.from(e.results, (x) => x[0].transcript).join(""));
-    r.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") setError("The microphone is blocked. Allow it in your browser.");
-      else if (e.error !== "no-speech" && e.error !== "aborted") setError("Dictation stopped working. Try again or type.");
-    };
-    r.onend = () => { current.current = null; setOn(false); };
-    current.current = r;
-    setError("");
-    try { r.start(); setOn(true); } catch { drop(); setError("Dictation could not start. Try again or type."); }
-  };
-  return { ready, on, error, start, stop: () => current.current?.stop(), cancel: () => { drop(); setOn(false); } };
-}
-
-const join = (typed: string, heard: string) => (typed && !/\s$/.test(typed) ? `${typed} ${heard}` : typed + heard);
 const AUTO: ChatModel[] = [{ id: "auto", name: "Auto" }];
 
 export function ChatComposer({
@@ -347,7 +408,9 @@ export function ChatComposer({
   const [linked, setLinked] = React.useState(connectedApps);
   const [access, setAccess] = React.useState<"ask" | "asking" | "full" | "refused">("ask");
   const [said, setSaid] = React.useState("");
-  const voice = useDictation((heard) => setText(join(before.current, heard)));
+  const [unsure, setUnsure] = React.useState(0);
+  const mirror = React.useRef<HTMLDivElement>(null);
+  const voice = useDictation({ continuous: true, onHeard: (heard, open) => { setText(joinHeard(before.current, heard)); setUnsure(open); } });
   const model = models.find((m) => m.id === modelId) ?? models[0];
   const ready = text.trim().length > 0;
 
@@ -357,7 +420,9 @@ export function ChatComposer({
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [text]);
+    if (voice.on) el.scrollTop = el.scrollHeight;
+    if (mirror.current) mirror.current.scrollTop = el.scrollTop;
+  }, [text, voice.on]);
 
   const send = () => {
     if (!ready) return;
@@ -369,6 +434,7 @@ export function ChatComposer({
   const dictate = () => {
     if (voice.on) return voice.stop();
     before.current = text;
+    setUnsure(0);
     voice.start();
   };
   const request = async () => {
@@ -395,11 +461,20 @@ export function ChatComposer({
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-composer-1" precedence="ami">{css}</style>
       <form
         className="ami-panel" onSubmit={(e) => { e.preventDefault(); send(); }}
         onClick={(e) => { if (!(e.target as Element).closest("button, [role=listbox], [role=menu]")) field.current?.focus(); }}
       >
+        <div className="ami-composer__field" data-heard={voice.on || undefined}>
+        {/* Heard words are muted until the recognizer is sure of them */}
+        {voice.on && (
+          <div ref={mirror} aria-hidden="true" dir="auto">
+            {text.slice(0, text.length - unsure)}
+            {(text.slice(text.length - unsure).match(/^\s+|\S+\s*/g) ?? []).map((w, i) => <span key={`${text.length - unsure}-${i}`} className="ami-swap">{w}</span>)}
+          </div>
+        )}
         <textarea
           ref={field} rows={2} dir="auto" value={text} readOnly={voice.on} aria-label="Message" placeholder={voice.on ? "Listening" : placeholder}
           onChange={(e) => setText(e.target.value)}
@@ -410,14 +485,16 @@ export function ChatComposer({
             send();
           }}
         />
+        </div>
         <div className="ami-composer__bar">
           {onAttach && <button type="button" className="ami-btn ami-composer__icon" data-kind="quiet" aria-label="Attach a file" onClick={onAttach}><Icon name="clip" /></button>}
           {models.length > 1 && model && (
             <Menu name="Model" root={root} items={models} picked={[model.id]} onPick={(id) => { const m = models.find((x) => x.id === id)!; setModelId(id); setSaid(`Model: ${m.name}`); onModelChange?.(m); }}>
-              {model.icon}<span className="ami-sr">Model: </span><span>{model.name}</span>
+              {model.icon}<span className="ami-sr">Model: </span><span key={model.id} className="ami-swap">{model.name}</span>
             </Menu>
           )}
           <div className="ami-composer__end">
+            {voice.on && <span className="ami-composer__trace" aria-hidden="true"><i /></span>}
             {voice.ready && (
               <button type="button" className="ami-btn ami-composer__icon" data-kind="quiet" data-on={voice.on || undefined} aria-pressed={voice.on} aria-label="Dictate" onClick={dictate}>
                 <Icon name="mic" />
@@ -433,7 +510,7 @@ export function ChatComposer({
                 name="Folder" root={root} items={folders.map((f) => ({ id: f, name: f }))} picked={place ? [place] : []}
                 onPick={(f) => { const next = f === place ? null : f; setPlace(next); setSaid(next ? `Working in ${next}` : "No folder"); onFolderChange?.(next); }}
               >
-                <Icon name="folder" size={14} />{place ? <><span className="ami-sr">Folder: </span><span title={place}>{place}</span></> : <span>Choose a folder</span>}
+                <Icon name="folder" size={14} />{place ? <><span className="ami-sr">Folder: </span><span key={place} className="ami-swap" title={place}>{place}</span></> : <span>Choose a folder</span>}
               </Menu>
             )}
             {apps.length > 0 && (
@@ -451,10 +528,10 @@ export function ChatComposer({
             )}
             {onRequestApproval && (
               access === "full"
-                ? <span className="ami-composer__access"><Mark state="done" />Full access</span>
+                ? <span className="ami-composer__access ami-swap"><Mark state="done" />Full access</span>
                 : (
                   <button type="button" className="ami-btn ami-composer__ask" data-kind="quiet" aria-disabled={access === "asking"} aria-busy={access === "asking"} onClick={() => { if (access !== "asking") void request(); }}>
-                    {access === "asking" ? <><Mark state="running" />Waiting for approval</> : access === "refused" ? "Refused, ask again" : <><Icon name="lock" size={14} />Ask for full access</>}
+                    {access === "asking" ? <><Mark state="running" /><span className="ami-shimmer">Waiting for approval</span></> : access === "refused" ? <span className="ami-swap">Refused, ask again</span> : <><Icon name="lock" size={14} />Ask for full access</>}
                   </button>
                 )
             )}
@@ -475,10 +552,16 @@ const css = `
 .ami-composer .ami-panel:hover { border-color: var(--strong); }
 .ami-composer .ami-panel:has(textarea:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ami-composer :is(textarea, .ami-composer__list):focus-visible { outline: none; }
+.ami-composer__field { position: relative; }
+.ami-composer__field > div { position: absolute; inset: 0; padding: 14px 16px 6px; overflow: hidden; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+.ami-composer__field > div > span { color: var(--muted); }
+.ami-composer__field[data-heard] textarea { color: transparent; }
 .ami-composer textarea { display: block; width: 100%; padding: 14px 16px 6px; border: 0; background: none; resize: none; font-size: 15px; line-height: 1.6; }
 .ami-composer textarea::placeholder { color: var(--muted); opacity: 1; }
 .ami-composer__bar, .ami-composer__scope { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px 8px; }
 .ami-composer__end { display: flex; gap: 6px; margin-left: auto; }
+.ami-composer__trace { align-self: center; width: 84px; height: 4px; overflow: hidden; }
+.ami-composer__trace i { display: block; width: calc(100% + 8px); height: 100%; background: radial-gradient(circle, var(--accent) 1.3px, transparent 1.8px) 0 50% / 8px 4px; animation: ami-composer-trace 700ms linear infinite; }
 .ami-composer__scope { padding: 5px 8px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-composer__icon { width: 32px; padding: 0; }
 .ami-composer__icon[data-on] { border-color: var(--accent); color: var(--accent); }
@@ -489,14 +572,16 @@ const css = `
 .ami-composer__ask { margin-left: auto; padding: 0 8px; font-weight: 400; }
 .ami-composer__ask[aria-disabled="true"] { opacity: 1; color: var(--muted); }
 .ami-composer__access { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; margin-left: auto; padding: 0 8px; }
-.ami-composer__list { position: absolute; z-index: 20; max-height: 280px; padding: 4px; overflow-y: auto; cursor: default; }
-.ami-composer__list > div { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
-.ami-composer__list > div[data-at] { background: var(--fill); }
-.ami-composer__list > div > span:not(.ami-composer__initial) { flex: 1; min-width: 0; }
+.ami-composer__list { position: absolute; z-index: 20; max-height: 280px; padding: 4px; overflow-y: auto; cursor: default; animation: ami-composer-open 220ms var(--ease) backwards; }
+.ami-composer__list > i { position: absolute; top: 0; left: 4px; right: 4px; border-radius: 8px; background: var(--fill); transition: transform 180ms var(--ease), height 180ms var(--ease); }
+@keyframes ami-composer-open { from { opacity: 0; transform: scale(0.88); } }
+@keyframes ami-composer-trace { to { transform: translateX(-8px); } }
+.ami-composer__list > div { position: relative; display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.ami-composer__list > div > span:not(.ami-composer__initial, .ami-composer__check) { flex: 1; min-width: 0; }
 .ami-composer__list > div > span > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-composer__list small { display: block; color: var(--muted); font-size: 12px; }
 .ami-composer__initial { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font-size: 12px; font-weight: 500; }
 .ami-composer__error { margin-top: 8px; color: var(--bad); }
-@container (max-width: 480px) { .ami-composer :is(.ami-composer__ask, .ami-composer__access) { margin-left: 0; } }
-@media (pointer: coarse) { .ami-composer textarea { font-size: 16px; } .ami-composer__icon { width: 40px; } .ami-composer__list > div { min-height: 44px; } }
+@container (max-width: 480px) { .ami-composer__trace { width: 40px; } .ami-composer :is(.ami-composer__ask, .ami-composer__access) { margin-left: 0; } }
+@media (pointer: coarse) { .ami-composer :is(textarea, .ami-composer__field > div) { font-size: 16px; } .ami-composer__icon { width: 40px; } .ami-composer__list > div { min-height: 44px; } }
 `;

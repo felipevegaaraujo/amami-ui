@@ -38,7 +38,7 @@ export type PromptHistoryProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel icon */
+/* amami:shared core mark motion seen roll tween morph panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -154,6 +154,133 @@ function Mark({ state }: { state: MarkState }) {
   );
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -239,7 +366,10 @@ export function PromptHistory({
 }: PromptHistoryProps) {
   const id = React.useId();
   const nodes = React.useRef(new Map<string, HTMLButtonElement>());
+  const root = React.useRef<HTMLElement>(null);
   const box = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useMorph(box);
   const waiting = React.useRef(0);
   const [stop, setStop] = React.useState<string | null>(null);
   const [edit, setEdit] = React.useState<{ id: string; text: string } | null>(null);
@@ -248,6 +378,9 @@ export function PromptHistory({
   const at = index.get(head ?? "") ?? rows.length - 1;
   const path = new Set<number>();
   for (let i: number | undefined = at; i !== undefined && i >= 0; i = rows[i].from) path.add(i);
+  // Only the rows that were there at first arrive one after another
+  const [atFirst] = React.useState(rows.length);
+  const turnOf = (i: number) => ({ "--i": i < atFirst ? Math.min(i, 8) : 0 }) as React.CSSProperties;
   const editing = edit ?? draft ?? null;
   const open = editing && index.has(editing.id) ? index.get(editing.id)! : -1;
   const current = rows[at]?.turn.id;
@@ -273,8 +406,11 @@ export function PromptHistory({
   const gap = Math.min(16, 72 / Math.max(1, lanes - 1));
   const rail = (lanes - 1) * gap + 24;
   const x = (lane: number) => 16 + lane * gap;
-  const y = (row: number) => row * ROW + ROW / 2 + (open >= 0 && row > open ? FORM : 0);
-  const height = rows.length * ROW + (open >= 0 ? FORM : 0);
+  // Room for the edit box opens and closes under its row; the lines follow the same numbers
+  const rooms = useTween(rows.map((_, i) => (i === open ? FORM : 0)), 260);
+  const above = (row: number) => rooms.slice(0, row).reduce((n, r) => n + r, 0);
+  const y = (row: number) => row * ROW + ROW / 2 + above(row);
+  const height = rows.length * ROW + above(rows.length);
   const line = (r: Row, i: number) => {
     if (r.from === undefined) return "";
     const a = { x: x(rows[r.from].lane), y: y(r.from) };
@@ -304,20 +440,21 @@ export function PromptHistory({
   };
 
   return (
-    <section className={cx("ami ami-prompts ami-panel", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-prompts ami-panel", className)} aria-label={title}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-prompts-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {chat && <span className="ami-prompts__chat" title={chat}>{chat}</span>}
-        <span className="ami-prompts__sum" role="status">{rows.length} {rows.length === 1 ? "prompt" : "prompts"}{lanes > 1 && `, ${lanes} versions`}{spent > 0 && `, ${formatCost(spent)}`}</span>
+        <span className="ami-prompts__sum" role="status">{rows.length} {rows.length === 1 ? "prompt" : "prompts"}{lanes > 1 && `, ${lanes} versions`}{spent > 0 && <>, <Roll text={formatCost(spent)} /></>}</span>
       </header>
       {rows.length ? (
         <div ref={box} className="ami-prompts__box">
           <svg width={rail} height={height} aria-hidden="true">
-            {[false, true].map((on) => rows.map((r, i) => path.has(i) === on && <path key={r.turn.id} d={line(r, i)} data-on={on || undefined} />))}
-            {rows.map((r, i) => <circle key={r.turn.id} cx={x(r.lane)} cy={y(i)} r={i === at ? 5 : 3.5} data-on={path.has(i) || undefined} data-head={i === at || undefined} />)}
+            {rows.map((r, i) => <path key={r.turn.id} className="ami-draw" pathLength={1} style={turnOf(i)} d={line(r, i)} data-on={path.has(i) || undefined} />)}
+            {rows.map((r, i) => <circle key={r.turn.id} style={turnOf(i)} cx={x(r.lane)} cy={y(i)} r={i === at ? 5 : 3.5} data-on={path.has(i) || undefined} data-head={i === at || undefined} />)}
           </svg>
           <ol>
             {rows.map((r, i) => {
@@ -330,24 +467,25 @@ export function PromptHistory({
                 <li key={turn.id} data-off={!mine || undefined}>
                   <button
                     ref={(n) => { if (n) nodes.current.set(turn.id, n); else nodes.current.delete(turn.id); }}
-                    type="button" style={{ paddingLeft: rail + 6 }} tabIndex={tab === turn.id ? 0 : -1} aria-current={i === at || undefined}
+                    type="button" className="ami-in" style={{ ...turnOf(i), paddingLeft: rail + 6 }} tabIndex={tab === turn.id ? 0 : -1} aria-current={i === at || undefined}
                     aria-expanded={can && mine ? open === i : undefined} aria-disabled={!can || undefined}
                     onFocus={() => setStop(turn.id)} onKeyDown={(e) => onKeyDown(e, i)} onClick={() => press(i)}
                   >
-                    <span className="ami-prompts__text" title={turn.prompt}>{turn.prompt.trim() || "Empty prompt"}</span>
+                    <span className={cx("ami-prompts__text", status === "writing" && "ami-shimmer")} title={turn.prompt}>{turn.prompt.trim() || "Empty prompt"}</span>
                     {r.version > 1 && <span className="ami-chip"><span className="ami-sr">, version </span>v{r.version}</span>}
-                    {status !== "done" && <span className="ami-prompts__state" data-status={status}><Mark state={STATE[status]} /><span>{WORDS[status]}</span></span>}
+                    {status !== "done" && <span key={status} className="ami-prompts__state ami-swap" data-status={status}><Mark state={STATE[status]} /><span>{WORDS[status]}</span></span>}
                     {files.length > 0 && (
-                      <span className="ami-prompts__files" title={files.join("\n")}>
+                      <span className="ami-prompts__files ami-swap" title={files.join("\n")}>
                         {fileIcon?.(files[0]) ?? <Icon name={files[0].endsWith("/") ? "folder" : "file"} size={14} />}
                         <span>{files[0].replace(/\/$/, "")}</span>{files.length > 1 && <span>+{files.length - 1}</span>}
                       </span>
                     )}
+                    {!files.length && status === "writing" && <span className="ami-prompts__files" aria-hidden="true"><i className="ami-sheen" /></span>}
                     <span className="ami-prompts__cost">{turn.cost ? formatCost(turn.cost) : ""}</span>
                     {!mine && <span className="ami-sr">, a version you left{onOpen && ", opens it"}</span>}
                     {can && <span className="ami-prompts__do" aria-hidden="true"><Icon name={mine ? "edit" : "undo"} size={14} /></span>}
                   </button>
-                  {open === i && editing && (
+                  {(open === i || rooms[i] > 0) && <div className="ami-prompts__room" style={{ height: rooms[i] }}>{open === i && editing && (
                     <form
                       style={{ height: FORM, paddingLeft: rail + 6 }} onSubmit={(e) => { e.preventDefault(); send(turn, editing.text); }}
                       onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.stopPropagation(); back(turn.id); } }}
@@ -368,7 +506,7 @@ export function PromptHistory({
                         <button type="submit" className="ami-btn" data-kind="primary" disabled={!editing.text.trim() || editing.text.trim() === turn.prompt.trim()}>Send</button>
                       </div>
                     </form>
-                  )}
+                  )}</div>}
                 </li>
               );
             })}
@@ -386,12 +524,15 @@ const css = `
 .ami-prompts .ami-head .ami-prompts__sum { margin-left: auto; padding-right: 6px; }
 .ami-prompts__box { position: relative; max-height: 632px; padding: 6px 0; overflow-y: auto; }
 .ami-prompts__box > svg { position: absolute; top: 6px; left: 0; z-index: 1; pointer-events: none; }
-.ami-prompts__box path { fill: none; stroke: var(--strong); stroke-width: 1.5; }
+.ami-prompts__room { overflow: hidden; background: var(--bg); }
+.ami-prompts__box path { fill: none; stroke: var(--strong); stroke-width: 1.5; transition: stroke 300ms; }
 .ami-prompts__box path[data-on] { stroke: var(--accent); }
-.ami-prompts__box circle { fill: var(--surface); stroke: var(--strong); stroke-width: 1.5; }
+.ami-prompts__box circle { fill: var(--surface); stroke: var(--strong); stroke-width: 1.5; transform-box: fill-box; transform-origin: center; transition: stroke 300ms, fill 300ms; animation: ami-prompts-dot 420ms var(--ease) calc(var(--i, 0) * 45ms + 200ms) backwards; }
+[data-unseen] .ami-prompts__box circle { animation-play-state: paused; }
+@keyframes ami-prompts-dot { from { transform: scale(0); } 60% { transform: scale(1.35); } }
 .ami-prompts__box circle[data-on] { stroke: var(--accent); }
 .ami-prompts__box circle[data-head] { fill: var(--accent); }
-.ami-prompts li > button { display: flex; align-items: center; gap: 12px; width: 100%; height: ${ROW}px; padding: 0 16px 0 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.ami-prompts li > button { display: flex; align-items: center; gap: 12px; width: 100%; height: ${ROW}px; padding: 0 16px 0 0; border: 0; background: none; text-align: left; cursor: pointer; transition: background-color 160ms, color 300ms; }
 .ami-prompts li > button[aria-disabled] { cursor: default; }
 .ami-prompts li > button:is(:hover, [aria-expanded="true"]) { background: var(--bg); }
 .ami-prompts li > button:focus-visible { outline-offset: -3px; }
@@ -406,8 +547,11 @@ const css = `
 .ami-prompts__cost { flex: none; min-width: 40px; color: var(--muted); text-align: right; }
 .ami-prompts__files + .ami-prompts__cost { margin-left: 0; }
 .ami-prompts__cost { margin-left: auto; }
-.ami-prompts__do { display: grid; flex: none; color: var(--muted); }
+.ami-prompts__do { display: grid; flex: none; color: var(--muted); transition: transform 200ms var(--ease), color 160ms; }
+@media (hover: hover) { .ami-prompts li > button:not(:hover, :focus-visible) .ami-prompts__do { transform: translateX(4px); } }
+.ami-prompts__files > i { width: 96px; height: 10px; border-radius: 3px; }
 .ami-prompts li > button:is(:hover, :focus-visible) .ami-prompts__do { color: var(--ink); }
+.ami-prompts__files + .ami-prompts__files { margin-left: 0; }
 .ami-prompts form { display: grid; grid-template-rows: 1fr auto; gap: 8px; padding: 2px 16px 12px 0; background: var(--bg); }
 .ami-prompts textarea { display: block; height: 100%; min-height: 0; resize: none; line-height: 1.5; }
 .ami-prompts form > div { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -418,6 +562,7 @@ const css = `
   .ami-prompts__state > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ami-prompts li > button { gap: 8px; padding-right: 12px; }
   .ami-prompts__files { flex: none; }
+  .ami-prompts__files > i { width: 14px; }
   .ami-prompts form > div > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ami-prompts .ami-head .ami-prompts__sum { margin-left: 0; }
   .ami-prompts__do { margin-left: auto; }

@@ -38,7 +38,7 @@ export type ResponseStreamProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration icon */
+/* amami:shared core mark duration motion seen morph icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -163,6 +163,78 @@ function formatDuration(ms: number) {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
 // Drawn for amami-ui on a 16px grid.
 const ICONS = {
   check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
@@ -233,6 +305,17 @@ function cut(text: string, bends: ResponseBend[]) {
   return out.map((p) => (p.type === "text" ? { ...p, text: p.text.replace(/^\s*\n|\s+$/g, "").replace(/^ +/, "") } : p)).filter((p) => p.type !== "text" || p.text);
 }
 
+/** The newest words of growing text fade in; everything before them is plain. */
+function fresh(text: string) {
+  let at = text.lastIndexOf(" ", Math.max(0, text.length - 90)) + 1;
+  const out: React.ReactNode[] = [text.slice(0, at)];
+  for (const word of text.slice(at).match(/^\s+|\S+\s*/g) ?? []) {
+    out.push(<span key={at} className="ami-swap">{word}</span>);
+    at += word.length;
+  }
+  return out;
+}
+
 /** Text for screen readers: whole sentences, at most every two seconds. */
 function useSpoken(text: string, live: boolean) {
   const [spoken, setSpoken] = React.useState("");
@@ -258,7 +341,13 @@ function useSpoken(text: string, live: boolean) {
   return spoken;
 }
 
-const code = (text: string) => text.split(/`([^`\n]+)`/).map((t, i) => (i % 2 ? <code key={i} className="ami-mono">{t}</code> : t));
+/** Inline code, and new words fading in while `live`. A code span that is still open counts as one. */
+function prose(text: string, live: boolean) {
+  const whole = live && text.split("`").length % 2 === 0 ? `${text}\`` : text;
+  return whole.split(/`([^`\n]+)`/).map((t, i, all) => (i % 2
+    ? <code key={i} className="ami-mono">{t}</code>
+    : <React.Fragment key={i}>{live && i === all.length - 1 ? fresh(t.replace(/`$/, "")) : t}</React.Fragment>));
+}
 
 export function ResponseStream({
   text, status, error, steer = [], bends = [], agent = { id: "assistant", name: "Assistant" }, meta, onStop, onContinue, onRetry,
@@ -271,6 +360,19 @@ export function ResponseStream({
   const [more, setMore] = React.useState(false);
   const live = status === "streaming";
   const spoken = useSpoken(text, live);
+  const root = React.useRef<HTMLElement>(null);
+  const [leaving, setLeaving] = React.useState(false);
+  const gone = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  useSeen(root);
+  useMorph(root);
+  React.useEffect(() => () => clearTimeout(gone.current), []);
+  // The answer fades out before it is dropped
+  const dismiss = () => {
+    if (leaving) return;
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return onDismiss?.();
+    setLeaving(true);
+    gone.current = setTimeout(() => { setLeaving(false); onDismiss?.(); }, 220);
+  };
 
   React.useEffect(() => { stop.current = onStop; });
   React.useEffect(() => setCopied(null), [text, status]);
@@ -309,14 +411,15 @@ export function ResponseStream({
   const caret = live && <i className="ami-stream__caret" aria-hidden="true" />;
 
   return (
-    <article className={cx("ami ami-stream", className)} aria-label={`Answer from ${agent.name}`}>
+    <article ref={root} className={cx("ami ami-stream", className)} data-leaving={leaving || undefined} aria-label={`Answer from ${agent.name}`}>
       <Base />
+      <MotionStyle />
       <style href="ami-stream-1" precedence="ami">{css}</style>
       {steer.length > 0 && (
         <ul className="ami-stream__steer" aria-label="Sent while it writes">
-          {shown.map((s) => (
-            <li key={s.id}>
-              <b>{s.kind === "steer" ? "Steer" : s.id === next ? "Next" : "Later"}</b>
+          {shown.map((s, i) => (
+            <li key={s.id} className="ami-in" style={{ "--i": i } as React.CSSProperties}>
+              <b key={s.id === next ? "next" : ""} className="ami-swap">{s.kind === "steer" ? "Steer" : s.id === next ? "Next" : "Later"}</b>
               <span title={s.text}>{s.text}</span>
               {onRemoveSteer && <button type="button" aria-label={`Remove "${s.text}"`} onClick={() => onRemoveSteer(s.id)}><Icon name="x" size={12} /></button>}
             </li>
@@ -328,21 +431,21 @@ export function ResponseStream({
       <div className="ami-stream__text" dir="auto" aria-busy={live}>
         {pieces.map((p, i) => {
           const end = i === pieces.length - 1 && caret;
-          if (p.type === "bend") return <div key={i} role="separator" aria-label={p.text ? `Steered: ${p.text}` : "Steered"} className="ami-stream__bend"><span>{p.text ?? "Steered here"}</span></div>;
+          if (p.type === "bend") return <div key={i} role="separator" aria-label={p.text ? `Steered: ${p.text}` : "Steered"} className="ami-stream__bend"><span className="ami-swap">{p.text ?? "Steered here"}</span></div>;
           if (p.type === "code") return <pre key={i} className="ami-mono" tabIndex={0} role="region" aria-label={p.lang ? `${p.lang} code` : "Code"}><code>{p.text}{end}</code></pre>;
-          return <p key={i}>{code(p.text)}{end}</p>;
+          return <p key={i}>{prose(p.text, live && i === pieces.length - 1)}{end}</p>;
         })}
-        {!pieces.length && <p className="ami-stream__wait">{live ? "Thinking" : "No answer yet."}</p>}
+        {!pieces.length && <p className="ami-stream__wait">{live ? <span className="ami-shimmer">Thinking</span> : "No answer yet."}</p>}
       </div>
-      {reason && <p className="ami-stream__error">{reason}</p>}
+      {reason && <p className="ami-stream__error ami-in">{reason}</p>}
       <footer ref={footer} onFocus={() => { held.current = true; }} onBlur={() => { held.current = false; }}>
-        <span className="ami-stream__state"><Mark state={MARK[status]} />{state}</span>
-        {status === "done" && <span className="ami-stream__facts">{copied === "yes" ? "Copied" : copied === "no" ? "Copying is blocked here" : facts}</span>}
+        <span key={status} className="ami-stream__state ami-swap"><Mark state={MARK[status]} />{state}</span>
+        {status === "done" && <span key={copied ?? "facts"} className="ami-stream__facts ami-swap">{copied === "yes" ? "Copied" : copied === "no" ? "Copying is blocked here" : facts}</span>}
         <div>
           {live && onStop && <button key="stop" type="button" className="ami-btn" aria-keyshortcuts={escToStop ? "Escape" : undefined} onClick={onStop}>Stop</button>}
           {status === "stopped" && onContinue && <button key="go" type="button" className="ami-btn" data-kind="primary" onClick={onContinue}>Continue</button>}
           {status === "failed" && onRetry && <button key="retry" type="button" className="ami-btn" data-kind="primary" onClick={onRetry}>Retry</button>}
-          {(status === "stopped" || status === "failed") && onDismiss && <button key="drop" type="button" className="ami-btn" onClick={onDismiss}>Dismiss</button>}
+          {(status === "stopped" || status === "failed") && onDismiss && <button key="drop" type="button" className="ami-btn" onClick={dismiss}>Dismiss</button>}
           {status === "done" && <button key="copy" type="button" className="ami-btn" onClick={copy}>Copy</button>}
           {status === "done" && onRegenerate && <button key="again" type="button" className="ami-btn" onClick={onRegenerate}>Regenerate</button>}
         </div>
@@ -355,6 +458,7 @@ export function ResponseStream({
 
 const css = `
 .ami-stream { container-type: inline-size; position: relative; width: 100%; max-width: 680px; }
+.ami-stream[data-leaving] { opacity: 0; transition: opacity 200ms ease-out; }
 .ami-stream h3 { margin-bottom: 6px; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ami-stream__steer { display: grid; justify-items: end; gap: 6px; margin-bottom: 18px; }
 .ami-stream__steer li { display: flex; align-items: center; gap: 8px; max-width: min(100%, 440px); min-height: 32px; padding: 3px 5px 3px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
@@ -370,10 +474,14 @@ const css = `
 .ami-stream__text pre { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-x: auto; font-size: 13px; }
 .ami-stream__text pre code { font: inherit; }
 .ami-stream__wait { color: var(--muted); }
-.ami-stream__caret { display: inline-block; width: 2px; height: 16px; margin-left: 2px; vertical-align: -3px; background: var(--accent); }
+.ami-stream__wait > span { display: inline-block; }
+.ami-stream__text .ami-swap { animation-duration: 180ms; }
+.ami-stream__caret { display: inline-block; width: 2px; height: 16px; margin-left: 2px; vertical-align: -3px; background: var(--accent); animation: ami-stream-breathe 800ms ease-in-out infinite alternate; }
+@keyframes ami-stream-breathe { to { opacity: 0.35; } }
+@keyframes ami-stream-open { from { transform: scaleX(0); } }
 .ami-stream__bend { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .ami-stream__bend span { min-width: 0; overflow-wrap: anywhere; }
-.ami-stream__bend::before, .ami-stream__bend::after { content: ""; flex: 1 0 16px; border-top: 1px solid var(--line); }
+.ami-stream__bend::before, .ami-stream__bend::after { content: ""; flex: 1 0 16px; border-top: 1px solid var(--line); transform-origin: left; animation: ami-stream-open 500ms var(--ease) backwards; }
 .ami-stream__bend::before { flex: 0 0 16px; }
 .ami-stream__error { margin-top: 12px; color: var(--bad); }
 .ami-stream footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 48px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }

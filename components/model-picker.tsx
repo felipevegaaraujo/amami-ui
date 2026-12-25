@@ -47,7 +47,7 @@ export type ModelPickerProps = {
   className?: string;
 };
 
-/* amami:shared core duration controlled panel icon */
+/* amami:shared core duration controlled motion roll morph panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -140,6 +140,91 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   return [value === undefined ? inner : value, set] as const;
 }
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -200,9 +285,27 @@ const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High" };
 const WAIT = { low: 1.6, medium: 2.5, high: 4 };
 const SCALES = [["speed", "Speed"], ["quality", "Quality"], ["cost", "Cost"]] as const;
 
+/** Stays true for a moment after `open` ends, so the menu can leave. */
+function useLinger(open: boolean, ms = 140) {
+  const [leaving, setLeaving] = React.useState(false);
+  const was = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    if (open || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setLeaving(false);
+    setLeaving(true);
+  }, [open]);
+  React.useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(false), ms);
+    return () => clearTimeout(timer);
+  }, [leaving, ms]);
+  return leaving && !open;
+}
+
 function Meter({ value }: { value?: number }) {
   const level = Math.max(0, Math.min(5, Math.round(value ?? 0))) || 0;
-  return <span className="ami-models__meter" aria-hidden="true">{[1, 2, 3, 4, 5].map((n) => <i key={n} data-on={n <= level || undefined} />)}</span>;
+  return <span className="ami-models__meter" aria-hidden="true">{[1, 2, 3, 4, 5].map((n) => <i key={n} data-on={n <= level || undefined} style={{ "--n": n } as React.CSSProperties} />)}</span>;
 }
 
 export function ModelPicker({
@@ -219,6 +322,9 @@ export function ModelPicker({
   const [level, setLevel] = useControlled(effort, defaultEffort, onEffortChange);
   const [shown, setShown] = useControlled(open, defaultOpen, onOpenChange);
   const [at, setAt] = React.useState<number | null>(null);
+  const leaving = useLinger(shown);
+  const extras = React.useRef<HTMLDivElement>(null);
+  useMorph(extras, 240);
   const chosen = Math.max(0, models.findIndex((m) => m.id === picked));
   const active = at !== null && at < models.length ? at : chosen;
   const model = models[chosen];
@@ -258,8 +364,8 @@ export function ModelPicker({
 
   const wait = look?.latencyMs === undefined ? undefined : look.latencyMs * (thinks ? WAIT[level] : 1);
   const facts = look && [
-    wait !== undefined && ["First token", `about ${formatDuration(wait)}`],
-    look.pricePerM !== undefined && ["Output", `$${look.pricePerM} per 1M tokens`],
+    wait !== undefined && ["First token", formatDuration(wait), "about ", ""],
+    look.pricePerM !== undefined && ["Output", `$${look.pricePerM}`, "", " per 1M tokens"],
   ].filter((x): x is string[] => !!x);
 
   return (
@@ -269,20 +375,21 @@ export function ModelPicker({
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-models-1" precedence="ami">{css}</style>
       <button
         ref={trigger} type="button" className="ami-btn" aria-haspopup="dialog" aria-expanded={shown} aria-controls={shown ? `${id}-pop` : undefined}
         onClick={() => (shown ? leave() : show())} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); show(); } }}
       >
-        {model?.icon}<span className="ami-sr">Model: </span><span className="ami-models__name">{model?.name ?? "No models"}</span>
-        {thinks && model && <span className="ami-models__on">Thinking<span className="ami-sr"> on</span></span>}
+        {model?.icon}<span className="ami-sr">Model: </span><span key={model?.id} className="ami-models__name ami-swap">{model?.name ?? "No models"}</span>
+        {thinks && model && <span className="ami-models__on ami-swap">Thinking<span className="ami-sr"> on</span></span>}
         <Icon name="down" size={12} />
       </button>
-      {shown && (
-        <div id={`${id}-pop`} role="dialog" aria-label="Model settings" className="ami-pop ami-models__pop" data-align={align} data-side={side}>
+      {(shown || leaving) && (
+        <div id={`${id}-pop`} role="dialog" aria-label="Model settings" className="ami-pop ami-models__pop" data-align={align} data-side={side} data-leaving={leaving || undefined} inert={leaving} aria-hidden={leaving || undefined}>
           <div className="ami-models__scales" aria-hidden="true"><span>Model</span>{SCALES.map(([key, name]) => <span key={key}>{name}</span>)}</div>
           {models.length ? (
-            <div ref={list} role="listbox" aria-label="Model" tabIndex={0} aria-activedescendant={`${id}-${active}`} onKeyDown={onListKey} onPointerLeave={() => setAt(null)}>
+            <div ref={list} role="listbox" aria-label="Model" tabIndex={0} data-pointing={at !== null || undefined} aria-activedescendant={`${id}-${active}`} onKeyDown={onListKey} onPointerLeave={() => setAt(null)}>
               {models.map((m, i) => {
                 const varies = m.speed === undefined && m.quality === undefined && m.cost === undefined;
                 return (
@@ -299,14 +406,15 @@ export function ModelPicker({
             </div>
           ) : <p className="ami-models__empty">No models to pick from yet.</p>}
           {!!facts?.length && (
-            <div role="status"><dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></div>
+            <div role="status"><dl>{facts.map(([k, v, before, after]) => <div key={k}><dt>{k}</dt><dd>{before}<Roll text={v} />{after}</dd></div>)}</dl></div>
           )}
-          <div className="ami-models__set">
+          <div ref={extras} className="ami-models__set">
             <button type="button" role="switch" aria-checked={thinks} onClick={() => setThinks(!thinks)}>Extended thinking<i /></button>
             {thinks && (
-              <div className="ami-models__effort">
+              <div className="ami-models__effort ami-in">
                 <span id={`${id}-effort`}>Effort</span>
                 <div role="radiogroup" aria-labelledby={`${id}-effort`} className="ami-seg" onKeyDown={onEffortKey}>
+                  <i aria-hidden="true" style={{ transform: `translateX(${EFFORTS.indexOf(level) * 100}%)` }} />
                   {EFFORTS.map((e) => <button key={e} type="button" role="radio" data-level={e} aria-checked={level === e} tabIndex={level === e ? 0 : -1} onClick={() => setLevel(e)}>{EFFORT_NAMES[e]}</button>)}
                 </div>
               </div>
@@ -324,7 +432,13 @@ const css = `
 .ami-models > .ami-btn { max-width: 100%; }
 .ami-models__name { overflow: hidden; text-overflow: ellipsis; }
 .ami-models__on { color: var(--muted); font-weight: 400; }
-.ami-models__pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 360px; max-width: calc(100vw - 32px); overflow: hidden; }
+.ami-models__pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 360px; max-width: calc(100vw - 32px); overflow: hidden; transform-origin: top left; animation: ami-models-open 180ms var(--ease) backwards; }
+.ami-models__pop[data-leaving] { animation: ami-models-close 140ms ease-in forwards; }
+@keyframes ami-models-open { from { opacity: 0; transform: scale(0.94); } }
+@keyframes ami-models-close { to { opacity: 0; transform: scale(0.96); } }
+.ami-models__pop[data-side="top"] { transform-origin: bottom left; }
+.ami-models__pop[data-align="end"] { transform-origin: top right; }
+.ami-models__pop[data-side="top"][data-align="end"] { transform-origin: bottom right; }
 .ami-models__pop[data-align="end"] { right: 0; left: auto; }
 .ami-models__pop[data-side="top"] { top: auto; bottom: calc(100% + 6px); }
 .ami-models__scales, .ami-models [role="option"] { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 44px); align-items: center; gap: 0 12px; }
@@ -332,14 +446,18 @@ const css = `
 .ami-models [role="listbox"] { max-height: 320px; padding: 0 4px 4px; border-radius: 8px; overflow-y: auto; }
 .ami-models [role="listbox"]:focus-visible { outline: none; }
 .ami-models [role="listbox"]:focus-visible [data-at] { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ami-models [role="option"] { min-height: 48px; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+.ami-models [role="option"] { min-height: 48px; padding: 6px 12px; border-radius: 8px; cursor: pointer; transition: background-color 160ms, color 160ms; }
+.ami-models [data-pointing] [role="option"]:not([data-at]) { color: var(--muted); }
+.ami-models [data-pointing] [role="option"]:not([data-at]) i[data-on] { background: var(--muted); }
+.ami-models [data-at] .ami-models__meter i[data-on] { animation: ami-models-fill 200ms var(--ease) calc(var(--n) * 45ms) backwards; }
+@keyframes ami-models-fill { from { background-color: var(--strong); transform: scaleY(0.5); } }
 .ami-models [role="option"][data-at] { background: var(--fill); }
 .ami-models__title { display: flex; align-items: center; gap: 6px; }
 .ami-models__title b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .ami-models small { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .ami-models__varies { grid-column: 2 / -1; }
 .ami-models__meter { display: flex; gap: 2px; }
-.ami-models__meter i { flex: 1; height: 10px; border-radius: 1px; background: var(--line); }
+.ami-models__meter i { flex: 1; height: 10px; border-radius: 1px; background: var(--line); transition: background-color 160ms; }
 .ami-models [data-at] .ami-models__meter i { background: var(--strong); }
 .ami-models .ami-models__meter i[data-on] { background: var(--ink); }
 .ami-models__empty { padding: 4px 16px 14px; color: var(--muted); }
@@ -350,10 +468,13 @@ const css = `
 .ami-models__set > button { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; padding: 4px 12px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
 .ami-models__set > button:hover { background: var(--fill); }
 .ami-models__set > button:focus-visible { outline-offset: -2px; }
-.ami-models__set i { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--muted); transition: background-color 160ms; }
-.ami-models__set i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 160ms var(--ease); }
-.ami-models__set [aria-checked="true"] i { background: var(--ink); }
-.ami-models__set [aria-checked="true"] i::after { transform: translateX(12px); }
+.ami-models__set > button > i { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--muted); transition: background-color 160ms; }
+.ami-models__set > button > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 160ms var(--ease); }
+.ami-models__set > [aria-checked="true"] > i { background: var(--ink); }
+.ami-models__set > [aria-checked="true"] > i::after { transform: translateX(12px); }
+.ami-models__effort .ami-seg { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
+.ami-models__effort .ami-seg > i { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); transition: transform 240ms var(--ease); }
+.ami-models__effort .ami-seg button { position: relative; padding: 0 7px; border-color: transparent !important; background: none !important; transition: color 200ms; }
 .ami-models__effort { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 2px 12px 6px; color: var(--muted); }
 @media (max-width: 380px) { .ami-models__scales, .ami-models [role="option"] { grid-template-columns: minmax(0, 1fr) repeat(3, 40px); gap: 0 8px; } }
 @media (pointer: coarse) { .ami-models__set > button { min-height: 44px; } }

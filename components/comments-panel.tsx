@@ -30,7 +30,7 @@ export type CommentsPanelProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock panel icon */
+/* amami:shared core mark clock ago face motion seen flip panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -158,6 +158,122 @@ function useClock(active: boolean, every = 1000) {
   return now;
 }
 
+/** just now, 4m ago, 2h ago, 3d ago */
+function formatAgo(at: number, now: number) {
+  const m = Math.floor(Math.max(0, now - at) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+  return `${Math.floor(m / 1440)}d ago`;
+}
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -220,20 +336,9 @@ const EMPTY: Record<Tab, string> = {
 const EDIT = /^\/edit(\s+|$)/i;
 const time = (at: PanelComment["createdAt"]) => new Date(at).getTime() || 0;
 
-function ago(at: number, now: number) {
-  const m = Math.floor(Math.max(0, now - at) / 60_000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
-  return m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
-}
-
-function Face({ author }: { author: CommentAuthor }) {
+function Photo({ author }: { author: CommentAuthor }) {
   const [broken, setBroken] = React.useState(false);
-  return (
-    <span className="ami-comments__face" aria-hidden="true">
-      {author.avatar && !broken ? <img src={author.avatar} alt="" onError={() => setBroken(true)} /> : [...author.name.trim()][0]?.toUpperCase() ?? "?"}
-    </span>
-  );
+  return <Face name={author.name} logo={author.avatar && !broken ? <img src={author.avatar} alt="" onError={() => setBroken(true)} /> : undefined} />;
 }
 
 export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResolve, onClose, title = "Comments", className }: CommentsPanelProps) {
@@ -251,6 +356,10 @@ export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResol
   const [runs, setRuns] = React.useState<Record<string, "running" | "done" | "failed">>({});
   const [said, setSaid] = React.useState("");
   const now = useClock(true, 30_000);
+  const root = React.useRef<HTMLElement>(null);
+  const rows = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useFlip(rows);
 
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   React.useEffect(() => {
@@ -301,9 +410,10 @@ export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResol
   };
 
   return (
-    <section className={cx("ami ami-comments ami-panel", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-comments ami-panel", className)} aria-label={title}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-comments-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
@@ -318,21 +428,23 @@ export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResol
       <div ref={tabs} role="tablist" aria-label="Filter" className="ami-comments__tabs" onKeyDown={onTabKey}>
         {TABS.map(([t, name]) => (
           <button key={t} id={`${id}-${t}`} type="button" role="tab" aria-selected={tab === t} aria-controls={`${id}-list`} tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}>
-            {name} <span>{all.filter((c) => inTab(c, t)).length}</span>
+            {name} <span key={all.filter((c) => inTab(c, t)).length} className="ami-swap">{all.filter((c) => inTab(c, t)).length}</span>
           </button>
         ))}
       </div>
       <div ref={list} id={`${id}-list`} role="tabpanel" aria-labelledby={`${id}-${tab}`} tabIndex={0} className="ami-comments__list">
-        {shown.map((c) => {
+        <div key={tab} ref={rows}>
+        {shown.map((c, i) => {
           const edit = EDIT.test(c.text);
           const state = runs[c.id];
           return (
-            <article key={c.id} aria-label={`${edit ? "Edit" : "Comment"} by ${c.author.name}`}>
-              <Face author={c.author} />
+            <div key={c.id} data-flip={c.id}>
+            <article className="ami-in" style={{ "--i": Math.min(i, 8) } as React.CSSProperties} aria-label={`${edit ? "Edit" : "Comment"} by ${c.author.name}`}>
+              <Photo author={c.author} />
               <div>
                 <header>
                   <b title={c.author.name}>{c.author.name}</b>
-                  <time dateTime={time(c.createdAt) ? new Date(c.createdAt).toISOString() : undefined} suppressHydrationWarning>{ago(time(c.createdAt), now)}</time>
+                  <time dateTime={time(c.createdAt) ? new Date(c.createdAt).toISOString() : undefined} suppressHydrationWarning>{formatAgo(time(c.createdAt), now)}</time>
                   <button type="button" className="ami-btn" data-kind="quiet" aria-label={`${c.resolved ? "Reopen" : "Resolve"} comment by ${c.author.name}`} onClick={() => resolve(c)}>
                     {c.resolved ? "Reopen" : "Resolve"}
                   </button>
@@ -342,13 +454,13 @@ export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResol
                     <p dir="auto"><span className="ami-mono">/edit</span> {c.text.replace(EDIT, "") || "Nothing to change yet."}</p>
                     {(onRunEdit || state) && (
                       <div>
-                        {state === "done" ? <span><Mark state="done" />Applied</span> : (
+                        {state === "done" ? <span className="ami-swap"><Mark state="done" />Applied</span> : (
                           <>
                             <button type="button" className="ami-btn" aria-disabled={state === "running"} onClick={() => { if (state !== "running") void run(c); }}>
-                              {state === "running" ? "Running" : state === "failed" ? "Try again" : "Run edit"}
+                              {state === "running" ? <span className="ami-shimmer">Running</span> : state === "failed" ? "Try again" : "Run edit"}
                             </button>
                             {state && <Mark state={state} />}
-                            {state === "failed" && <span>Could not be applied</span>}
+                            {state === "failed" && <span className="ami-swap">Could not be applied</span>}
                           </>
                         )}
                       </div>
@@ -357,9 +469,11 @@ export function CommentsPanel({ comments, currentUser, onRunEdit, onAdd, onResol
                 ) : <p dir="auto">{c.text}</p>}
               </div>
             </article>
+            </div>
           );
         })}
-        {!shown.length && <p className="ami-comments__empty">{EMPTY[tab]}</p>}
+        {!shown.length && <p className="ami-comments__empty ami-in">{EMPTY[tab]}</p>}
+        </div>
       </div>
       <form onSubmit={(e) => { e.preventDefault(); add(); }}>
         <textarea
@@ -384,16 +498,16 @@ const css = `
 .ami-comments select:hover { border-color: var(--strong); }
 .ami-comments__close { width: 32px; padding: 0; }
 .ami-comments__tabs { display: flex; gap: 20px; padding: 0 16px; border-bottom: 1px solid var(--line); }
-.ami-comments__tabs button { min-height: 40px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+.ami-comments__tabs button { min-height: 40px; margin-bottom: -1px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; transition: border-color 200ms, color 200ms; }
 .ami-comments__tabs button:hover { color: var(--ink); }
 .ami-comments__tabs button[aria-selected="true"] { border-color: var(--ink); color: var(--ink); font-weight: 500; }
 .ami-comments__tabs span { margin-left: 2px; color: var(--muted); font-weight: 400; }
 .ami-comments__list { min-height: 200px; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; }
 .ami-comments__list:focus-visible { outline-offset: -3px; }
-.ami-comments article { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 12px 8px 14px 16px; }
-.ami-comments article + article { border-top: 1px solid var(--line); }
-.ami-comments__face { display: grid; place-items: center; width: 24px; height: 24px; margin-top: 4px; border: 1px solid var(--line); border-radius: 50%; background: var(--fill); font-size: 12px; font-weight: 500; overflow: hidden; }
-.ami-comments__face img { width: 100%; height: 100%; object-fit: cover; }
+.ami-comments article { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 12px 8px 14px 16px; }
+.ami-comments [data-flip] + [data-flip] { border-top: 1px solid var(--line); }
+.ami-comments article .ami-face { margin-top: 3px; }
+.ami-comments .ami-face > img { width: 100%; height: 100%; object-fit: cover; }
 .ami-comments article header { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .ami-comments article header b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ami-comments time { color: var(--muted); font-size: 12px; white-space: nowrap; }

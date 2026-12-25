@@ -42,7 +42,7 @@ export type CitedAnswerProps = {
   className?: string;
 };
 
-/* amami:shared core panel icon */
+/* amami:shared core motion seen panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -115,6 +115,57 @@ const baseCss = `
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
   return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
 }
 
 const panelCss = `
@@ -193,6 +244,8 @@ export function CitedAnswer({
   const [over, setOver] = React.useState<string | null>(null);
   const [note, setNote] = React.useState("");
   const lit = over ?? open;
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
 
   const toggle = (next: string | null) => {
     setOpen(next);
@@ -227,7 +280,7 @@ export function CitedAnswer({
 
   return (
     <section
-      className={cx("ami ami-cited", className)} aria-label="Answer with sources"
+      ref={root} className={cx("ami ami-cited", className)} aria-label="Answer with sources"
       onKeyDown={(e) => {
         if (e.key !== "Escape" || !open) return;
         e.stopPropagation();
@@ -237,9 +290,10 @@ export function CitedAnswer({
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-cited-1" precedence="ami">{css}</style>
       <div className="ami-panel">
-        <div className="ami-cited__text" dir="auto">
+        <div className="ami-cited__text" dir="auto" data-over={(over && segments.some((s) => s.cite?.includes(over))) || undefined}>
           {!segments.length && <p>The answer will appear here.</p>}
           {paragraphs.map((list, p) => (
             <p key={p}>
@@ -284,7 +338,7 @@ export function CitedAnswer({
           </h3>
           <ol>
             {sources.map((s, i) => (
-              <li key={s.id} data-open={open === s.id || undefined}>
+              <li key={s.id} className="ami-in" style={{ "--i": i } as React.CSSProperties}>
                 <button
                   ref={(n) => { if (n) rows.current.set(s.id, n); else rows.current.delete(s.id); }}
                   type="button" className="ami-cited__row" data-lit={s.id === lit || undefined} {...point(s.id)}
@@ -297,7 +351,7 @@ export function CitedAnswer({
                 <div id={`${id}-${s.id}`} role="region" aria-label={`Quote from ${s.site}`} className="ami-fold" data-open={open === s.id || undefined} inert={open !== s.id}>
                   <div>
                     <div className="ami-cited__quote">
-                      {s.quote ? <blockquote>{marked(s, segments)}</blockquote> : <p>No passage was saved for this source.</p>}
+                      {s.quote ? <blockquote key={`${open === s.id}`}>{marked(s, segments)}</blockquote> : <p>No passage was saved for this source.</p>}
                       {s.date && <p>{s.date}</p>}
                       <div>
                         {s.quote && <button type="button" className="ami-btn" onClick={() => copy(s)}>Copy quote</button>}
@@ -305,7 +359,7 @@ export function CitedAnswer({
                           ? <button type="button" className="ami-btn" onClick={() => onOpenSource(s)}>Open source</button>
                           : s.url && <a className="ami-btn" href={s.url} target="_blank" rel="noreferrer">Open source</a>}
                       </div>
-                      {open === s.id && note && <p>{note}</p>}
+                      {open === s.id && note && <p key={note} className="ami-swap">{note}</p>}
                     </div>
                   </div>
                 </div>
@@ -323,19 +377,21 @@ const css = `
 .ami-cited { container-type: inline-size; width: 100%; }
 .ami-cited > .ami-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 340px); }
 .ami-cited__text { display: grid; align-content: start; justify-items: start; gap: 14px; padding: 20px 24px 24px; font-size: 15px; line-height: 1.6; }
-.ami-cited__text p { max-width: 66ch; overflow-wrap: anywhere; }
+.ami-cited__text p { max-width: 66ch; overflow-wrap: anywhere; transition: color 200ms; }
+.ami-cited__text[data-over] p { color: var(--muted); }
+.ami-cited__text[data-over] .ami-cited__claim[data-lit] { color: var(--ink); }
 .ami-cited__text .ami-btn { margin-top: 4px; font-size: 14px; }
-.ami-cited__claim { border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color 160ms; }
+.ami-cited__claim { border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color 200ms, color 200ms; }
 .ami-cited__claim[data-lit] { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .ami-cited__hold { white-space: nowrap; }
-.ami-cited__num { position: relative; min-width: 17px; margin-left: 3px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 16px; vertical-align: 1px; cursor: pointer; }
+.ami-cited__num { position: relative; min-width: 17px; margin-left: 3px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 16px; vertical-align: 1px; cursor: pointer; transition: border-color 200ms, color 200ms; }
 .ami-cited__num::after { content: ""; position: absolute; inset: -5px -2px; }
 .ami-cited__num:is(:hover, [data-lit]) { border-color: var(--accent); color: var(--accent); }
 .ami-cited__side { border-left: 1px solid var(--line); }
 .ami-cited h3 { padding: 16px 16px 12px; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
 .ami-cited h3 span { color: var(--muted); font-weight: 400; letter-spacing: 0; }
 .ami-cited ol > li { border-top: 1px solid var(--line); }
-.ami-cited__row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; align-items: start; gap: 8px; width: 100%; padding: 10px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
+.ami-cited__row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; align-items: start; gap: 8px; width: 100%; padding: 10px 16px; border: 0; background: none; text-align: left; cursor: pointer; transition: background-color 200ms; }
 .ami-cited__row:is(:hover, [data-lit]) { background: var(--bg); }
 .ami-cited__row:focus-visible { outline-offset: -3px; }
 .ami-cited__row > .ami-icon { margin-top: 3px; color: var(--muted); }
@@ -346,6 +402,8 @@ const css = `
 .ami-cited__quote { display: grid; gap: 10px; padding: 4px 16px 16px 42px; }
 .ami-cited__quote blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--strong); color: var(--body); line-height: 1.6; overflow-wrap: anywhere; }
 .ami-cited__quote mark { border-radius: 2px; background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--ink); }
+.ami-cited .ami-fold[data-open] mark { animation: ami-cited-mark 500ms var(--ease) 180ms backwards; }
+@keyframes ami-cited-mark { from { background-color: transparent; } }
 .ami-cited__quote p { color: var(--muted); font-size: 12px; }
 .ami-cited__quote > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .ami-cited__quote a { text-decoration: none; }

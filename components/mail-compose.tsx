@@ -48,7 +48,7 @@ export type MailComposeProps = {
   className?: string;
 };
 
-/* amami:shared core mark series panel icon */
+/* amami:shared core mark face motion seen series panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -164,6 +164,72 @@ function Mark({ state }: { state: MarkState }) {
   );
 }
 
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
 // Six colours for telling things apart (agents, models, series). Fixed order, checked for
 // colour-blind separation in both themes. Fills and lines only: text stays in --ink or --muted.
 const seriesCss = `
@@ -235,13 +301,9 @@ const HOLE = /\{[^{}\n]+\}/g;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const write = (s: MailSegment) => (typeof s === "string" ? s : "variable" in s ? `{${s.variable}}` : s.href ? `${s.chip}: ${s.href}` : s.chip);
 
-function Face({ person }: { person: MailPerson }) {
+function Photo({ person }: { person: MailPerson }) {
   const [broken, setBroken] = React.useState(false);
-  return (
-    <span className="ami-mail__face" aria-hidden="true">
-      {person.avatar && !broken ? <img src={person.avatar} alt="" onError={() => setBroken(true)} /> : [...person.name.trim()][0]?.toUpperCase() ?? "?"}
-    </span>
-  );
+  return <Face name={person.name} logo={person.avatar && !broken ? <img src={person.avatar} alt="" onError={() => setBroken(true)} /> : undefined} />;
 }
 
 /** Finds a contact or takes typed addresses, several split by commas. */
@@ -262,7 +324,7 @@ function AddPeople({ people, onAdd, onClose }: { people: MailPerson[]; onAdd: (a
   };
   return (
     <div
-      role="dialog" aria-label="Add a recipient" className="ami-pop ami-mail__add"
+      role="dialog" aria-label="Add a recipient" className="ami-pop ami-pop-in ami-mail__add"
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
       onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) onClose(); }}
     >
@@ -283,7 +345,7 @@ function AddPeople({ people, onAdd, onClose }: { people: MailPerson[]; onAdd: (a
       <div id={`${id}-list`} role="listbox" aria-label="Contacts">
         {found.map((p, i) => (
           <div key={p.id} id={`${id}-${i}`} role="option" aria-selected={i === at} onPointerMove={() => setAt(i)} onPointerDown={(e) => e.preventDefault()} onClick={() => onAdd([p])}>
-            <Face person={p} /><span><span>{p.name}</span>{p.email && p.email !== p.name && <small>{p.email}</small>}</span>
+            <Photo person={p} /><span><span>{p.name}</span>{p.email && p.email !== p.name && <small>{p.email}</small>}</span>
           </div>
         ))}
       </div>
@@ -309,6 +371,11 @@ export function MailCompose({
   const [used, setUsed] = React.useState(model?.name ?? models[0]?.name);
   const [gone, setGone] = React.useState<{ mail: { subject: string; text: string }; files: File[] } | null>(null);
 
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  // The draft that a new one replaces, while it fades
+  const [old, setOld] = React.useState<{ subject: string; text: string } | null>(null);
+  const onScreen = React.useRef(mail);
   // A new draft replaces the text; `writing` turning on plays it from the start
   const source = JSON.stringify([subject, lines.map((l) => l.map(write).join("")).join("\n")]);
   const last = React.useRef({ source, writing });
@@ -320,15 +387,23 @@ export function MailCompose({
     const [s, t] = JSON.parse(source) as [string, string];
     setMail({ subject: s, text: t });
     setGone(null);
-    if (restart) setAt(0);
+    if (!restart) return;
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && onScreen.current.text) setOld(onScreen.current);
+    setAt(0);
   }, [source, writing]);
 
   const full = mail.subject + mail.text;
   const busy = writing && at < full.length;
+  React.useEffect(() => {
+    if (!old) return;
+    const timer = setTimeout(() => setOld(null), 240);
+    return () => clearTimeout(timer);
+  }, [old]);
   const written = React.useRef(onWritten);
   React.useEffect(() => { written.current = onWritten; });
   React.useEffect(() => {
-    if (!busy) return;
+    if (!busy || old) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       setAt(full.length);
       written.current?.();
@@ -340,11 +415,13 @@ export function MailCompose({
       const next = hole > 0 ? hole + 1 : at + (full.codePointAt(at)! > 0xffff ? 2 : 1);
       setAt(next);
       if (next >= full.length) written.current?.();
-    }, Math.max(1, speed));
+    // A beat after a placeholder and at the end of a line
+    }, Math.max(1, speed) * (full[at - 1] === "}" ? 9 : full[at - 1] === "\n" || at === mail.subject.length ? 6 : 1));
     return () => clearTimeout(timer);
-  }, [busy, at, full, speed]);
+  }, [busy, at, full, speed, old, mail.subject.length]);
 
-  const shown = busy ? { subject: mail.subject.slice(0, at), text: mail.text.slice(0, Math.max(0, at - mail.subject.length)) } : mail;
+  const shown = old && busy ? old : busy ? { subject: mail.subject.slice(0, at), text: mail.text.slice(0, Math.max(0, at - mail.subject.length)) } : mail;
+  React.useEffect(() => { onScreen.current = shown; });
   const holes = busy ? 0 : (full.match(HOLE) ?? []).length;
   const tones = new Map(lines.flat().flatMap((s) => (typeof s === "object" && "variable" in s && s.tone ? [[s.variable, TONES[s.tone]] as const] : [])));
   const pick = models.find((m) => m.name === used) ?? model;
@@ -367,14 +444,15 @@ export function MailCompose({
   const ready = !busy && !why;
 
   return (
-    <section className={cx("ami ami-mail ami-panel", className)} aria-label="Compose email">
+    <section ref={root} className={cx("ami ami-mail ami-panel", className)} aria-label="Compose email">
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-mail-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>New email</h3>
-        <span role="status" className="ami-mail__state">{busy ? <><Mark state="running" />{agent && `${agent.name}: `}{activity}</> : gone ? "Draft discarded" : ""}</span>
+        <span role="status" className="ami-mail__state">{busy ? <><Mark state="running" /><span className="ami-shimmer">{agent && `${agent.name}: `}{activity}</span></> : gone ? <span className="ami-swap">Draft discarded</span> : ""}</span>
         <div className="ami-head__end">
           {models.length > 1 ? (
             <select aria-label="Model" value={used} disabled={busy} onChange={(e) => { setUsed(e.target.value); onModelChange?.(models.find((m) => m.name === e.target.value)!); }}>
@@ -386,14 +464,14 @@ export function MailCompose({
       </header>
       <div className="ami-mail__line">
         <span>From</span>
-        <span className="ami-mail__person"><Face person={from} /><span title={from.email}>{from.name}</span>{from.email && <small>{from.email}</small>}</span>
+        <span className="ami-mail__person"><Photo person={from} /><span title={from.email}>{from.name}</span>{from.email && <small>{from.email}</small>}</span>
       </div>
       <div className="ami-mail__line">
         <span id={`${id}-to`}>To</span>
         <ul aria-labelledby={`${id}-to`}>
           {people.map((p) => (
-            <li key={p.id} className="ami-mail__chip" title={p.email}>
-              <Face person={p} /><span>{p.name}</span>
+            <li key={p.id} className="ami-mail__chip ami-pop-in" title={p.email}>
+              <Photo person={p} /><span>{p.name}</span>
               <button type="button" aria-label={`Remove ${p.name}`} onClick={() => setTo(people.filter((x) => x.id !== p.id))}><Icon name="x" size={12} /></button>
             </li>
           ))}
@@ -412,21 +490,21 @@ export function MailCompose({
       </div>
       <label className="ami-mail__line">
         <span>Subject</span>
-        <input ref={title} dir="auto" value={shown.subject} readOnly={busy} onChange={(e) => change({ ...mail, subject: e.target.value })} />
+        <input ref={title} dir="auto" data-old={(old && busy) || undefined} value={shown.subject} readOnly={busy} onChange={(e) => change({ ...mail, subject: e.target.value })} />
       </label>
-      <div className="ami-mail__body" aria-busy={busy}>
+      <div className="ami-mail__body" data-old={(old && busy) || undefined} aria-busy={busy}>
         <div aria-hidden="true" dir="auto">
           {shown.text.split(TINTED).map((t, i) => (i % 2
             ? <mark key={i} data-link={t[0] !== "{" || undefined} style={t[0] === "{" ? { "--tone": tones.get(t.slice(1, -1)) } as React.CSSProperties : undefined}>{t}</mark>
             : t))}
-          {busy && at >= mail.subject.length && <i />}{"\n"}
+          {busy && !old && at >= mail.subject.length && <i />}{"\n"}
         </div>
         <textarea ref={body} dir="auto" aria-label="Message" placeholder={busy ? "" : "Write your email"} value={shown.text} readOnly={busy} onChange={(e) => change({ ...mail, text: e.target.value })} />
       </div>
       {files.length > 0 && (
         <ul className="ami-mail__files" aria-label="Attached files">
           {files.map((f, i) => (
-            <li key={i} className="ami-mail__chip">
+            <li key={i} className="ami-mail__chip ami-pop-in">
               <Icon name="file" size={14} /><span title={f.name}>{f.name}</span>
               <button type="button" aria-label={`Remove ${f.name}`} onClick={() => { setFiles(files.filter((_, n) => n !== i)); body.current?.focus(); }}><Icon name="x" size={12} /></button>
             </li>
@@ -444,7 +522,7 @@ export function MailCompose({
             />
           </>
         )}
-        {why ? <span id={`${id}-why`}>{why}</span> : holes > 0 && <button type="button" className="ami-btn ami-mail__holes" data-kind="quiet" onClick={nextHole}>{holes} {holes === 1 ? "placeholder" : "placeholders"} to fill</button>}
+        {why ? <span id={`${id}-why`} key={why} className="ami-swap">{why}</span> : holes > 0 && <button type="button" className="ami-btn ami-mail__holes ami-swap" key={holes} data-kind="quiet" onClick={nextHole}>{holes} {holes === 1 ? "placeholder" : "placeholders"} to fill</button>}
         {gone ? (
           <button type="button" className="ami-btn" onClick={() => { change(gone.mail); setFiles(gone.files); body.current?.focus(); }}>Undo</button>
         ) : onDiscard && (
@@ -468,12 +546,12 @@ const css = `
 .ami-mail__line > ul .ami-btn:hover { color: var(--ink); }
 .ami-mail__line input:not(.ami-input) { width: 100%; padding: 5px 0; border: 0; background: none; font-weight: 500; }
 .ami-mail__person { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ami-mail__person > span:not(.ami-mail__face), .ami-mail__person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-mail__person > span:not(.ami-face), .ami-mail__person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-mail small { color: var(--muted); font-size: 12px; }
-.ami-mail__face { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 50%; background: var(--fill); font-size: 12px; font-weight: 500; line-height: 1; overflow: hidden; }
-.ami-mail__face img { width: 100%; height: 100%; object-fit: cover; }
+.ami-mail .ami-face { width: 20px; height: 20px; }
+.ami-mail .ami-face > img { width: 100%; height: 100%; object-fit: cover; }
 .ami-mail__chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 3px 0 4px; border: 1px solid var(--line); border-radius: 6px; }
-.ami-mail__chip > span:not(.ami-mail__face) { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-mail__chip > span:not(.ami-face) { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-mail__chip button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .ami-mail__chip button:hover { background: var(--fill); color: var(--ink); }
 .ami-mail__add { position: absolute; z-index: 20; top: calc(100% - 2px); left: 16px; width: min(320px, calc(100% - 32px)); padding: 8px; }
@@ -486,9 +564,12 @@ const css = `
 .ami-mail__add [role="option"] > span:last-child > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-mail__body { position: relative; min-height: 200px; font-size: 15px; line-height: 1.6; }
 .ami-mail__body > div { min-height: 200px; padding: 16px 16px 20px; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ami-mail__body mark { margin: 0 -2px; padding: 1px 2px; border-radius: 4px; background: color-mix(in srgb, var(--tone, var(--c0)) 18%, var(--surface)); color: transparent; }
+.ami-mail [data-old] { opacity: 0; transition: opacity 220ms ease-out; }
+@keyframes ami-mail-pill { from { background-color: transparent; text-decoration-color: transparent; } }
+@keyframes ami-mail-caret { 60%, to { opacity: 0.2; } }
+.ami-mail__body mark { animation: ami-mail-pill 420ms var(--ease) backwards; margin: 0 -2px; padding: 1px 2px; border-radius: 4px; background: color-mix(in srgb, var(--tone, var(--c0)) 18%, var(--surface)); color: transparent; }
 .ami-mail__body mark[data-link] { background: none; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
-.ami-mail__body i { display: inline-block; width: 2px; height: 17px; margin: 0 -2px 0 0; vertical-align: -3px; background: var(--accent); }
+.ami-mail__body i { display: inline-block; width: 2px; height: 17px; margin: 0 -2px 0 0; vertical-align: -3px; background: var(--accent); animation: ami-mail-caret 900ms ease-in-out infinite; }
 .ami-mail__body textarea { position: absolute; inset: 0; width: 100%; height: 100%; padding: 16px 16px 20px; border: 0; background: none; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; }
 .ami-mail__body textarea:focus-visible { outline-offset: -3px; }
 .ami-mail__body textarea::placeholder { color: var(--muted); opacity: 1; }

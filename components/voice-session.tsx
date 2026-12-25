@@ -50,7 +50,7 @@ export type VoiceSessionProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock width series pick panel icon */
+/* amami:shared core mark clock width series pick motion seen panel icon */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -207,6 +207,57 @@ function SeriesStyle() {
 /** Colour for the i-th thing; a seventh and later share the neutral "other". */
 const series = (i: number) => `var(--c${i >= 0 && i < 6 ? i + 1 : 0})`;
 
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -266,7 +317,7 @@ const MARK: Record<VoiceStatus, MarkState> = { connecting: "queued", listening: 
 const EVERY = 90;
 const STEP = 6;
 const LANE = 44;
-type Sample = { person: number; agent: number; think?: boolean };
+type Sample = { n: number; person: number; agent: number; think?: boolean };
 
 const loud = (n?: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n!)) : 0);
 const ms = (n: number) => `${Math.round(Math.max(0, n)).toLocaleString("en-US")} ms`;
@@ -300,7 +351,7 @@ function Settings({ sections }: { sections: VoiceSettingsSection[] }) {
         <Icon name="settings" />
       </button>
       {open && (
-        <div role="menu" aria-label="Call settings" className="ami-pop">
+        <div role="menu" aria-label="Call settings" className="ami-pop ami-pop-in">
           {sections.map((s, i) => (
             <div key={i} role="group" aria-label={s.title ?? "Options"}>
               {s.title && <p>{s.title}</p>}
@@ -325,9 +376,11 @@ export function VoiceSession({
   agent, title = agent.name, subtitle, personName = "You", status, turns, levels, initialLevels = [], startedAt, budgetMs = 800,
   paused = false, onPauseChange, onBargeIn, settings = [], showTranscript = true, className,
 }: VoiceSessionProps) {
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const lanes = React.useRef<HTMLDivElement>(null);
   const width = useWidth(lanes);
-  const [samples, setSamples] = React.useState<Sample[]>(() => initialLevels.map((l) => ({ person: loud(l.person), agent: loud(l.agent) })));
+  const [samples, setSamples] = React.useState<Sample[]>(() => initialLevels.map((l, n) => ({ n, person: loud(l.person), agent: loud(l.agent) })));
   const [thought, setThought] = React.useState<number | null>(null);
   const [part, setPart] = React.useState<number | null>(null);
   const [pause, setPause] = React.useState<{ total: number; since?: number }>({ total: 0 });
@@ -343,7 +396,7 @@ export function VoiceSession({
     setSeen(true);
     const timer = setInterval(() => {
       const { levels: l, status: s } = latest.current;
-      setSamples((old) => [...old.slice(-399), { person: loud(l?.person), agent: loud(l?.agent), think: s === "thinking" }]);
+      setSamples((old) => [...old.slice(-399), { n: (old.at(-1)?.n ?? -1) + 1, person: loud(l?.person), agent: loud(l?.agent), think: s === "thinking" }]);
     }, EVERY);
     return () => clearInterval(timer);
   }, [moving]);
@@ -358,15 +411,36 @@ export function VoiceSession({
   const room = width ? Math.floor(width / STEP) : 0;
   const view = room ? samples.slice(-room) : [];
   const offset = width - view.length * STEP;
-  const wave = (side: "person" | "agent") => view.map((s, i) => {
+  // The newest bars are drawn on their own while they grow in; the rest are one path
+  const young = moving ? 3 : 0;
+  const bar = (s: Sample, i: number, side: "person" | "agent") => {
     const h = Math.max(1, s[side] * (LANE / 2 - 3));
     return `M${(offset + i * STEP + STEP / 2).toFixed(1)} ${(LANE / 2 - h).toFixed(1)}v${(h * 2).toFixed(1)}`;
-  }).join("");
-  const waits: { from: number; size: number }[] = [];
+  };
+  const lane = (side: "person" | "agent") => {
+    const cut = Math.max(0, view.length - young);
+    return (
+      <svg width="100%" height={LANE}>
+        <g data-lane="" data-side={side}>
+          <path d={view.slice(0, cut).map((s, i) => bar(s, i, side)).join("")} />
+          {view.slice(cut).map((s, i) => <path key={s.n} className="ami-voice__young" d={bar(s, cut + i, side)} />)}
+        </g>
+      </svg>
+    );
+  };
+  // Each sample moves the lanes one step left; they glide there until the next one arrives
+  const newest = samples.at(-1)?.n;
+  const board = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (!moving || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const glides = [...board.current?.querySelectorAll("[data-lane]") ?? []].map((n) => n.animate?.([{ transform: `translateX(${STEP}px)` }, { transform: "none" }], { duration: EVERY }));
+    return () => glides.forEach((g) => g?.cancel());
+  }, [newest, moving]);
+  const waits: { n: number; from: number; size: number }[] = [];
   view.forEach((s, i) => {
     if (!s.think) return;
     if (view[i - 1]?.think) waits.at(-1)!.size++;
-    else waits.push({ from: i, size: 1 });
+    else waits.push({ n: s.n, from: i, size: 1 });
   });
 
   const answers = turns.filter((t) => t.speaker === "agent" && Number.isFinite(t.responseMs));
@@ -381,16 +455,17 @@ export function VoiceSession({
   const finished = turns.findLast((t, i) => i < turns.length - 1 || status === "ended" || isOver(t));
 
   return (
-    <section className={cx("ami ami-voice ami-panel", className)} aria-label={`Call with ${agent.name}`}>
+    <section ref={root} className={cx("ami ami-voice ami-panel", className)} aria-label={`Call with ${agent.name}`}>
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-voice-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {subtitle && <span className="ami-voice__sub">{subtitle}</span>}
         <div className="ami-head__end">
-          <span className="ami-voice__state" role="status"><Mark state={paused && live ? "stopped" : MARK[status]} />{paused && live ? "Paused" : WORDS[status]}</span>
+          <span className="ami-voice__state" role="status"><Mark state={paused && live ? "stopped" : MARK[status]} /><span key={paused && live ? "paused" : status} className="ami-swap">{paused && live ? "Paused" : WORDS[status]}</span></span>
           {settings.length > 0 && <Settings sections={settings} />}
         </div>
       </header>
@@ -399,33 +474,33 @@ export function VoiceSession({
           {turns.slice(-2).map((t) => {
             const at = t.spoken === undefined ? t.text.length : Math.max(0, Math.min(t.text.length, t.spoken));
             return (
-              <div key={t.id}>
+              <div key={t.id} className="ami-in">
                 <dt>{nameOf(t)}</dt>
-                <dd dir="auto">{t.text.slice(0, at)}{!t.interrupted && <span>{t.text.slice(at)}</span>}{t.interrupted && <small>Interrupted</small>}</dd>
+                <dd dir="auto">{t.interrupted ? t.text.slice(0, at) : [...t.text.matchAll(/\s*\S+/g)].map((w) => <span key={w.index} data-said={w.index + w[0].length <= at || undefined}>{w[0]}</span>)}{t.interrupted && <small>Interrupted</small>}</dd>
               </div>
             );
           })}
           {!turns.length && <p>{status === "ended" ? "Nothing was said." : "What you both say will appear here."}</p>}
         </dl>
       )}
-      <div className="ami-voice__lanes" aria-hidden="true">
+      <div ref={board} className="ami-voice__lanes" aria-hidden="true">
         <span>{personName}</span>
-        <div ref={lanes}><svg width="100%" height={LANE}><path d={wave("person")} /></svg></div>
+        <div ref={lanes}>{lane("person")}</div>
         <span>Pause</span>
-        <div className="ami-voice__waits">
+        <div className="ami-voice__waits"><div data-lane="">
           {waits.map((w) => (
-            <span key={w.from} data-over={w.size * EVERY > budgetMs || undefined} style={{ left: offset + w.from * STEP, width: w.size * STEP }}>
+            <span key={w.n} data-over={w.size * EVERY > budgetMs || undefined} style={{ left: offset + w.from * STEP, width: w.size * STEP }}>
               {w.size * STEP >= 28 && `${((w.size * EVERY) / 1000).toFixed(1)}s`}
             </span>
           ))}
-        </div>
+        </div></div>
         <span>{agent.name}</span>
-        <div><svg width="100%" height={LANE}><path data-agent="" d={wave("agent")} /></svg></div>
+        <div className="ami-voice__agent" data-thinking={(moving && thinking) || undefined}>{lane("agent")}</div>
       </div>
       <div className="ami-voice__delay">
         <div>
           <p>{thinking ? "Waiting for the answer" : "Time to answer"}</p>
-          <p className="ami-voice__big" data-over={over || undefined} suppressHydrationWarning>{response === undefined ? "None yet" : ms(response)}</p>
+          <p key={thinking ? "count" : answer?.id} className="ami-voice__big ami-swap" data-over={over || undefined} suppressHydrationWarning>{response === undefined ? "None yet" : ms(response)}</p>
           <p>{over ? `${ms(response - budgetMs)} over the budget` : `Budget ${ms(budgetMs)}`}{answers.length > 1 && `, median ${ms(median(answers.map((t) => t.responseMs!)))}`}</p>
         </div>
         <div>
@@ -434,12 +509,12 @@ export function VoiceSession({
             aria-label={parts.length ? `The last answer took ${ms(response ?? 0)}: ${parts.map((p) => `${p.label} ${ms(p.ms)}`).join(", ")}. The budget is ${ms(budgetMs)}.` : `The budget is ${ms(budgetMs)}.`}
           >
             {parts.length
-              ? parts.map((p, i) => <i key={i} data-dim={(part !== null && part !== i) || undefined} style={{ width: `${(p.ms / Math.max(scale, parts.reduce((n, x) => n + x.ms, 0))) * 100}%`, background: series(i) }} />)
+              ? parts.map((p, i) => <i key={`${answer?.id}-${i}`} className="ami-grow-x" data-dim={(part !== null && part !== i) || undefined} style={{ "--i": i * 4, width: `${(p.ms / Math.max(scale, parts.reduce((n, x) => n + x.ms, 0))) * 100}%`, background: series(i) } as React.CSSProperties} />)
               : response !== undefined && <i style={{ width: `${(response / scale) * 100}%`, background: "var(--accent)" }} />}
             <b style={{ left: `${(budgetMs / Math.max(scale, parts.reduce((n, x) => n + x.ms, 0))) * 100}%` }} />
           </div>
           <ul>
-            {parts.map((p, i) => <li key={i} onPointerEnter={() => setPart(i)} onPointerLeave={() => setPart(null)}><i style={{ background: series(i) }} />{p.label}<span>{ms(p.ms)}</span></li>)}
+            {parts.map((p, i) => <li key={`${answer?.id}-${i}`} className="ami-in" style={{ "--i": i * 2 } as React.CSSProperties} onPointerEnter={() => setPart(i)} onPointerLeave={() => setPart(null)}><i style={{ background: series(i) }} />{p.label}<span>{ms(p.ms)}</span></li>)}
           </ul>
         </div>
       </div>
@@ -469,15 +544,22 @@ const css = `
 .ami-voice__words > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; font-size: 15px; line-height: 1.6; }
 .ami-voice__words dt, .ami-voice__words > p { overflow: hidden; color: var(--muted); font-size: 14px; line-height: 24px; text-overflow: ellipsis; }
 .ami-voice__words dd { max-width: 62ch; overflow-wrap: anywhere; }
-.ami-voice__words dd > span { color: var(--muted); }
+.ami-voice__words dd > span { color: var(--muted); transition: color 260ms; }
+.ami-voice__words dd > span[data-said] { color: var(--ink); }
 .ami-voice__words small { margin-left: 8px; color: var(--muted); font-size: 12px; }
 .ami-voice__lanes { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 0 12px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-voice__lanes > span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .ami-voice__lanes > div { min-width: 0; overflow: hidden; }
 .ami-voice__lanes svg { display: block; }
 .ami-voice__lanes path { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; }
-.ami-voice__lanes path[data-agent] { stroke: var(--accent); }
+.ami-voice__lanes [data-side="agent"] path { stroke: var(--accent); }
+.ami-voice__lanes .ami-voice__young { transform-box: fill-box; transform-origin: center; animation: ami-voice-bar 260ms var(--ease) backwards; }
+.ami-voice__agent { position: relative; }
+.ami-voice__agent[data-thinking]::after { content: ""; position: absolute; top: calc(50% - 1px); left: 0; width: 34%; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: ami-voice-think 1.1s linear infinite; }
+@keyframes ami-voice-bar { from { transform: scaleY(0); } }
+@keyframes ami-voice-think { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .ami-voice__lanes .ami-voice__waits { position: relative; height: 22px; border-block: 1px solid var(--line); }
+.ami-voice__waits > div { position: absolute; inset: 0; }
 .ami-voice__waits span { position: absolute; top: 2px; display: grid; place-items: center; height: 16px; border-inline: 1px solid var(--strong); background: var(--fill); font-size: 12px; line-height: 1; white-space: nowrap; }
 .ami-voice__waits span[data-over] { border-color: var(--bad); color: var(--bad); }
 .ami-voice__delay { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; gap: 12px 24px; padding: 16px; border-top: 1px solid var(--line); }
