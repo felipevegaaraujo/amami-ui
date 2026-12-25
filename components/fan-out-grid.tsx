@@ -42,7 +42,7 @@ export type FanoutGridProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration width panel */
+/* amami:shared core mark duration width panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -210,6 +210,90 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const GAP = 3;
@@ -219,6 +303,7 @@ const STATES: Record<FanoutStatus, { word: string; mark: MarkState }> = {
 };
 const ORDER = Object.keys(STATES) as FanoutStatus[];
 const dollars = (n: number) => `$${n.toFixed(2)}`;
+const landed = (t: FanoutTask) => t.status === "done" || t.status === "failed";
 const real = (n?: number): n is number => n !== undefined && Number.isFinite(n);
 
 export function FanoutGrid({
@@ -226,6 +311,12 @@ export function FanoutGrid({
 }: FanoutGridProps) {
   const id = React.useId();
   const box = React.useRef<HTMLDivElement>(null);
+  const root = React.useRef<HTMLElement>(null);
+  // The wave plays once; after that a cell only pops when its task lands
+  const [fresh, setFresh] = React.useState(true);
+  const [early] = React.useState(() => new Set(tasks.filter(landed).map((t) => t.id)));
+  React.useEffect(() => { for (const t of tasks) if (!landed(t)) early.delete(t.id); }, [tasks, early]);
+  useSeen(root);
   const width = (useWidth(box) || 760) - 32;
   const [only, setOnly] = React.useState<FanoutStatus | null>(null);
   const [active, setActive] = React.useState<string | null>(null);
@@ -237,6 +328,9 @@ export function FanoutGrid({
   const fits = (size: number) => Math.max(1, Math.floor((width + GAP) / (size + GAP)));
   const size = [22, 18, 14, 11].find((s) => Math.ceil(tasks.length / fits(s)) * (s + GAP) <= (width < 480 ? 300 : 190)) ?? 9;
   const cols = fits(size);
+  const wave = (i: number) => (i % cols) + Math.floor(i / cols);
+  const end = tasks.length - 1;
+  const lastIn = end >= cols && wave(end - (end % cols) - 1) > wave(end) ? end - (end % cols) - 1 : end;
 
   const count = (s: FanoutStatus) => tasks.filter((t) => t.status === s).length;
   const done = count("done");
@@ -272,9 +366,10 @@ export function FanoutGrid({
   const took = shown && real(shown.start) && (real(shown.end) || shown.status === "running" || shown.status === "retrying") ? (shown.end ?? now) - shown.start : undefined;
 
   return (
-    <section className={cx("ami ami-panel ami-fan", className)} aria-label={job ? `${title}, ${job}` : title}>
+    <section ref={root} className={cx("ami ami-panel ami-fan", className)} aria-label={job ? `${title}, ${job}` : title}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-fan-1" precedence="ami">{css}</style>
       <header className="ami-head">
         {icon && <span className="ami-fan__icon" aria-hidden="true">{icon}</span>}
@@ -283,9 +378,9 @@ export function FanoutGrid({
         {onRetry && failed.length > 0 && <div className="ami-head__end"><button type="button" className="ami-btn" onClick={() => onRetry(failed)}>Retry {failed.length} failed</button></div>}
       </header>
       <dl className="ami-fan__sums">
-        <div><dt>Done</dt><dd>{done} <span>of {tasks.length}</span></dd></div>
+        <div><dt>Done</dt><dd><Roll text={`${done}`} /> <span className="ami-fan__of">of {tasks.length}</span></dd></div>
         <div><dt>Time left</dt><dd>{tasks.length > 0 && settled === tasks.length ? "None" : left === null ? "Not known yet" : <>{formatDuration(Math.max(1000, left))}</>}</dd></div>
-        <div><dt>Cost</dt><dd>{formatCost(cost)}</dd></div>
+        <div><dt>Cost</dt><dd><Roll text={formatCost(cost)} /></dd></div>
       </dl>
       <p className="ami-sr" role="status">{tasks.length > 0 && (settled === tasks.length ? `Finished, ${failed.length} failed` : `${Math.floor(share / 10) * 10}% done`)}</p>
       <div ref={box} className="ami-fan__field">
@@ -300,13 +395,15 @@ export function FanoutGrid({
             {tasks.map((t, i) => (
               <div
                 key={t.id} id={`${id}-${t.id}`} role="option" aria-selected={picked === t.id} aria-label={`${t.label}, ${STATES[t.status].word}`}
+                className={fresh ? "ami-in" : undefined} onAnimationEnd={fresh && i === lastIn ? () => setFresh(false) : undefined}
+                style={{ "--i": wave(i) * 0.4, "--o": `${(i % 7) * -0.27}s` } as React.CSSProperties} data-landed={(landed(t) && !early.has(t.id)) || undefined}
                 data-task={t.id} data-state={t.status} data-small={size < 14 || undefined} data-off={(only !== null && only !== t.status) || undefined} data-active={(focused && i === at) || undefined}
               />
             ))}
           </div>
         )}
       </div>
-      <div className="ami-fan__detail" data-empty={!shown || undefined}>
+      <div key={picked} className="ami-fan__detail" data-picked={picked !== null || undefined} data-empty={!shown || undefined}>
         {shown ? (
           <>
             <Mark state={STATES[shown.status].mark} />
@@ -319,7 +416,7 @@ export function FanoutGrid({
       <div role="group" aria-label="Show only" className="ami-fan__key">
         {ORDER.map((s) => (
           <button key={s} type="button" aria-pressed={only === s} disabled={!count(s) && only !== s} onClick={() => setOnly(only === s ? null : s)}>
-            <i data-state={s} />{STATES[s].word} <span>{count(s)}</span>
+            <i data-state={s} />{STATES[s].word} <span><Roll text={`${count(s)}`} /></span>
           </button>
         ))}
       </div>
@@ -334,33 +431,42 @@ const css = `
 .ami-fan__sums { display: flex; flex-wrap: wrap; gap: 6px 40px; padding: 14px 16px 0; }
 .ami-fan__sums dt { color: var(--muted); font-size: 12px; }
 .ami-fan__sums dd { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.03em; }
-.ami-fan__sums dd span { color: var(--muted); font-weight: 400; }
+.ami-fan__of { color: var(--muted); font-weight: 400; }
 .ami-fan__field { padding: 14px 16px; }
 .ami-fan__field > p { color: var(--muted); }
 .ami-fan__field > div { display: grid; gap: ${GAP}px; justify-content: start; }
 .ami-fan__field > div:focus-visible { outline: none; }
-.ami-fan__field [role="option"], .ami-fan__key i { position: relative; border-radius: 3px; border: 1px solid var(--strong); cursor: pointer; }
+.ami-fan__field [role="option"], .ami-fan__key button > i { position: relative; border-radius: 3px; border: 1px solid var(--strong); cursor: pointer; }
 .ami-fan [data-state="done"]:is([role="option"], i) { border-color: transparent; background: var(--strong); }
 .ami-fan [data-state="running"]:is([role="option"], i) { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
 .ami-fan [data-state="retrying"]:is([role="option"], i) { border: 1.5px solid var(--warn); background: linear-gradient(135deg, var(--warn) 50%, var(--surface) 50%); }
 .ami-fan [data-state="failed"]:is([role="option"], i) { border-color: transparent; background: var(--bad); }
 .ami-fan [data-state="failed"]:is([role="option"]:not([data-small]), i)::before { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--surface), var(--surface)) center / 55% 1.5px no-repeat, linear-gradient(var(--surface), var(--surface)) center / 1.5px 55% no-repeat; transform: rotate(45deg); }
+.ami-fan__field [data-state="running"] { overflow: hidden; }
+.ami-fan__field [data-state="running"]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 25%, color-mix(in srgb, var(--accent) 65%, var(--surface)) 50%, transparent 75%); transform: translateX(-110%); animation: ami-fan-shine 1.9s ease-in-out var(--o) infinite; }
+.ami-fan__field [data-state="retrying"]:not(.ami-in) { animation: ami-fan-breathe 1.7s ease-in-out infinite; }
+.ami-fan__field [data-landed]:not(.ami-in) { animation: ami-fan-pop 380ms var(--ease); }
+.ami-fan__detail[data-picked] > * { animation: ami-fan-open 240ms var(--ease); transform-origin: left; }
+@keyframes ami-fan-shine { 60%, to { transform: translateX(110%); } }
+@keyframes ami-fan-breathe { 50% { opacity: 0.45; } }
+@keyframes ami-fan-pop { 0% { transform: scale(0.6); } 55% { transform: scale(1.22); } }
+@keyframes ami-fan-open { from { opacity: 0; transform: translateY(-5px) scale(0.98); } }
 .ami-fan__field [data-off] { opacity: 0.18; }
 .ami-fan__field [role="option"]:is(:hover, [aria-selected="true"], [data-active]) { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
 .ami-fan__field :focus-visible [data-active] { outline-color: var(--accent); }
 .ami-fan__detail { display: flex; align-items: center; gap: 0 10px; min-height: 44px; padding: 6px 16px; border-top: 1px solid var(--line); }
 .ami-fan__detail[data-empty] { color: var(--muted); }
 .ami-fan__detail b { flex: 0 1 auto; min-width: 60px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ami-fan__detail span:not(.ami-mark) { color: var(--muted); white-space: nowrap; }
+.ami-fan__detail > span:not(.ami-mark) { color: var(--muted); white-space: nowrap; }
 .ami-fan__detail .ami-fan__text { flex: 1; min-width: 0; color: var(--body); text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .ami-fan__detail .ami-fan__text[data-bad] { color: var(--bad); }
 .ami-fan__key { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px; border-top: 1px solid var(--line); }
 .ami-fan__key button { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
 .ami-fan__key button:is(:hover:not(:disabled), [aria-pressed="true"]) { background: var(--fill); }
 .ami-fan__key button:disabled { color: var(--muted); cursor: default; }
-.ami-fan__key button span { color: var(--muted); }
-.ami-fan__key button[aria-pressed="true"] span { color: var(--ink); }
-.ami-fan__key i { flex: none; width: 12px; height: 12px; }
+.ami-fan__key button > span { color: var(--muted); }
+.ami-fan__key button[aria-pressed="true"] > span { color: var(--ink); }
+.ami-fan__key button > i { flex: none; width: 12px; height: 12px; }
 @container (max-width: 520px) {
   .ami-fan__sums { gap: 6px 24px; }
   .ami-fan__sums dd { font-size: 16px; }

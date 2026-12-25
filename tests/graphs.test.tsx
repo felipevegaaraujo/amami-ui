@@ -138,7 +138,7 @@ describe("AgentMetroMap", () => {
   it("ends every stretch inside its station and says where agents are", () => {
     const { container } = render(<AgentMetroMap stations={stations} lines={lines} />);
     const rects = [...container.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((k) => Number(r.getAttribute(k))));
-    const paths = [...container.querySelectorAll("svg[width] path")].map((p) => p.getAttribute("d")!);
+    const paths = [...container.querySelectorAll("svg[width] path:not([data-fill])")].map((p) => p.getAttribute("d")!);
     expect([rects.length, paths.length]).toEqual([3, 3]);
     for (const d of paths) {
       const pts = d.slice(1).split("L").map((p) => p.split(" ").map(Number));

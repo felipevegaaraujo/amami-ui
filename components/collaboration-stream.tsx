@@ -59,7 +59,7 @@ export type CollaborationStreamProps = {
   className?: string;
 };
 
-/* amami:shared core mark controlled series pick panel icon */
+/* amami:shared core mark controlled series pick panel icon motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -250,6 +250,61 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 const TAGS: Partial<Record<StreamKind, string>> = { handoff: "Handoff", question: "Question" };
@@ -263,6 +318,11 @@ export function CollaborationStream({
   placeholder = "Message the agents", logos = {}, maxHeight = 520, title = "Agent chat", className,
 }: CollaborationStreamProps) {
   const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  // Messages that were there come up one after another, later ones as they arrive
+  const [early] = React.useState(() => new Map(messages.map((m, i) => [m.id, i])));
+  const [flash, setFlash] = React.useState<string | null>(null);
   const stream = React.useRef<HTMLDivElement>(null);
   const field = React.useRef<HTMLTextAreaElement>(null);
   const [picked, setPicked] = useControlled<string | null>(selected, null, onSelectedChange);
@@ -296,14 +356,15 @@ export function CollaborationStream({
     part in logos ? <span key={i} className="ami-talk__brand"><i aria-hidden="true">{logos[part]}</i>{part}</span>
     : i % 2 ? <b key={i}>{part}</b> : part);
 
-  const focus = (next?: string) => {
+  const focus = (next?: string, softly = false) => {
     if (!next) return;
     setActive(next);
     const el = document.getElementById(`${id}-${next}`);
-    el?.focus();
-    el?.scrollIntoView?.({ block: "nearest" });
+    el?.focus({ preventScroll: softly });
+    const still = !softly || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView?.({ block: "nearest", behavior: still ? "auto" : "smooth" });
   };
-  const jump = (to: string) => { if (!shown.some((m) => m.id === to)) setAgent(null); requestAnimationFrame(() => focus(to)); };
+  const jump = (to: string) => { if (!shown.some((m) => m.id === to)) setAgent(null); setFlash(null); requestAnimationFrame(() => { focus(to, true); setFlash(to); }); };
   const onMessageKey = (e: React.KeyboardEvent, i: number) => {
     if (e.key === "Escape" && picked !== null) { e.preventDefault(); setPicked(null); focus(shown[i].id); return; }
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -372,10 +433,11 @@ export function CollaborationStream({
   const answer = (m: StreamMessage) => { setAnswering(m.id); field.current?.focus(); };
 
   return (
-    <section className={cx("ami ami-panel ami-talk", className)} aria-label={task ? `${title}, ${task}` : title}>
+    <section ref={root} className={cx("ami ami-panel ami-talk", className)} aria-label={task ? `${title}, ${task}` : title}>
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-talk-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{task ?? title}</h3>
@@ -391,7 +453,7 @@ export function CollaborationStream({
         </div>
       )}
       <div
-        ref={stream} role="log" aria-label={title} aria-live={live ? "polite" : "off"} className="ami-talk__log" tabIndex={shown.length ? -1 : 0} style={{ maxHeight }}
+        ref={stream} role="log" aria-label={title} aria-live={live ? "polite" : "off"} className="ami-talk__log" data-picked={shown.some((m) => m.id === picked) || undefined} tabIndex={shown.length ? -1 : 0} style={{ maxHeight }}
         onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24; }}
       >
         {!shown.length && <p className="ami-talk__empty">{messages.length ? "Nothing from this agent yet." : "Messages show up here once the agents start."}</p>}
@@ -405,11 +467,12 @@ export function CollaborationStream({
           return (
             <article
               key={m.id} id={`${id}-${m.id}`} tabIndex={mine ? 0 : -1} aria-current={open || undefined} data-kind={m.kind} data-asks={waits(m) || undefined}
+              className="ami-in" style={{ "--i": Math.min(10, early.get(m.id) ?? 0) * 1.5 } as React.CSSProperties} data-flash={flash === m.id || undefined}
               aria-label={[label, m.at, waits(m) ? "needs you" : TAGS[m.kind], m.typing ? "writing" : m.text].filter(Boolean).join(", ")}
               onFocus={() => setActive(m.id)} onKeyDown={(e) => onMessageKey(e, i)}
               onClick={(e) => { if (!(e.target as HTMLElement).closest("button, a, .ami-talk__preview")) setPicked(open ? null : m.id); }}
             >
-              <span className="ami-talk__face" aria-hidden="true" style={{ "--dye": dye(m.from) } as React.CSSProperties}>{agents.find((a) => a.id === m.from)?.avatar ?? [...from][0]}</span>
+              <span className="ami-talk__face" data-typing={m.typing || undefined} aria-hidden="true" style={{ "--dye": dye(m.from) } as React.CSSProperties}>{agents.find((a) => a.id === m.from)?.avatar ?? [...from][0]}</span>
               <div className="ami-talk__main">
                 <p className="ami-talk__who">
                   <b>{from}</b><span>{m.kind === "spawn" ? "started" : "to"} {to}</span>
@@ -417,7 +480,7 @@ export function CollaborationStream({
                   {m.at && <time>{m.at}</time>}
                 </p>
                 {before && <button type="button" className="ami-talk__quote" tabIndex={mine ? 0 : -1} onClick={() => jump(before.id)}><span>Answers {nameOf(before.from)}: </span>{before.text}</button>}
-                {m.typing ? <p className="ami-talk__typing"><Mark state="running" />Writing</p> : <p className="ami-talk__text">{rich(m.text)}</p>}
+                {m.typing ? <p className="ami-talk__typing"><Mark state="running" /><span className="ami-shimmer">Writing</span></p> : <p className={cx("ami-talk__text", !early.has(m.id) && "ami-swap")}>{rich(m.text)}</p>}
                 {!!m.attachments?.length && (
                   <div className="ami-talk__files">
                     {m.attachments.map((a, k) => {
@@ -428,9 +491,9 @@ export function CollaborationStream({
                     })}
                   </div>
                 )}
-                {m.attachments?.map((a, k) => preview === `${m.id}/${k}` && <div key={k} className="ami-talk__preview" role="region" aria-label={a.label} tabIndex={0}>{a.preview}</div>)}
+                {m.attachments?.map((a, k) => preview === `${m.id}/${k}` && <div key={k} className="ami-talk__preview ami-pop-in" role="region" aria-label={a.label} tabIndex={0}>{a.preview}</div>)}
                 {open && m.details && (
-                  <div className="ami-talk__details">
+                  <div className="ami-talk__details ami-pop-in">
                     {!!m.details.facts?.length && <dl>{m.details.facts.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>}
                     {!!m.details.items?.length && <ul>{m.details.items.map((x, k) => <li key={k}>{x}</li>)}</ul>}
                   </div>
@@ -446,7 +509,7 @@ export function CollaborationStream({
       {onSend && (
         <form className="ami-talk__composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
           {menu && choices.length > 0 && (
-            <ul role="listbox" id={`${id}-menu`} aria-label="Agents" className="ami-pop">
+            <ul role="listbox" id={`${id}-menu`} aria-label="Agents" className="ami-pop ami-pop-in">
               {choices.map((a, i) => (
                 <li key={a.id} id={`${id}-o${i}`} role="option" aria-selected={i === option} onPointerMove={() => setOption(i)} onPointerDown={(e) => { e.preventDefault(); mention(a); }}>
                   <i style={{ background: dye(a.id) }} />{a.name}{a.model && <span>{a.model}</span>}
@@ -455,7 +518,7 @@ export function CollaborationStream({
             </ul>
           )}
           {target && (
-            <p className="ami-talk__target">
+            <p key={target.id} className="ami-talk__target ami-pop-in">
               <span>Answering {nameOf(target.from)}: {target.text}</span>
               <button type="button" className="ami-btn" data-kind="quiet" aria-label="Stop answering" onClick={() => { setAnswering(null); field.current?.focus(); }}><Icon name="x" size={14} /></button>
             </p>
@@ -490,6 +553,13 @@ const css = `
 .ami-talk article[aria-current] { background: var(--fill); }
 .ami-talk article:focus-visible { outline-offset: -2px; }
 .ami-talk__face { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--dye); border-radius: 50%; background: color-mix(in srgb, var(--dye) 12%, var(--surface)); font-size: 12px; font-weight: 500; overflow: hidden; }
+.ami-talk__face[data-typing] { animation: ami-talk-beat 1.4s ease-in-out infinite; }
+@keyframes ami-talk-beat { 50% { background: color-mix(in srgb, var(--dye) 34%, var(--surface)); } }
+.ami-talk article::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--accent) 11%, transparent); opacity: 0; pointer-events: none; }
+.ami-talk article[data-flash]::after { animation: ami-talk-flash 1.8s ease-out; }
+@keyframes ami-talk-flash { from, 35% { opacity: 1; } }
+.ami-talk__log[data-picked] article:not([aria-current]) { --ink: var(--muted); --body: var(--muted); }
+.ami-talk__log :is(p, b) { transition: color 200ms; }
 .ami-talk__face svg { display: block; max-width: 16px; max-height: 16px; }
 .ami-talk article[data-kind="spawn"] .ami-talk__face { width: 20px; height: 20px; margin: 0 4px; font-size: 11px; }
 .ami-talk__main { flex: 1; min-width: 0; }

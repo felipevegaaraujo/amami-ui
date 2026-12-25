@@ -50,12 +50,14 @@ export type AgentBranchesProps = {
   /** Times real time */
   speed?: number;
   onTime?: (seconds: number) => void;
-  /** Plays to the end once. Reduced motion keeps it still. */
+  /** Plays by itself. Reduced motion keeps it still. */
   autoPlay?: boolean;
+  /** Starts over a few seconds after the end, until someone takes the controls */
+  loop?: boolean;
   className?: string;
 };
 
-/* amami:shared core mark width series pick panel icon */
+/* amami:shared core mark width series pick panel icon motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -252,6 +254,61 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 const TOP = 34;
@@ -309,21 +366,25 @@ function layout(agents: BranchAgent[], tasks: BranchTask[]) {
 }
 
 export function AgentBranches({
-  title = "Agent run", agents, tasks, duration, startAt, contextLimit = 200_000, speed = 4, onTime, autoPlay = true, className,
+  title = "Agent run", agents, tasks, duration, startAt, contextLimit = 200_000, speed = 4, onTime, autoPlay = true, loop = true, className,
 }: AgentBranchesProps) {
   const box = React.useRef<HTMLDivElement>(null);
+  const root = React.useRef<HTMLElement>(null);
   const width = Math.max(620, useWidth(box));
+  useSeen(root);
   const { list, lead } = React.useMemo(() => layout(agents, tasks), [agents, tasks]);
   const total = Math.max(1, num(duration, 0), ...list.map((a) => a.end));
   const fork = list.filter((a) => a !== lead).sort((a, b) => a.start - b.start)[0];
   const [time, setTime] = React.useState(() => Math.min(total, num(startAt, fork ? (fork.start + fork.join) / 2 : 0)));
   const [playing, setPlaying] = React.useState(false);
+  // True once a person used the controls, or when nothing plays by itself
+  const [hands, setHands] = React.useState(true);
   const [lit, setLit] = React.useState<string | null>(null);
   const now = Math.min(time, total);
   const over = now >= total;
 
   React.useEffect(() => {
-    if (autoPlay && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) setPlaying(true);
+    if (autoPlay && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { setPlaying(true); setHands(false); }
   }, [autoPlay]);
   React.useEffect(() => {
     if (!playing) return;
@@ -336,7 +397,13 @@ export function AgentBranches({
     }, 60);
     return () => clearInterval(timer);
   }, [playing, speed, total]);
-  React.useEffect(() => { if (over) setPlaying(false); }, [over]);
+  React.useEffect(() => {
+    if (!over) return;
+    setPlaying(false);
+    if (!loop || hands) return;
+    const again = setTimeout(() => { setTime(0); setPlaying(true); }, 3500);
+    return () => clearTimeout(again);
+  }, [over, loop, hands]);
   const told = React.useRef(onTime);
   React.useEffect(() => { told.current = onTime; });
   React.useEffect(() => { told.current?.(now); }, [now]);
@@ -394,10 +461,11 @@ export function AgentBranches({
   };
 
   return (
-    <section className={cx("ami ami-panel ami-branch", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-panel ami-branch", className)} aria-label={title}>
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-branch-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
@@ -406,10 +474,10 @@ export function AgentBranches({
           <div className="ami-head__end ami-branch__play">
             <input
               type="range" min={0} max={total} step={0.1} value={now} aria-label="Time in the run" aria-valuetext={`${clock(now)} of ${clock(total)}`}
-              onChange={(e) => { setPlaying(false); setTime(Number(e.target.value)); }}
+              onChange={(e) => { setHands(true); setPlaying(false); setTime(Number(e.target.value)); }}
             />
             <span className="ami-branch__time">{clock(now)} / {clock(total)}</span>
-            <button type="button" className="ami-btn" onClick={() => { if (over) setTime(0); setPlaying(!playing); }}>
+            <button type="button" className="ami-btn" onClick={() => { setHands(true); if (over) setTime(0); setPlaying(!playing); }}>
               <Icon name={playing ? "pause" : over ? "retry" : "play"} size={14} />{playing ? "Pause" : over ? "Replay" : "Play"}
             </button>
           </div>
@@ -417,17 +485,24 @@ export function AgentBranches({
       </header>
       {!lead && <p className="ami-branch__empty">The run shows up here once an agent starts.</p>}
       <div ref={box} className="ami-branch__scroll" role="region" aria-label={`${title}, agents over time`} tabIndex={0} hidden={!lead}>
-        <div style={{ width, height }} data-lit={lit ? "" : undefined}>
+        <div className="ami-wipe" style={{ width, height }} data-lit={lit ? "" : undefined}>
           <svg width={width} height={height} aria-hidden="true">
             {[...list].sort((a, b) => b.lane - a.lane).map((a) => (
               <g key={a.id} data-on={lit === a.id || undefined}>
                 {line(a)}
-                {a.up && ([[a.start, 1], [a.join, -1]] as const).map(([at, way]) => (
-                  <path
-                    key={way} data-past={now >= at ? "" : undefined} style={now >= at ? { stroke: a.dye } : undefined}
-                    d={`M${x(at)} ${y(a.up!.lane)}V${y(a.lane) - BEND}Q${x(at)} ${y(a.lane)} ${x(at) + BEND * way} ${y(a.lane)}`}
-                  />
-                ))}
+                {a.up && (["fork", "join"] as const).map((way) => {
+                  const at = way === "fork" ? a.start : a.join;
+                  const [px, top, low] = [x(at), y(a.up!.lane), y(a.lane)];
+                  // Both run forward in time: down into the lane, and back up out of it
+                  const d = way === "fork" ? `M${px} ${top}V${low - BEND}Q${px} ${low} ${px + BEND} ${low}` : `M${px - BEND} ${low}Q${px} ${low} ${px} ${low - BEND}V${top}`;
+                  return (
+                    <React.Fragment key={way}>
+                      <path d={d} />
+                      {now >= at && <path data-past="" className="ami-draw" pathLength={1} style={{ stroke: a.dye }} d={d} />}
+                      {now >= at && <path data-spark="" pathLength={1} style={{ stroke: a.dye }} d={way === "fork" ? `${d}h44` : `M${px - BEND - 44} ${low}h44${d.slice(d.indexOf("Q"))}`} />}
+                    </React.Fragment>
+                  );
+                })}
               </g>
             ))}
             {!over && <path className="ami-branch__now" d={`M${x(now)} 0V${height}`} />}
@@ -447,7 +522,7 @@ export function AgentBranches({
                       data-state={now < t.start ? "next" : now < t.end ? "live" : "past"}
                       style={{ left: x(t.start), top: y(a.lane) - 12, width: w, "--dye": a.dye, "--at": `${Math.min(100, Math.max(0, ((now - t.start) / Math.max(0.001, t.end - t.start)) * 100))}%` } as React.CSSProperties}
                     >
-                      {w > 34 && <span>{t.label}</span>}
+                      {w > 34 && <span className={playing && t.start <= now && now < t.end ? "ami-shimmer" : undefined}>{t.label}</span>}
                     </span>
                   );
                 })}
@@ -475,7 +550,7 @@ export function AgentBranches({
                   <td className="ami-branch__doing">{tasksOf(a).map((t) => (t.tool ? `${t.label}, ${t.tool}` : t.label)).join(", ")}</td>
                   <td data-over={share > 1 || undefined}>
                     <span className="ami-branch__ctx">
-                      <span className="ami-branch__bar" aria-hidden="true"><i style={{ width: `${Math.min(1, share) * 100}%`, background: a.dye }} /></span>
+                      <span className="ami-branch__bar" aria-hidden="true"><i className="ami-grow-x" style={{ width: `${Math.min(1, share) * 100}%`, background: a.dye }} /></span>
                       <span>{count(used)}<span className="ami-sr"> of {count(contextLimit)} tokens</span>{share > 1 && " over"}</span>
                     </span>
                   </td>
@@ -501,6 +576,10 @@ const css = `
 .ami-branch__scroll svg { display: block; }
 .ami-branch__scroll path { fill: none; stroke: var(--line); stroke-width: 1.5; }
 .ami-branch__scroll path[data-past] { stroke-width: 2; }
+.ami-branch__scroll path.ami-draw { animation-duration: 520ms; }
+.ami-branch__scroll path[data-spark] { stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 0.12 1.6; stroke-dashoffset: 0.2; animation: ami-branch-spark 760ms ease-in-out; }
+[data-unseen] .ami-branch__scroll path[data-spark] { animation-play-state: paused; }
+@keyframes ami-branch-spark { from { stroke-dashoffset: 0.12; } to { stroke-dashoffset: -1.05; } }
 .ami-branch__scroll path[data-idle] { stroke-dasharray: 2 5; stroke-linecap: round; }
 .ami-branch__scroll path:not([data-past])[data-idle] { stroke: var(--strong); }
 .ami-branch__scroll .ami-branch__now { stroke: var(--accent); stroke-width: 1; }

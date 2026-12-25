@@ -50,7 +50,7 @@ export type AgentMetroMapProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration width series pick panel */
+/* amami:shared core mark duration width series pick panel motion seen tween morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -232,6 +232,108 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const LANE = 6;
@@ -290,13 +392,24 @@ function layout(stations: MetroStation[], lines: MetroLine[], width: number) {
 }
 
 /** Straight, a 45° bend halfway, straight again. */
-function stretch(a: Stop, b: Stop, off: number, wide: boolean) {
+function stretch(a: Stop, b: Stop, off: number, wide: boolean): [number, number][] {
   const [m1, c1, m2, c2] = wide ? [a.x, a.y + off, b.x, b.y + off] : [a.y, a.x + off, b.y, b.x + off];
   const way = Math.sign(m2 - m1) || 1;
   const bend = Math.min(Math.abs(c2 - c1), Math.max(0, Math.abs(m2 - m1) - (wide ? 56 : 22))) * way;
   const start = m1 + (m2 - m1 - bend) / 2;
-  const at = (m: number, c: number) => (wide ? `${m} ${c}` : `${c} ${m}`);
-  return `M${at(m1, c1)}${c1 === c2 ? "" : `L${at(start, c1)}L${at(start + bend, c2)}`}L${at(m2, c2)}`;
+  const at = (m: number, c: number): [number, number] => (wide ? [m, c] : [c, m]);
+  return [at(m1, c1), ...(c1 === c2 ? [] : [at(start, c1), at(start + bend, c2)]), at(m2, c2)];
+}
+const draw = (pts: [number, number][]) => `M${pts.map((p) => p.join(" ")).join("L")}`;
+
+/** The point `t` (0 to 1) along a bent stretch. */
+function along(pts: [number, number][], t: number) {
+  const legs = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+  let left = t * legs.reduce((a, b) => a + b, 0);
+  let i = 0;
+  while (i < legs.length - 1 && left > legs[i]) left -= legs[i++];
+  const k = legs[i] ? left / legs[i] : 0;
+  return [0, 1].map((n) => pts[i][n] + (pts[i + 1][n] - pts[i][n]) * k);
 }
 
 export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, title = "Agent map", className }: AgentMetroMapProps) {
@@ -305,6 +418,12 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
   const approve = React.useRef<HTMLButtonElement>(null);
   const width = useWidth(box) || 760;
   const { stops, routes, wide, height, names } = layout(stations, lines, width);
+  const root = React.useRef<HTMLElement>(null);
+  const more = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useMorph(more);
+  // Trains ride to their station; the line fills in behind them
+  const reached = useTween(routes.map((l) => Math.max(0, l.here)), 1200);
   const [open, setOpen] = React.useState<{ kind: "s" | "l"; id: string } | null>(null);
   const [lit, setLit] = React.useState<{ kind: "s" | "l"; id: string } | null>(null);
   const stop = open?.kind === "s" ? stops.find((s) => s.id === open.id) : undefined;
@@ -337,12 +456,13 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
 
   return (
     <section
-      className={cx("ami ami-panel ami-metro", className)} aria-label={title}
+      ref={root} className={cx("ami ami-panel ami-metro", className)} aria-label={title}
       onKeyDown={(e) => { if (e.key === "Escape" && open) { e.preventDefault(); pick(null); } }}
     >
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-metro-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
@@ -353,24 +473,49 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
       <div ref={box} className="ami-metro__map" data-wide={wide || undefined} style={{ height: stops.length ? height : undefined }}>
         {!stops.length ? <p className="ami-metro__empty">The map appears once the run has steps.</p> : (
           <svg width={width} height={height} aria-hidden="true">
-            {routes.map((l) => (
-              <g key={l.id} style={{ "--dye": l.dye } as React.CSSProperties} data-off={!shows(l) || undefined}>
-                {l.stops.slice(1).map((s, i) => <path key={i} d={stretch(l.stops[i], s, l.off, wide)} data-ahead={i >= l.here || undefined} />)}
+            {routes.map((l, n) => (
+              <g key={l.id} className="ami-in" style={{ "--dye": l.dye, "--i": n * 3 } as React.CSSProperties}>
+                <g data-off={!shows(l) || undefined}>
+                  {l.stops.slice(1).map((s, i) => {
+                    const d = draw(stretch(l.stops[i], s, l.off, wide));
+                    const part = reached[n] - i;
+                    return (
+                      <React.Fragment key={i}>
+                        <path className="ami-draw" pathLength={1} d={d} data-ahead={part < 1 || undefined} style={{ "--i": n * 3 + i * 3 } as React.CSSProperties} />
+                        {part > 0 && part < 1 && <><path data-fill="ahead" pathLength={1} d={d} strokeDasharray={`0 ${part} 0.16 2`} /><path data-fill="" pathLength={1} d={d} strokeDasharray={`${part} 2`} /></>}
+                      </React.Fragment>
+                    );
+                  })}
+                </g>
               </g>
             ))}
-            {stops.map((s) => {
+            {stops.map((s, i) => {
               const span = s.to - s.from + 16;
               const mid = (s.from + s.to) / 2;
-              return <rect key={s.id} data-state={stateOf(s).state} rx={8} {...(wide ? { x: s.x - 8, y: s.y + mid - span / 2, width: 16, height: span } : { x: s.x + mid - span / 2, y: s.y - 8, width: span, height: 16 })} />;
+              return (
+                <g key={s.id} className="ami-in" style={{ "--i": 8 + i } as React.CSSProperties}>
+                  <rect data-state={stateOf(s).state} rx={8} {...(wide ? { x: s.x - 8, y: s.y + mid - span / 2, width: 16, height: span } : { x: s.x + mid - span / 2, y: s.y - 8, width: span, height: 16 })} />
+                </g>
+              );
             })}
-            {routes.filter((l) => l.here >= 0).map((l) => {
-              const s = l.stops[l.here];
-              return <circle key={l.id} r={3.5} style={{ fill: l.dye, transform: `translate(${wide ? s.x : s.x + l.off}px, ${wide ? s.y + l.off : s.y}px)` }} data-off={!shows(l) || undefined} />;
+            {routes.map((l, n) => {
+              if (l.here < 0) return null;
+              const i = Math.min(Math.floor(reached[n]), l.stops.length - 2);
+              const s = l.stops[0];
+              const [x, y] = i >= 0 ? along(stretch(l.stops[i], l.stops[i + 1], l.off, wide), reached[n] - i) : wide ? [s.x, s.y + l.off] : [s.x + l.off, s.y];
+              return (
+                <g key={l.id} className="ami-in" style={{ "--i": 10 + stops.length } as React.CSSProperties}>
+                  <g transform={`translate(${x} ${y})`} data-off={!shows(l) || undefined} style={{ fill: l.dye }}>
+                    {l.status !== "done" && <circle r={3.5} data-beat="" />}
+                    <circle r={3.5} />
+                  </g>
+                </g>
+              );
             })}
           </svg>
         )}
         <ol aria-label="Stations">
-          {stops.map((s) => {
+          {stops.map((s, i) => {
             const { state, word } = stateOf(s);
             const on = through(s);
             const half = Math.max(-s.from, s.to) + 8;
@@ -378,9 +523,9 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
               : { left: s.x - s.room / 2, width: s.room, ...(s.side === "below" ? { top: s.y - half - 4, paddingTop: half * 2 + 6 } : { bottom: height - s.y - half - 4, paddingBottom: half * 2 + 6 }) };
             return (
               <li key={s.id}>
-                <button type="button" {...toggle("s", s.id)} style={place} title={s.label}>
+                <button type="button" {...toggle("s", s.id)} className="ami-in" style={{ ...place, "--i": 8 + i } as React.CSSProperties} title={s.label}>
                   <span className="ami-metro__label" data-state={state}>{s.label}</span>
-                  {(state === "waiting" || state === "failed") && <span className="ami-metro__word" data-state={state}>{word}</span>}
+                  {(state === "waiting" || state === "failed") && <span className="ami-metro__word ami-swap" data-state={state}>{word}</span>}
                   <span className="ami-sr">
                     {state === "waiting" || state === "failed" ? "" : `, ${word}`}{on.length > 1 ? ", interchange" : ""}{on.length ? `, ${on.map((l) => l.name).join(" and ")}` : ""}
                   </span>
@@ -398,15 +543,16 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
                 <i style={{ background: l.dye }} />
                 {l.logo && <span className="ami-metro__logo" aria-hidden="true">{l.logo}</span>}
                 <b>{l.name}</b>
-                <span title={whereabouts(l)}>{whereabouts(l)}</span>
+                <span key={whereabouts(l)} className="ami-swap" title={whereabouts(l)}>{whereabouts(l)}</span>
                 <span className="ami-sr">, {Math.max(0, l.here + 1)} of {l.stops.length} stations{l.model && `, ${l.model}`}</span>
               </button>
             </li>
           ))}
         </ul>
       )}
+      <div ref={more}>
       {(stop || line) && (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-metro__detail">
+        <div key={open!.kind + open!.id} role="region" aria-labelledby={`${id}-open`} className="ami-metro__detail">
           <div>
             <h4 id={`${id}-open`}>{stop ? stop.label : line!.name}</h4>
             <span>{stop ? stateOf(stop).word : [line!.model, `${Math.max(0, line!.here + 1)} of ${line!.stops.length} stations`].filter(Boolean).join(", ")}</span>
@@ -433,6 +579,7 @@ export function AgentMetroMap({ stations, lines, onApprove, onReject, onSelect, 
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }
@@ -443,11 +590,16 @@ const css = `
 .ami-metro__map > svg { position: absolute; inset: 0; }
 .ami-metro__map path { fill: none; stroke: var(--dye); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
 .ami-metro__map path[data-ahead] { stroke: color-mix(in srgb, var(--dye) 32%, var(--surface)); }
-.ami-metro__map :is(g, circle) { transition: opacity 160ms, transform 320ms var(--ease); }
+.ami-metro__map path[data-fill] { stroke-linecap: butt; }
+.ami-metro__map path[data-fill="ahead"] { stroke: color-mix(in srgb, var(--dye) 66%, var(--surface)); }
+.ami-metro__map g { transition: opacity 160ms; }
+.ami-metro__map circle[data-beat] { transform-box: fill-box; transform-origin: center; opacity: 0; animation: ami-metro-beat 2s ease-out infinite; }
+@keyframes ami-metro-beat { from { opacity: 0.55; } to { opacity: 0; transform: scale(3.4); } }
+@keyframes ami-metro-breathe { 50% { stroke-opacity: 0.3; } }
 .ami-metro__map [data-off] { opacity: 0.2; }
-.ami-metro__map rect { fill: var(--surface); stroke: var(--ink); stroke-width: 2; }
+.ami-metro__map rect { fill: var(--surface); stroke: var(--ink); stroke-width: 2; transition: stroke 300ms; }
 .ami-metro__map rect[data-state="ahead"] { stroke: var(--strong); }
-.ami-metro__map rect[data-state="waiting"] { stroke: var(--warn); }
+.ami-metro__map rect[data-state="waiting"] { stroke: var(--warn); animation: ami-metro-breathe 2.4s ease-in-out infinite; }
 .ami-metro__map rect[data-state="failed"] { stroke: var(--bad); }
 .ami-metro__map button { position: absolute; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 0 12px 0 0; border: 0; border-radius: 8px; background: none; line-height: 1.3; text-align: left; cursor: pointer; }
 .ami-metro__map:not([data-wide]) button:focus-visible { outline-offset: -3px; }
@@ -466,6 +618,7 @@ const css = `
 .ami-metro__legend button > span:not(.ami-sr, .ami-metro__logo) { min-width: 0; color: var(--body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-metro__logo { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; }
 .ami-metro__logo svg { display: block; max-width: 100%; max-height: 100%; }
+.ami-metro__detail > * { animation: ami-swap 260ms var(--ease); }
 .ami-metro__detail { padding: 10px 10px 14px 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-metro__detail > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
 .ami-metro__detail h4 { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

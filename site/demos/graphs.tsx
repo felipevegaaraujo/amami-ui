@@ -30,12 +30,12 @@ const branchTasks: BranchTask[] = [
 const Branches = () => <AgentBranches title="Q4 market report" agents={branchAgents} tasks={branchTasks} startAt={21} speed={2} />;
 
 function Transit() {
-  const [progress, setProgress] = useState(0.62);
+  const [progress, setProgress] = useState(0.46);
   const [paused, setPaused] = useState(false);
   const done = progress >= 1;
   useEffect(() => {
     if (paused || done) return;
-    const t = setInterval(() => setProgress((p) => Math.min(1, p + 0.004)), 1000);
+    const t = setInterval(() => setProgress((p) => Math.min(1, p + 0.012 + Math.random() * 0.016)), 1400);
     return () => clearInterval(t);
   }, [paused, done]);
   return (
@@ -63,10 +63,10 @@ const graphNodes: GraphNode[] = [
 const graphBeats: [string, string, string, number, boolean?][] = [
   ["triage", "tickets", "next 5 tickets", 640], ["triage", "docs", "Answer the seat question", 2100], ["docs", "help", "seats and billing", 480],
   ["billing", "payments", "order 8841", 910], ["triage", "logs", "Why did checkout fail?", 1800], ["logs", "search", "checkout 500", 3000, true],
-  ["docs", "help", "invite a teammate", 520], ["docs", "mail", "reply to ticket 2207", 700],
+  ["triage", "you", "3 tickets need a look", 900], ["docs", "help", "invite a teammate", 520], ["docs", "mail", "reply to ticket 2207", 700],
 ];
 function Graph() {
-  const [calls, setCalls] = useState<GraphCall[]>(() => graphBeats.map(([from, to, label, ms, bad], i) => ({ id: `s${i}`, from, to, label, ms, at: Date.now() - (graphBeats.length - i) * 4500, status: bad ? "error" : i === 7 ? "pending" : "ok" })));
+  const [calls, setCalls] = useState<GraphCall[]>(() => graphBeats.map(([from, to, label, ms, bad], i) => ({ id: `s${i}`, from, to, label, ms, at: Date.now() - (graphBeats.length - i) * 4500, status: bad ? "error" : i === 8 ? "pending" : "ok" })));
   useEffect(() => {
     let n = 0;
     const timer = setInterval(() => {
@@ -76,7 +76,13 @@ function Graph() {
     }, 3500);
     return () => clearInterval(timer);
   }, []);
-  return <AgentGraph title="Support desk" nodes={graphNodes} calls={calls} edges={[["you", "triage"], ["triage", "billing"], ["billing", "mail"]]} />;
+  // Now and then an agent picks up one more tool, and lets it go again
+  const [extra, setExtra] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => setExtra((on) => !on), 9000);
+    return () => clearInterval(timer);
+  }, []);
+  return <AgentGraph title="Support desk" nodes={extra ? [...graphNodes, { id: "crm", kind: "tool", name: "Customer records", short: "Records" }] : graphNodes} calls={calls} edges={[["you", "triage"], ["triage", "billing"], ["billing", "mail"], ["billing", "crm"]]} />;
 }
 
 const overlaps: OverlapConflict[] = [
@@ -85,15 +91,24 @@ const overlaps: OverlapConflict[] = [
   { id: "work", label: "Same work", severity: "medium", title: "Two agents write the welcome checklist", sides: [{ personId: "jonas", agentName: "Copy agent" }, { personId: "lena", agentName: "Mailer" }] },
   { id: "words", label: "Out of sync", severity: "low", title: "“Workspace” in the app, “team” in the help centre", sides: [{ personId: "jonas", agentName: "Copy agent" }, { personId: "omar", agentName: "Docs bot" }] },
 ];
-const Overlaps = () => (
-  <AgentOverlapMap
-    people={[
-      { id: "priya", name: "Priya Nair", note: "Pricing page and plan limits" }, { id: "lena", name: "Lena Vogel", note: "Billing emails" },
-      { id: "jonas", name: "Jonas Weber", note: "Onboarding flow" }, { id: "omar", name: "Omar Aziz", note: "Help centre" }, { id: "mei", name: "Mei Tanaka", note: "Mobile app" },
-    ]}
-    conflicts={overlaps} harnesses={{ cc: { name: "Claude Code" } }}
-  />
-);
+const laterOverlap: OverlapConflict = { id: "tone", label: "Same files", severity: "medium", title: "Both rewrite the trial reminder", sides: [{ personId: "lena", agentName: "Mailer" }, { personId: "omar", agentName: "Docs bot" }] };
+function Overlaps() {
+  // One conflict is settled while another one turns up
+  const [later, setLater] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => setLater((on) => !on), 6000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <AgentOverlapMap
+      people={[
+        { id: "priya", name: "Priya Nair", note: "Pricing page and plan limits" }, { id: "lena", name: "Lena Vogel", note: "Billing emails" },
+        { id: "jonas", name: "Jonas Weber", note: "Onboarding flow" }, { id: "omar", name: "Omar Aziz", note: "Help centre" }, { id: "mei", name: "Mei Tanaka", note: "Mobile app" },
+      ]}
+      conflicts={later ? [...overlaps.filter((c) => c.id !== "work"), laterOverlap] : overlaps} harnesses={{ cc: { name: "Claude Code" } }}
+    />
+  );
+}
 
 const metroStations: MetroStation[] = [
   { id: "brief", label: "Brief", col: 0, row: 1, detail: "Scope agreed with the mobile team" },
@@ -104,14 +119,27 @@ const metroStations: MetroStation[] = [
   { id: "review", label: "Review", col: 4, row: 1, detail: "The fix and the notes are read together" },
   { id: "store", label: "App store", col: 5, row: 1, detail: "Submits build 2.4.1 for review" },
 ];
+// Where each agent is at every beat; the review waits for a person before the last one
+const metroBeats: [string, string, string][] = [
+  ["brief", "", ""], ["split", "", ""], ["split", "split", "split"], ["split", "code", "split"], ["split", "code", "notes"], ["split", "tests", "notes"], ["review", "review", "review"],
+];
 function Metro() {
+  const [beat, setBeat] = useState(3);
   const [sent, setSent] = useState(false);
+  const last = beat === metroBeats.length - 1;
+  useEffect(() => {
+    if (last && !sent) return;
+    const timer = setTimeout(() => { setBeat(last ? 0 : beat + 1); setSent(false); }, last ? 7000 : 2800);
+    return () => clearTimeout(timer);
+  }, [beat, last, sent]);
+  const [plan, code, write] = metroBeats[beat];
+  const status = (at: string) => (!at ? "idle" : at === "review" ? "done" : "running") as MetroLine["status"];
   const lines: MetroLine[] = [
-    { id: "planner", name: "Planner", model: "Opus 5.6", stations: ["brief", "split", "review", "store"], at: sent ? "store" : "review", status: sent ? "done" : "running" },
-    { id: "coder", name: "Coder", model: "Sonnet 5.6", stations: ["split", "code", "tests", "review"], status: "done" },
-    { id: "writer", name: "Writer", model: "Haiku 5.5", stations: ["split", "notes", "review"], at: "notes", status: sent ? "done" : "running" },
+    { id: "planner", name: "Planner", model: "Opus 5.6", stations: ["brief", "split", "review", "store"], at: sent ? "store" : plan, status: sent ? "done" : "running" },
+    { id: "coder", name: "Coder", model: "Sonnet 5.6", stations: ["split", "code", "tests", "review"], at: code, status: status(code) },
+    { id: "writer", name: "Writer", model: "Haiku 5.5", stations: ["split", "notes", "review"], at: write, status: status(write) },
   ];
-  return <AgentMetroMap title="Ship 2.4.1" lines={lines} stations={metroStations.map((s) => (s.id === "review" && !sent ? { ...s, status: "waiting" } : s))} onApprove={() => setSent(true)} onReject={() => {}} />;
+  return <AgentMetroMap title="Ship 2.4.1" lines={lines} stations={metroStations.map((s) => (s.id === "review" && last && !sent ? { ...s, status: "waiting" } : s))} onApprove={() => setSent(true)} onReject={() => setBeat(3)} />;
 }
 
 const machineStates: MachineState[] = [
@@ -122,10 +150,14 @@ const machineStates: MachineState[] = [
   { id: "done", label: "Done", kind: "final", col: 3, row: 1 },
 ];
 function Machine() {
-  const [at, setAt] = useState("ask");
+  const [at, setAt] = useState("plan");
   const [counts, setCounts] = useState<Record<string, number>>({ plan: 2, retry: 1, more: 1, over: 1 });
   const go = (key: string, to: string) => { setCounts((c) => ({ ...c, [key]: (c[key] ?? 0) + 1 })); setAt(to); };
   useEffect(() => {
+    if (at === "done") {
+      const t = setTimeout(() => setAt("plan"), 6000);
+      return () => clearTimeout(t);
+    }
     const next = ({ book: ["booked", "done"], plan: ["plan", "tool"], tool: ["over", "ask"] } as Record<string, [string, string]>)[at];
     if (!next) return;
     const t = setTimeout(() => go(...next), 2600);
@@ -150,8 +182,20 @@ const orgNodes: OrgNode[] = [
   { id: "chaser", kind: "agent", name: "Invoice chaser", model: "Haiku 5.5", status: "idle", parent: "sora" },
   { id: "stock", kind: "agent", name: "Stock watcher", model: "Sonnet 5.6", status: "working", parent: "abel", task: "Checking 340 items against orders" },
 ];
+const orgAsks: OrgEscalation[] = [
+  { id: "refund", from: "refunds", label: "Refund €480, above its €250 limit" },
+  { id: "stock", from: "stock", label: "Reorder 200 boxes, the supplier changed its price" },
+  { id: "books", from: "books", label: "Two November receipts are missing" },
+];
 function Org() {
-  const [asks, setAsks] = useState<OrgEscalation[]>([{ id: "e1", from: "refunds", label: "Refund €480, above its €250 limit" }]);
+  const [asks, setAsks] = useState<OrgEscalation[]>([]);
+  const [next, setNext] = useState(0);
+  useEffect(() => {
+    // A new request every few seconds, never more than two open
+    if (asks.length > 1) return;
+    const timer = setTimeout(() => { setAsks((all) => [...all, { ...orgAsks[next % orgAsks.length], id: `e${next}` }]); setNext(next + 1); }, next ? 6000 : 2200);
+    return () => clearTimeout(timer);
+  }, [asks, next]);
   return <AgentOrgChart title="Operations team" nodes={orgNodes} escalations={asks} onApprove={(e) => setAsks((all) => all.filter((x) => x.id !== e.id))} />;
 }
 
@@ -172,7 +216,15 @@ const seqMessages: SeqMessage[] = [
   { id: "m10", from: "ci", to: "lead", label: "42 passed", kind: "reply", replyTo: "m9", at: 58_000, frame: "Retry" },
   { id: "m11", from: "lead", to: "you", label: "Ready to merge?", status: "waiting", at: 61_000 },
 ];
-const Sequence = () => <AgentSequence title="Fix the cart crash" participants={seqPeople} messages={seqMessages} />;
+function Sequence() {
+  const [shown, setShown] = useState(6);
+  const over = shown === seqMessages.length;
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(over ? 3 : shown + 1), over ? 9000 : 2400);
+    return () => clearTimeout(timer);
+  }, [shown, over]);
+  return <AgentSequence title="Fix the cart crash" participants={seqPeople} messages={seqMessages.slice(0, shown)} />;
+}
 
 const netPlaces: PetriPlace[] = [
   { id: "script", label: "Script", col: 0, row: 0, tokens: 1 }, { id: "footage", label: "Footage", col: 0, row: 1, tokens: 1 },
@@ -185,7 +237,7 @@ const netSteps: PetriTransition[] = [
   { id: "mix", label: "Mix and grade", col: 3, row: 0.5, inputs: ["voice", "cut"], outputs: ["film"], agent: { id: "m", name: "Mix agent" } },
   { id: "publish", label: "Publish", col: 5, row: 0.5, inputs: ["film"], outputs: ["live"], person: { name: "Mara Lind" } },
 ];
-const Petri = () => <PetriNet name="Product video" places={netPlaces} transitions={netSteps} run={[["speak", "edit"], "mix", "publish"]} pace={1200} />;
+const Petri = () => <PetriNet name="Product video" places={netPlaces} transitions={netSteps} run={[["speak", "edit"], "mix", "publish"]} pace={1200} loop />;
 
 const pages = ["pricing", "about", "careers", "docs/start", "docs/api", "blog/launch", "legal/terms", "help/login"];
 const langs = ["de", "fr", "es", "pt", "it", "nl", "pl", "sv", "da", "ja", "ko", "tr", "cs", "fi", "el", "uk", "ro", "hu", "id", "vi", "th", "hi", "ar", "he"];
@@ -229,8 +281,33 @@ const netCalls: NetworkCall[] = [
   { id: "c8", agent: "planner", kind: "llm", name: "claude-opus-5-6", detail: "write the fix", status: "running", start: 25_600, phases: { queued: 120, waiting: 1800 }, tokensIn: 22_400 },
   { id: "c9", agent: "tester", kind: "tool", name: "shell.run", detail: "npm test billing", status: "queued", start: 29_000 },
 ];
-const netStart = Date.now() - 32_000;
-const Calls = () => <ToolCallsNetwork title="Rounding audit" calls={netCalls} startedAt={netStart} agents={[{ id: "planner", name: "Planner" }, { id: "reader", name: "Code reader" }, { id: "tester", name: "Tester" }]} />;
+const netNext: Omit<NetworkCall, "id" | "start" | "status">[] = [
+  { agent: "tester", kind: "tool", name: "shell.run", detail: "npm test billing", bytes: 20_100, request: { cmd: "npm test billing" }, response: "48 tests passed" },
+  { agent: "reader", kind: "tool", name: "repo.read_file", detail: "billing/credit.ts", bytes: 6900, request: { path: "billing/credit.ts" } },
+  { agent: "reader", kind: "llm", name: "claude-sonnet-5-6", detail: "check credit notes", phases: { queued: 100, waiting: 900 }, tokensIn: 9100, tokensOut: 640 },
+  { agent: "tester", kind: "tool", name: "ledger.query", detail: "october totals", bytes: 910, request: { month: "2026-10" } },
+  { agent: "planner", kind: "llm", name: "claude-opus-5-6", detail: "sum up the audit", phases: { queued: 120, waiting: 1100 }, tokensIn: 26_800, tokensOut: 720 },
+];
+function Calls() {
+  const [start] = useState(() => Date.now() - 32_000);
+  const [calls, setCalls] = useState(netCalls);
+  useEffect(() => {
+    // The running call ends, the queued one starts and another one queues up; after a while the run is over
+    let n = 0;
+    const timer = setInterval(() => {
+      const now = Date.now() - start;
+      const more = netNext[n];
+      n++;
+      setCalls((all) => [
+        ...all.map((c): NetworkCall => (c.status === "running" ? { ...c, ...netNext[Number(c.id.slice(1)) - 1 - (c.id[0] === "n" ? 0 : 99)], status: "done", end: now, ...(c.id === "c8" && { tokensOut: 1380 }) } : c.status === "queued" ? { ...c, status: "running", start: now } : c)),
+        ...(more ? [{ ...more, bytes: undefined, tokensOut: undefined, response: undefined, id: `n${n}`, status: "queued" as const, start: now + 100 }] : []),
+      ]);
+      if (n > netNext.length + 1) clearInterval(timer);
+    }, 3200);
+    return () => clearInterval(timer);
+  }, [start]);
+  return <ToolCallsNetwork title="Rounding audit" calls={calls} startedAt={start} agents={[{ id: "planner", name: "Planner" }, { id: "reader", name: "Code reader" }, { id: "tester", name: "Tester" }]} />;
+}
 
 const talk: StreamMessage[] = [
   { id: "m1", from: "you", to: "host", kind: "ask", text: "Plan the team offsite in Porto for 18 people, second week of May.", at: "9:02" },
@@ -240,13 +317,30 @@ const talk: StreamMessage[] = [
   { id: "m5", from: "travel", to: "host", kind: "handoff", text: "Flights are listed for 15 people. Three can take the train from Lisbon, so I leave those to you.", at: "9:09" },
   { id: "m6", from: "host", to: "you", kind: "question", text: "Casa do Rio needs a €600 deposit by tonight. Shall I hold it?", at: "9:10", replyTo: "m1" },
 ];
+const talkNext: StreamMessage[] = [
+  { id: "n1", from: "travel", to: "host", kind: "share", text: "Checked the trains. The 9:39 from Lisbon has seats left for all three.", replyTo: "m5" },
+  { id: "n2", from: "venue", to: "host", kind: "share", text: "Casa do Rio sent photos of the terrace. It seats 20.", replyTo: "m4" },
+  { id: "n3", from: "host", to: "all", kind: "ask", text: "Good. Hold everything until the deposit is settled." },
+];
 function Stream() {
   const [messages, setMessages] = useState(talk);
   const last = messages[messages.length - 1];
+  const [beat, setBeat] = useState(0);
+  useEffect(() => {
+    // Each of the next messages is being written for a moment, then it is there
+    const next = talkNext[beat >> 1];
+    // Whoever answers you goes first
+    if (!next || last.from === "you" || (last.typing && last.to === "you")) return;
+    const timer = setTimeout(() => {
+      setMessages((all) => (beat % 2 ? all.map((m) => (m.id === next.id ? next : m)) : [...all, { ...next, text: "", typing: true }]));
+      setBeat(beat + 1);
+    }, beat % 2 ? 2200 : 3000);
+    return () => clearTimeout(timer);
+  }, [beat, last]);
   useEffect(() => {
     if (last.from !== "you") {
-      if (!last.typing) return;
-      const t = setTimeout(() => setMessages((all) => all.map((m) => (m.typing ? { ...m, typing: false, text: "Noted. I will pass it on and report back here." } : m))), 1800);
+      if (!last.typing || last.to !== "you") return;
+      const t = setTimeout(() => setMessages((all) => all.map((m) => (m.typing && m.id === last.id ? { ...m, typing: false, text: "Noted. I will pass it on and report back here." } : m))), 1800);
       return () => clearTimeout(t);
     }
     const t = setTimeout(() => setMessages((all) => [...all, { id: `a${all.length}`, from: last.to === "all" ? "host" : last.to, to: "you", kind: "reply", text: "", typing: true, replyTo: last.id }]), 700);

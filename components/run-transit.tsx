@@ -30,7 +30,7 @@ export type RunTransitProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration panel */
+/* amami:shared core mark duration panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -183,6 +183,90 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const WORDS: Record<TransitStatus, string> = { running: "Running", paused: "Paused", done: "Done", failed: "Failed" };
@@ -192,6 +276,8 @@ export function RunTransit({
   from, to, progress, eta, took, status = "running", agent, title = "Run transit", icon,
   actionLabel = "Open", onAction, className,
 }: RunTransitProps) {
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   const known = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
   const share = status === "done" ? 1 : known;
   // 99.6% is not there yet
@@ -213,9 +299,10 @@ export function RunTransit({
   );
 
   return (
-    <section className={cx("ami ami-panel ami-transit", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-panel ami-transit", className)} aria-label={title}>
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-transit-1" precedence="ami">{css}</style>
       <header className="ami-head">
         {icon && <span className="ami-transit__icon" aria-hidden="true">{icon}</span>}
@@ -229,17 +316,17 @@ export function RunTransit({
           aria-label={`${agent ? `${agent.name}, ` : ""}${from.code} to ${to.code}`}
           aria-valuetext={[`${percent}%`, WORDS[status].toLowerCase(), note].filter(Boolean).join(", ")}
         >
-          <i style={{ width: `${share * 100}%` }} />
-          <span style={{ left: `${share * 100}%` }} />
+          <i className="ami-grow-x" style={{ width: `${share * 100}%` }} />
+          <span className="ami-in" style={{ left: `${share * 100}%`, "--i": 9 } as React.CSSProperties} />
         </div>
         {place(to, "to")}
       </div>
       <footer className="ami-transit__foot">
-        <span role="status"><Mark state={MARK[status]} />{WORDS[status]}</span>
+        <span role="status"><Mark state={MARK[status]} /><span key={status} className="ami-transit__word">{WORDS[status]}</span></span>
         {agent && <span className="ami-transit__agent" title={agent.name}>{agent.name}</span>}
         <span className="ami-transit__note">
-          {status !== "failed" && <b>{percent}%</b>}
-          {note && <span>{note}</span>}
+          {status !== "failed" && <b><Roll text={`${percent}%`} /></b>}
+          {note && <span key={status} className="ami-swap">{note}</span>}
         </span>
       </footer>
     </section>
@@ -263,8 +350,14 @@ const css = `
 .ami-transit__track::before, .ami-transit__track i { content: ""; position: absolute; top: 6px; left: 0; height: 2px; }
 .ami-transit__track::before { right: 0; background: var(--strong); }
 .ami-transit__track::after { content: ""; position: absolute; top: 3px; right: -4px; width: 8px; height: 8px; border: 2px solid var(--strong); border-radius: 50%; background: var(--surface); }
-.ami-transit__track i { background: var(--dye); transition: width 320ms var(--ease); }
-.ami-transit__track span { position: absolute; z-index: 1; top: 0; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--surface); border-radius: 50%; background: var(--dye); box-shadow: 0 0 0 1.5px var(--dye); transition: left 320ms var(--ease); }
+.ami-transit__track i { background: var(--dye); transition: width 700ms var(--ease), background-color 200ms; overflow: hidden; }
+.ami-transit__track span { position: absolute; z-index: 1; top: 0; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--surface); border-radius: 50%; background: var(--dye); box-shadow: 0 0 0 1.5px var(--dye); transition: left 700ms var(--ease), background-color 200ms, box-shadow 200ms; }
+.ami-transit__body[data-status="running"] .ami-transit__track i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 30%, var(--surface), transparent 70%); transform: translateX(-100%); animation: ami-transit-sweep 2.2s ease-in-out infinite; }
+.ami-transit__body[data-status="running"] .ami-transit__track span::after { content: ""; position: absolute; inset: -3px; border: 1.5px solid var(--dye); border-radius: 50%; opacity: 0; animation: ami-transit-beat 2.2s ease-out infinite; }
+.ami-transit__word { animation: ami-transit-rise 260ms var(--ease); }
+@keyframes ami-transit-sweep { 70%, 100% { transform: translateX(100%); } }
+@keyframes ami-transit-beat { 0%, 55% { opacity: 0; transform: none; } 65% { opacity: 0.7; } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes ami-transit-rise { from { opacity: 0; transform: translateY(7px); } }
 .ami-transit__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 10px 16px; border-top: 1px solid var(--line); }
 .ami-transit__foot [role="status"] { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; }
 .ami-transit__agent { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

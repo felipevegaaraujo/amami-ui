@@ -56,7 +56,7 @@ export type ToolCallsNetworkProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled width series panel icon */
+/* amami:shared core mark clock duration controlled flip width series panel icon motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -202,6 +202,47 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   return [value === undefined ? inner : value, set] as const;
 }
 
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
 /** The element's width in px; 0 until it is measured. */
 function useWidth(ref: React.RefObject<HTMLElement | null>) {
   const [width, setWidth] = React.useState(0);
@@ -280,6 +321,82 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const FILTERS = { all: "All", llm: "Models", tool: "Tools", failed: "Failed", retried: "Retried" } as const;
@@ -287,6 +404,8 @@ type Filter = keyof typeof FILTERS;
 const WORDS: Record<NetworkStatus, string> = { queued: "Queued", running: "Running", done: "Done", failed: "Failed" };
 type Column = "name" | "status" | "agent" | "size" | "time" | "start";
 const BIG = 4000;
+/** How much of a live run the waterfall shows, in ms */
+const WINDOW = 36_000;
 
 const short = (n: number) => (n < 1000 ? `${Math.round(n)}` : n < 999_500 ? `${+(n / 1000).toFixed(n < 99_950 ? 1 : 0)}k` : `${+(n / 1e6).toFixed(1)}M`);
 const weight = (n: number) => (n < 1000 ? `${Math.round(n)} B` : n < 1e6 ? `${+(n / 1000).toFixed(1)} kB` : `${+(n / 1e6).toFixed(1)} MB`);
@@ -330,6 +449,15 @@ export function ToolCallsNetwork({
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
   const list = React.useRef<HTMLDivElement>(null);
+  const sheet = React.useRef<HTMLDivElement>(null);
+  const more = React.useRef<HTMLDivElement>(null);
+  // Rows that have made their entrance; scrolling one back into sight doesn't repeat it
+  const [old] = React.useState(() => new Set<string>());
+  const [early] = React.useState(() => new Set(calls.map((c) => c.id)));
+  const [, settle] = React.useState(0);
+  useSeen(root);
+  useFlip(sheet);
+  useMorph(more);
   const width = useWidth(root) || 760;
   const narrow = width < 560;
   const high = narrow ? 48 : 34;
@@ -346,8 +474,10 @@ export function ToolCallsNetwork({
   const known = Math.max(0, ...calls.map((c) => c.end ?? c.start));
   const time = going ? Math.max(known, now ?? (startedAt !== undefined ? clock - startedAt : 0)) : known;
   const endOf = (c: NetworkCall) => Math.max(c.start, c.end ?? (c.status === "running" || c.status === "queued" ? time : c.start));
-  const range = Math.max(1, time);
-  const pct = (ms: number) => `${(Math.min(range, Math.max(0, ms)) / range) * 100}%`;
+  // A live run shows its last stretch and slides along; a finished one shows everything
+  const base = going ? Math.max(0, time - WINDOW) : 0;
+  const range = Math.max(1, time - base);
+  const pct = (ms: number) => `${(Math.min(range, Math.max(0, ms - base)) / range) * 100}%`;
   const agentOf = (c: NetworkCall) => agents.find((a) => a.id === c.agent)?.name ?? c.agent;
 
   const matches = (c: NetworkCall, f: Filter) => f === "all" || (f === "failed" ? c.status === "failed" : f === "retried" ? !!c.retries?.length : c.kind === f);
@@ -368,6 +498,11 @@ export function ToolCallsNetwork({
   const first = Math.max(0, Math.floor(scroll / high) - 4);
   const last = Math.ceil((scroll + sight) / high) + 4;
   const drawn = shown.map((call, i) => ({ call, i })).filter(({ call, i }) => (i >= first && i < last) || call.id === entry);
+
+  React.useEffect(() => {
+    const here = new Set(drawn.map(({ call }) => call.id));
+    for (const c of calls) if (!here.has(c.id)) old.add(c.id);
+  });
 
   // The list follows the newest call unless it was scrolled up
   const atEnd = React.useRef(true);
@@ -419,11 +554,11 @@ export function ToolCallsNetwork({
     const end = endOf(c);
     const queued = Math.min(end, c.start + Math.max(0, c.phases?.queued ?? 0));
     const waited = Math.min(end, queued + Math.max(0, c.phases?.waiting ?? 0));
-    const bar = (from: number, to: number, part: string) => to > from && <i key={part} data-part={part} style={{ left: pct(from), width: `max(2px, calc(${pct(to)} - ${pct(from)}))` }} />;
+    const bar = (from: number, to: number, part: string) => to > from && to > base && <i key={part} data-part={part} style={{ left: pct(from), width: `max(2px, calc(${pct(to)} - ${pct(from)}))` }} />;
     return (
       <>
-        {c.retries?.map((r, i) => <i key={i} data-part="retry" style={{ left: pct(r.start), width: `max(2px, ${pct(r.duration)})` }} />)}
-        {c.status === "queued" ? bar(c.start, end, "queued") : <>{bar(c.start, queued, "queued")}{bar(queued, waited, "waiting")}<i data-part="work" style={{ left: pct(waited), width: `max(3px, calc(${pct(end)} - ${pct(waited)}))` }} /></>}
+        {c.retries?.map((r, i) => r.start + r.duration > base && <i key={i} data-part="retry" style={{ left: pct(r.start), width: `max(2px, calc(${pct(r.start + r.duration)} - ${pct(r.start)}))` }} />)}
+        {c.status === "queued" ? bar(c.start, end, "queued") : <>{bar(c.start, queued, "queued")}{bar(queued, waited, "waiting")}{end >= base && <i key="work" data-part="work" style={{ left: pct(waited), width: `max(3px, calc(${pct(end)} - ${pct(waited)}))` }} />}</>}
       </>
     );
   };
@@ -438,6 +573,7 @@ export function ToolCallsNetwork({
       <Base />
       <SeriesStyle />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-net-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
@@ -456,24 +592,26 @@ export function ToolCallsNetwork({
           </div>
         </div>
         <div
-          ref={list} role="rowgroup" className="ami-net__list" style={{ height: Math.min(sight, Math.max(1, shown.length) * high) }}
+          ref={list} role="rowgroup" className="ami-net__list" data-live={going || undefined} data-ready={old.size > 0 || undefined} style={{ height: Math.min(sight, Math.max(1, shown.length) * high) }}
           onScroll={(e) => { const el = e.currentTarget; setScroll(el.scrollTop); atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 8; }}
         >
-          <div role="presentation" style={{ height: Math.max(1, shown.length) * high }}>
+          <div ref={sheet} role="presentation" style={{ height: Math.max(1, shown.length) * high }}>
             {drawn.map(({ call: c, i }) => (
               <div
                 key={c.id} id={`${id}-${c.id}`} role="row" aria-rowindex={i + 2} aria-selected={open === c.id} tabIndex={c.id === entry ? 0 : -1}
-                className="ami-net__row" data-kind={c.kind} data-status={c.status} style={{ top: i * high, height: high }}
+                className={cx("ami-net__row", !old.has(c.id) && "ami-in")} data-flip={old.has(c.id) ? c.id : undefined} data-kind={c.kind} data-status={c.status}
+                style={{ top: i * high, height: high, "--i": early.has(c.id) ? Math.min(i, rows) : 0 } as React.CSSProperties}
+                onAnimationEnd={(e) => { if (e.target === e.currentTarget && !old.has(c.id)) { old.add(c.id); settle((n) => n + 1); } }}
                 onFocus={() => setActive(c.id)} onKeyDown={(e) => onKeyDown(e, i, c)} onClick={() => { setActive(c.id); setOpen(open === c.id ? null : c.id); }}
               >
                 <div role="gridcell" data-col="name" title={`${c.name}${c.detail ? ` ${c.detail}` : ""}`}>
                   {c.icon ? <span className="ami-net__icon" aria-hidden="true">{c.icon}</span> : <span className="ami-net__dot" aria-hidden="true" />}
-                  <b className="ami-mono">{c.name}</b>{c.detail && <span>{c.detail}</span>}
+                  <b className={cx("ami-mono", c.status === "running" && "ami-shimmer")}>{c.name}</b>{c.detail && <span>{c.detail}</span>}
                 </div>
                 <div role="gridcell" data-col="status"><Mark state={c.status} /><span>{WORDS[c.status]}{c.code !== undefined && c.code >= 100 && c.status === "failed" && ` ${c.code}`}</span></div>
                 <div role="gridcell" data-col="agent" title={agentOf(c)}>{agentOf(c)}</div>
                 <div role="gridcell" data-col="size">{sizeOf(c)}</div>
-                <div role="gridcell" data-col="time" suppressHydrationWarning>{formatDuration(endOf(c) - c.start)}</div>
+                <div role="gridcell" data-col="time" className={c.status === "running" ? "ami-shimmer" : undefined} suppressHydrationWarning>{formatDuration(endOf(c) - c.start)}</div>
                 <div role="gridcell" data-col="start"><span aria-hidden="true">{bars(c)}</span>{!!c.retries?.length && <span className="ami-sr">{c.retries.length + 1} tries</span>}</div>
               </div>
             ))}
@@ -481,8 +619,9 @@ export function ToolCallsNetwork({
           </div>
         </div>
       </div>
+      <div ref={more}>
       {chosen ? (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-net__detail" data-kind={chosen.kind} data-status={chosen.status}>
+        <div key={chosen.id} role="region" aria-labelledby={`${id}-open`} className="ami-net__detail" data-kind={chosen.kind} data-status={chosen.status}>
           <div className="ami-net__title">
             <h4 id={`${id}-open`} className="ami-mono">{chosen.name}</h4>
             <span>{[chosen.detail, agentOf(chosen)].filter(Boolean).join(", ")}</span>
@@ -511,9 +650,10 @@ export function ToolCallsNetwork({
       ) : (
         <footer className="ami-net__key">
           <span data-kind="llm"><i data-part="work" />Model</span><span data-kind="tool"><i data-part="work" />Tool</span><span><i data-part="queued" />In the queue</span><span data-kind="llm"><i data-part="waiting" />Until the first token</span>
-          <span suppressHydrationWarning>{formatDuration(time)} so far</span>
+          <span suppressHydrationWarning>{formatDuration(time)} so far{base > 0 && `, last ${WINDOW / 1000}s shown`}</span>
         </footer>
       )}
+      </div>
     </section>
   );
 }
@@ -550,7 +690,15 @@ const css = `
 .ami-net__icon svg { display: block; max-width: 100%; max-height: 100%; }
 .ami-net__list [data-col="start"] > span:first-child { position: relative; display: block; height: 10px; }
 .ami-net i[data-part] { height: 10px; border-radius: 2px; background: var(--dye); }
-.ami-net__list i[data-part] { position: absolute; top: 0; }
+.ami-net__list i[data-part] { position: absolute; top: 0; transform-origin: left; transition: left 420ms var(--ease), width 420ms var(--ease); }
+.ami-net__list[data-live] i[data-part] { transition: left 260ms linear, width 260ms linear; }
+.ami-net__list[data-ready] { transition: height 260ms var(--ease); }
+.ami-net__row.ami-in i[data-part] { animation: ami-grow-x 400ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+[data-unseen] .ami-net__row.ami-in i[data-part] { animation-play-state: paused; }
+.ami-net__list [data-status="running"] i[data-part="work"] { overflow: hidden; border-right: 2px solid var(--ink); }
+.ami-net__list [data-status="running"] i[data-part="work"]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent); transform: translateX(-100%); animation: ami-net-sheen 1.7s ease-in-out infinite; }
+@keyframes ami-net-sheen { 80%, to { transform: translateX(100%); } }
+@keyframes ami-net-slide { from { opacity: 0; transform: translateX(18px); } }
 .ami-net i[data-part="queued"] { background: none; border: 1px solid var(--strong); }
 .ami-net i[data-part="waiting"] { background: color-mix(in srgb, var(--dye) 34%, var(--surface)); }
 .ami-net i[data-part="retry"] { background: none; border: 1.5px solid var(--bad); }
@@ -559,6 +707,7 @@ const css = `
 .ami-net__key i { display: inline-block; width: 12px; margin-right: 7px; vertical-align: -1px; }
 .ami-net__key > :last-child { margin-left: auto; }
 .ami-net__detail { padding: 10px 10px 14px 16px; border-top: 1px solid var(--line); background: var(--bg); }
+.ami-net__detail > * { animation: ami-net-slide 300ms var(--ease); }
 .ami-net__title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
 .ami-net__title h4 { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .ami-net__title span { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }

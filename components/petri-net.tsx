@@ -46,7 +46,7 @@ export type PetriNetProps = {
   className?: string;
 };
 
-/* amami:shared core mark width panel icon */
+/* amami:shared core mark width panel icon motion seen roll morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -229,6 +229,111 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const R = 17;
@@ -289,6 +394,10 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
   const box = React.useRef<HTMLDivElement>(null);
   const act = React.useRef<HTMLButtonElement>(null);
   const width = useWidth(box) || 760;
+  const root = React.useRef<HTMLElement>(null);
+  const more = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useMorph(more);
   const spots = [...new Map(places.filter((p) => Number.isFinite(p.col) && Number.isFinite(p.row)).map((p) => [p.id, p])).values()];
   const known = new Set(spots.map((p) => p.id));
   const steps = [...new Map(transitions.filter((t) => Number.isFinite(t.col) && Number.isFinite(t.row)).map((t) => [t.id, {
@@ -367,21 +476,25 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
   const { pos, arcs, full, height } = steps.length + spots.length ? layout(spots, steps, width) : { pos: () => ({ x: 0, y: 0 }), arcs: [], full: width, height: 0 };
   const asking = steps.find((t) => t.person && ready(t));
   const chosen = steps.find((t) => t.id === open) ?? asking;
+  // Tokens ride in as a step starts, and out so that they land as it ends
+  const moving = arcs.filter((a) => net.busy.includes(a.t));
+  const wait = { "--wait": `${Math.max(0, pace * 2 - 640)}ms` } as React.CSSProperties;
   const focus = lit ?? open;
   const labelOf = (p: string) => spots.find((s) => s.id === p)!.label;
   const close = () => { if (open !== null) document.getElementById(`${id}-${open}`)?.focus(); setOpen(null); };
 
   return (
     <section
-      className={cx("ami ami-panel ami-petri", className)} aria-label={name}
+      ref={root} className={cx("ami ami-panel ami-petri", className)} aria-label={name}
       onKeyDown={(e) => { if (e.key === "Escape" && open !== null) { e.preventDefault(); close(); } }}
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-petri-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{name}</h3>
-        <span>{net.fired.length} of {steps.length} steps done</span>
+        <span><Roll text={`${net.fired.length}`} /> of {steps.length} steps done</span>
         <div className="ami-head__end">
           {!!run?.length && !over && <button type="button" className="ami-btn" onClick={() => setPlaying(!playing)}><Icon name={playing ? "pause" : "play"} size={14} />{playing ? "Pause" : "Play"}</button>}
           {steps.length > 0 && <button type="button" className="ami-btn" onClick={() => { reset(); setPlaying(!!run?.length); }}><Icon name="retry" size={14} />Reset</button>}
@@ -392,20 +505,25 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
         {!height ? <p className="ami-petri__empty">Steps and what they wait for show up here.</p> : (
           <div style={{ width: full, height }}>
             <svg width={full} height={height} aria-hidden="true">
-              {arcs.map((a) => {
+              {arcs.map((a, i) => {
                 const t = steps.find((s) => s.id === a.t)!;
                 const live = net.busy.includes(a.t);
-                return <g key={a.key} data-live={live || undefined} data-ask={(!a.out && stateOf(t).kind === "ask") || undefined} data-on={focus === a.t || undefined}><path d={a.d} /><path data-tip="" d={a.tip} /></g>;
+                return <g key={a.key} data-live={live || undefined} data-ask={(!a.out && stateOf(t).kind === "ask") || undefined} data-on={focus === a.t || undefined}><path className="ami-draw" pathLength={1} d={a.d} style={{ "--i": 3 + i } as React.CSSProperties} /><path className="ami-in" data-tip="" d={a.tip} style={{ "--i": 12 + i * 1.5 } as React.CSSProperties} /></g>;
               })}
             </svg>
+            <svg className="ami-petri__over" aria-hidden="true">
+              {moving.map((a) => <path key={a.key} d={a.d} pathLength={1} data-out={a.out || undefined} style={wait} />)}
+              {arcs.filter((a) => !a.out && asking?.id === a.t && !net.busy.includes(a.t)).map((a) => <path key={`ask ${a.key}`} d={a.d} pathLength={1} data-ask="" />)}
+            </svg>
+            {moving.map((a) => <i key={a.key} className="ami-petri__token" aria-hidden="true" data-out={a.out || undefined} style={{ ...wait, offsetPath: `path("${a.d}")` }} />)}
             <ul aria-label="Places">
-              {spots.map((p) => {
+              {spots.map((p, i) => {
                 const n = net.tokens[p.id] ?? 0;
                 const { x, y } = pos(p);
                 return (
-                  <li key={p.id} style={{ left: x, top: y }} data-end={p.kind} data-full={n > 0 || undefined} title={p.label}>
+                  <li key={p.id} className="ami-in" style={{ left: x, top: y, "--i": i * 1.5 } as React.CSSProperties} data-end={p.kind} data-full={n > 0 || undefined} title={p.label}>
                     <span className="ami-petri__place" aria-hidden="true">
-                      {p.kind === "end" && n > 0 ? <Icon name="check" /> : n > 4 ? n : Array.from({ length: n }, (_, i) => <i key={i} />)}
+                      {p.kind === "end" && n > 0 ? <Icon name="check" /> : n > 4 ? n : Array.from({ length: n }, (_, k) => <i key={k} />)}
                     </span>
                     <span className="ami-petri__name">{p.label}</span>
                     <span className="ami-sr">, {n} {n === 1 ? "token" : "tokens"}</span>
@@ -414,18 +532,18 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
               })}
             </ul>
             <ol aria-label="Steps">
-              {steps.map((t) => {
+              {steps.map((t, i) => {
                 const { x, y } = pos(t);
                 const s = stateOf(t);
                 return (
                   <li key={t.id}>
                     <button
                       id={`${id}-${t.id}`} type="button" aria-expanded={open === t.id} data-state={s.kind} title={t.label}
-                      style={{ left: x - CARD.w / 2, top: y - CARD.h / 2, width: CARD.w, height: CARD.h }}
+                      className="ami-in" style={{ left: x - CARD.w / 2, top: y - CARD.h / 2, width: CARD.w, height: CARD.h, "--i": 2 + i * 1.5 } as React.CSSProperties}
                       onClick={(e) => { const next = open === t.id ? null : t.id; setOpen(next); if (next && e.detail === 0) requestAnimationFrame(() => act.current?.focus()); }}
                       onPointerEnter={() => setLit(t.id)} onPointerLeave={() => setLit(null)} onFocus={() => setLit(t.id)} onBlur={() => setLit(null)}
                     >
-                      <b>{t.label}</b>
+                      <b className={s.kind === "busy" ? "ami-shimmer" : undefined}>{t.label}</b>
                       <span className="ami-petri__who">{t.person?.photo && <img src={t.person.photo} alt="" />}{actor(t)}</span>
                       <span className="ami-petri__state"><Mark state={s.mark} />{s.word}</span>
                     </button>
@@ -436,8 +554,9 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
           </div>
         )}
       </div>
+      <div ref={more}>
       {chosen && (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-petri__detail">
+        <div key={chosen.id} role="region" aria-labelledby={`${id}-open`} className="ami-petri__detail">
           <div>
             <h4 id={`${id}-open`}>{chosen.label}</h4>
             <span>{chosen.person && ready(chosen) ? `${chosen.person.name} has to approve this` : [actor(chosen), stateOf(chosen).word].filter(Boolean).join(", ")}</span>
@@ -452,6 +571,7 @@ export function PetriNet({ name, places, transitions, run, loop = false, pace = 
           </dl>
         </div>
       )}
+      </div>
     </section>
   );
 }
@@ -467,16 +587,29 @@ const css = `
 .ami-petri__scroll g path[data-tip] { fill: var(--strong); stroke: none; }
 .ami-petri__scroll g[data-on] { --go: var(--ink); }
 .ami-petri__scroll g[data-ask] { --go: var(--warn); }
-.ami-petri__scroll g[data-live] { --go: var(--accent); }
+.ami-petri__scroll g[data-live] { --go: color-mix(in srgb, var(--accent) 45%, var(--strong)); }
 .ami-petri__scroll g:is([data-on], [data-ask], [data-live]) path { stroke: var(--go); stroke-width: 1.75; }
 .ami-petri__scroll g:is([data-on], [data-ask], [data-live]) path[data-tip] { fill: var(--go); stroke: none; }
+.ami-petri__scroll > div > .ami-petri__over { width: 100%; height: 100%; pointer-events: none; }
+.ami-petri__over path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 0.26 1.6; stroke-dashoffset: 0.26; animation: ami-petri-light 1.1s ease-in-out infinite; }
+.ami-petri__over path[data-out] { animation: ami-petri-light 640ms ease-in-out var(--wait) backwards; }
+.ami-petri__over path[data-ask] { stroke: var(--warn); animation-duration: 2.8s; }
+.ami-petri__token { position: absolute; top: 0; left: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); opacity: 0; animation: ami-petri-ride 560ms ease-in-out; pointer-events: none; }
+.ami-petri__token[data-out] { animation: ami-petri-ride 640ms ease-in-out var(--wait); }
+.ami-petri__scroll button:is([data-state="busy"], [data-state="ask"])::after { content: ""; position: absolute; inset: 0; border-radius: 7px; background: linear-gradient(100deg, transparent, color-mix(in srgb, var(--accent) 16%, transparent), transparent) 255% 0 / 60% 100% no-repeat; animation: ami-petri-sheen 1.7s ease-in-out infinite; pointer-events: none; }
+.ami-petri__scroll button[data-state="ask"]::after { background-image: linear-gradient(100deg, transparent, color-mix(in srgb, var(--warn) 20%, transparent), transparent); animation-duration: 3.2s; }
+.ami-petri__scroll button[data-state="ask"] img { animation: ami-petri-beat 1.8s ease-in-out infinite; }
+@keyframes ami-petri-light { from { stroke-dashoffset: 0.26; } to { stroke-dashoffset: -1; } }
+@keyframes ami-petri-ride { from { offset-distance: 0%; opacity: 1; } to { offset-distance: 100%; opacity: 1; } }
+@keyframes ami-petri-sheen { from { background-position: 255% 0; } to { background-position: -155% 0; } }
+@keyframes ami-petri-beat { 50% { transform: scale(1.18); } }
 .ami-petri__scroll ul > li { position: absolute; width: 0; height: 0; }
 .ami-petri__place { position: absolute; left: -${R}px; top: -${R}px; display: flex; flex-wrap: wrap; align-items: center; align-content: center; justify-content: center; gap: 3px; width: ${R * 2}px; height: ${R * 2}px; padding: 7px; border: 1.25px solid var(--strong); border-radius: 50%; background: var(--surface); font-size: 12px; font-weight: 500; }
 .ami-petri__scroll li[data-full] .ami-petri__place { border-color: var(--ink); }
 .ami-petri__scroll li[data-end] .ami-petri__place { box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--strong); }
 .ami-petri__scroll li[data-end][data-full] .ami-petri__place { background: var(--ink); color: var(--surface); box-shadow: none; }
 .ami-petri__place i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); animation: ami-petri-in 240ms var(--ease); }
-.ami-petri__place .ami-icon { margin: -7px; }
+.ami-petri__place .ami-icon { margin: -7px; animation: ami-petri-in 320ms var(--ease); }
 @keyframes ami-petri-in { from { transform: scale(0); } }
 .ami-petri__name { position: absolute; top: ${R + 5}px; left: -44px; width: 88px; font-size: 12px; line-height: 15px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-petri__scroll button { position: absolute; display: grid; align-content: center; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); line-height: 1.35; text-align: left; cursor: pointer; }
@@ -490,6 +623,7 @@ const css = `
 .ami-petri__state { display: flex; align-items: center; gap: 5px; }
 .ami-petri__state .ami-mark { width: 12px; height: 12px; }
 .ami-petri__scroll button[data-state="ask"] .ami-petri__state { color: var(--warn); }
+.ami-petri__detail > * { animation: ami-swap 260ms var(--ease); }
 .ami-petri__detail { padding: 10px 10px 14px 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-petri__detail > div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 32px; }
 .ami-petri__detail h4 { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

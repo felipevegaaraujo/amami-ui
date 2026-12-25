@@ -48,7 +48,7 @@ export type AgentStateMachineProps = {
   className?: string;
 };
 
-/* amami:shared core mark width panel */
+/* amami:shared core mark width panel motion seen roll morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -206,6 +206,111 @@ const panelCss = `
 /** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
 }
 /* amami:end */
 
@@ -383,6 +488,10 @@ export function AgentStateMachine({
   const box = React.useRef<HTMLDivElement>(null);
   const approve = React.useRef<HTMLButtonElement>(null);
   const width = useWidth(box) || 760;
+  const root = React.useRef<HTMLElement>(null);
+  const more = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useMorph(more);
   const [open, setOpen] = React.useState<string | null>(null);
   const [lit, setLit] = React.useState<string | null>(null);
 
@@ -392,6 +501,16 @@ export function AgentStateMachine({
     const key = t.id ?? JSON.stringify([t.from, t.to, t.label]);
     return [key, { ...t, key }] as const;
   })).values()];
+  // A count that went up means the agent just took that way
+  const counts = JSON.stringify(edges.map((e) => [e.key, e.count ?? 0]));
+  const was = React.useRef(counts);
+  const [ran, setRan] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    if (was.current === counts) return;
+    const old = new Map(JSON.parse(was.current) as [string, number][]);
+    was.current = counts;
+    setRan((JSON.parse(counts) as [string, number][]).filter(([key, n]) => n > (old.get(key) ?? n)).map(([key]) => key));
+  }, [counts]);
   const map = list.length ? layout(list, edges, width) : null;
   const now = current !== undefined ? byId.get(current) : undefined;
   const state = open?.startsWith("s") ? byId.get(open.slice(1)) : undefined;
@@ -429,39 +548,43 @@ export function AgentStateMachine({
 
   return (
     <section
-      className={cx("ami ami-panel ami-machine", className)} aria-label={name}
+      ref={root} className={cx("ami ami-panel ami-machine", className)} aria-label={name}
       onKeyDown={(e) => { if (e.key === "Escape" && open) { e.preventDefault(); pick(null); } }}
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-machine-1" precedence="ami">{css}</style>
       <header className="ami-head">
         {agent?.logo && <span className="ami-machine__logo" aria-hidden="true">{agent.logo}</span>}
         <h3>{name}</h3>
         {agent?.model && <span>{agent.model}</span>}
-        <span role="status" className="ami-head__end ami-machine__now">{now && <><Mark state={markOf(now)!} />{now.label}</>}</span>
+        <span role="status" className="ami-head__end ami-machine__now">{now && <><Mark state={markOf(now)!} /><span key={now.id} className="ami-swap">{now.label}</span></>}</span>
       </header>
       {!map && <p className="ami-machine__empty">The diagram appears once the agent has states.</p>}
       <div ref={box} className="ami-machine__field" style={{ height: map?.height }}>
         {map && (
           <>
             <svg width={width} height={map.height} aria-hidden="true">
-              <path data-start="" d={`M${map.start[0].join(" ")}L${map.start[1].join(" ")}`} />
-              <circle cx={map.start[0][0]} cy={map.start[0][1]} r={4} />
-              {map.wires.map((w) => (
+              <path data-start="" className="ami-draw" pathLength={1} d={`M${map.start[0].join(" ")}L${map.start[1].join(" ")}`} />
+              <circle className="ami-in" cx={map.start[0][0]} cy={map.start[0][1]} r={4} />
+              {map.wires.map((w, i) => (
                 <g key={w.edge.key} data-used={(w.edge.count ?? 0) > 0 || undefined} data-off={!isLit(w.edge) || undefined}>
-                  <path d={w.d} /><path data-tip="" d={w.tip} />
+                  <path className="ami-draw" pathLength={1} d={w.d} style={{ "--i": 4 + i } as React.CSSProperties} /><path className="ami-in" data-tip="" d={w.tip} style={{ "--i": 12 + i * 1.5 } as React.CSSProperties} />
                 </g>
               ))}
             </svg>
+            <svg className="ami-machine__over" aria-hidden="true">
+              {map.wires.filter((w) => ran.includes(w.edge.key)).map((w) => <g key={`${w.edge.key} ${w.edge.count}`}><path pathLength={1} d={w.d} /><path pathLength={1} d={w.d} data-head="" /></g>)}
+            </svg>
             <ol aria-label="States">
-              {map.cards.map(({ state: s, x, y, w, h }) => {
+              {map.cards.map(({ state: s, x, y, w, h }, i) => {
                 const mark = markOf(s);
                 return (
                   <li key={s.id}>
-                    <button type="button" {...toggle(`s${s.id}`)} title={s.label} style={{ left: x, top: y, width: w, height: h }} data-now={s.id === current ? s.kind ?? "normal" : undefined} data-new={!(real(s.visits) && s.visits > 0) && s.id !== current ? "" : undefined}>
-                      <span className="ami-machine__label">{mark && <Mark state={mark} />}<b dir="auto">{s.label}</b></span>
-                      {facts(s).length > 0 && <span className="ami-machine__facts" aria-hidden="true">{facts(s).map((f) => <span key={f}>{f}</span>)}</span>}
+                    <button type="button" {...toggle(`s${s.id}`)} title={s.label} className="ami-in" style={{ left: x, top: y, width: w, height: h, "--i": i * 1.5 } as React.CSSProperties} data-now={s.id === current ? s.kind ?? "normal" : undefined} data-new={!(real(s.visits) && s.visits > 0) && s.id !== current ? "" : undefined}>
+                      <span className="ami-machine__label">{mark && <Mark state={mark} />}<b dir="auto" className={mark === "running" ? "ami-shimmer" : undefined}>{s.label}</b></span>
+                      {facts(s).length > 0 && <span className="ami-machine__facts" aria-hidden="true">{facts(s).map((f, k) => <span key={k}><Roll text={f} /></span>)}</span>}
                       <span className="ami-sr">{s.id === current ? ", now" : ""}{real(s.visits) ? `, entered ${s.visits} ${s.visits === 1 ? "time" : "times"}` : ""}{real(s.time) ? `, ${formatTime(s.time)}` : ""}</span>
                     </button>
                   </li>
@@ -469,14 +592,14 @@ export function AgentStateMachine({
               })}
             </ol>
             <ul aria-label="Transitions">
-              {map.wires.map(({ edge: e, chip }) => (
+              {map.wires.map(({ edge: e, chip }, i) => (
                 <li key={e.key}>
                   <button
-                    type="button" {...toggle(`t${e.key}`)} className="ami-machine__chip" data-used={(e.count ?? 0) > 0 || undefined} title={e.label}
-                    style={{ left: chip.x - chip.w / 2, top: chip.y - 10, width: chip.w }}
+                    type="button" {...toggle(`t${e.key}`)} className="ami-machine__chip ami-in" data-used={(e.count ?? 0) > 0 || undefined} title={e.label}
+                    style={{ left: chip.x - chip.w / 2, top: chip.y - 10, width: chip.w, "--i": 12 + i * 1.5 } as React.CSSProperties}
                   >
                     {chip.full && <span>{e.label}</span>}
-                    {real(e.count) ? <b aria-hidden="true">{short(e.count)}</b> : !chip.full && <i />}
+                    {real(e.count) ? <b aria-hidden="true"><Roll text={short(e.count)} /></b> : !chip.full && <i />}
                     <span className="ami-sr">{chip.full ? "" : e.label}: {nameOf(e.from)} to {nameOf(e.to)}{real(e.count) ? `, ${e.count} ${e.count === 1 ? "time" : "times"}` : ""}</span>
                   </button>
                 </li>
@@ -485,8 +608,9 @@ export function AgentStateMachine({
           </>
         )}
       </div>
+      <div ref={more}>
       {(edge || shown) && (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-machine__detail">
+        <div key={edge ? `t${edge.key}` : `s${shown!.id}`} role="region" aria-labelledby={`${id}-open`} className="ami-machine__detail">
           <div>
             <h4 id={`${id}-open`}>{edge ? edge.label : shown!.label}</h4>
             {edge && <span>{nameOf(edge.from)} to {nameOf(edge.to)}{real(edge.count) && `, ${edge.count} ${edge.count === 1 ? "time" : "times"}`}</span>}
@@ -506,6 +630,7 @@ export function AgentStateMachine({
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }
@@ -523,9 +648,16 @@ const css = `
 .ami-machine__field > svg [data-used] [data-tip] { fill: var(--ink); stroke: none; }
 .ami-machine__field > svg circle { fill: var(--ink); }
 .ami-machine__field > svg path[data-start] { stroke: var(--ink); }
+.ami-machine__field > .ami-machine__over { width: 100%; height: 100%; pointer-events: none; }
+.ami-machine__field > .ami-machine__over path { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 0.3 1.6; stroke-dashoffset: 0.3; opacity: 0.35; animation: ami-machine-run 900ms ease-in-out; }
+.ami-machine__field > .ami-machine__over path[data-head] { stroke-dasharray: 0.1 1.8; opacity: 1; animation-name: ami-machine-head; }
+@keyframes ami-machine-run { from { stroke-dashoffset: 0.3; } to { stroke-dashoffset: -1; } }
+@keyframes ami-machine-head { from { stroke-dashoffset: 0.1; } to { stroke-dashoffset: -1.2; } }
+@keyframes ami-machine-breathe { 50% { opacity: 1; } }
+.ami-machine__field button[data-now="waiting"]::after { content: ""; position: absolute; inset: -5px; border: 3px solid color-mix(in srgb, var(--warn) 28%, transparent); border-radius: 12px; opacity: 0; animation: ami-machine-breathe 2.2s ease-in-out infinite; pointer-events: none; }
 .ami-machine__field g { transition: opacity 160ms; }
 .ami-machine__field g[data-off] { opacity: 0.15; }
-.ami-machine__field button { position: absolute; border: 1px solid var(--strong); background: var(--surface); cursor: pointer; }
+.ami-machine__field button { position: absolute; border: 1px solid var(--strong); background: var(--surface); cursor: pointer; transition: border-color 240ms, box-shadow 240ms; }
 .ami-machine__field button:is(:hover, [aria-expanded="true"]) { border-color: var(--ink); }
 .ami-machine__field ol button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 7px; border-radius: 8px; }
 .ami-machine__field ol button[data-new] { border-color: var(--line); }
@@ -541,7 +673,8 @@ const css = `
 .ami-machine__chip > span:not(.ami-sr) { min-width: 0; padding: 3px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-machine__chip b { font-weight: 500; }
 .ami-machine__chip[data-used] { color: var(--ink); }
-.ami-machine__chip i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.ami-machine__chip > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.ami-machine__detail > * { animation: ami-swap 260ms var(--ease); }
 .ami-machine__detail { padding: 10px 10px 14px 16px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-machine__detail > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 32px; }
 .ami-machine__detail h4 { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }

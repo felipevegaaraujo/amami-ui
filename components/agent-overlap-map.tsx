@@ -42,7 +42,7 @@ export type AgentOverlapMapProps = {
   className?: string;
 };
 
-/* amami:shared core controlled width panel */
+/* amami:shared core controlled flip width panel motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -126,6 +126,47 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   return [value === undefined ? inner : value, set] as const;
 }
 
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
 /** The element's width in px; 0 until it is measured. */
 function useWidth(ref: React.RefObject<HTMLElement | null>) {
   const [width, setWidth] = React.useState(0);
@@ -169,6 +210,82 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const LEVELS: Record<OverlapSeverity, string> = { high: "Needs a decision", medium: "Heads-up", low: "Minor" };
@@ -182,7 +299,14 @@ export function AgentOverlapMap({
   highlightedConflictId, onHighlightConflict, title = "Agent overlaps", className,
 }: AgentOverlapMapProps) {
   const box = React.useRef<HTMLDivElement>(null);
+  const root = React.useRef<HTMLElement>(null);
+  const more = React.useRef<HTMLDivElement>(null);
   const width = useWidth(box) || 760;
+  const [early] = React.useState(() => new Set(conflicts.map((c) => c.id)));
+  const [, settle] = React.useState(0);
+  useSeen(root);
+  useFlip(root);
+  useMorph(more);
   const id = React.useId();
   const [conflict, setConflict] = useControlled<string | null>(selectedConflictId, null, onSelectConflict);
   const [person, setPerson] = useControlled<string | null>(selectedPersonId, null, onSelectPerson);
@@ -254,16 +378,23 @@ export function AgentOverlapMap({
     if (chosen) setConflict(null); else setPerson(null);
     if (opener.current) document.getElementById(opener.current)?.focus();
   };
+  // Cards glide to new places once their own entrance is over
+  const landed = (key: string) => (e: React.AnimationEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget || e.currentTarget.dataset.flip) return;
+    e.currentTarget.dataset.flip = key;
+    settle((n) => n + 1);
+  };
   const label = (a: Agent) => (a.harness && harnesses[a.harness]?.name) || a.name;
   const urgent = open.filter((c) => c.severity === "high").length;
 
   return (
     <section
-      className={cx("ami ami-panel ami-overlap", className)} aria-label={title}
+      ref={root} className={cx("ami ami-panel ami-overlap", className)} aria-label={title}
       onKeyDown={(e) => { if (e.key === "Escape" && (chosen || who)) { e.preventDefault(); close(); } }}
     >
       <Base />
       <PanelStyle />
+      <MotionStyle />
       <style href="ami-overlap-1" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
@@ -273,7 +404,11 @@ export function AgentOverlapMap({
         {!open.length ? <p className="ami-overlap__empty">Nobody’s agents are in each other’s way. Conflicts show up here.</p> : (
           <>
             <svg width={width} height={height} aria-hidden="true">
-              {lines.map((l) => <path key={l.c.id + l.key} d={l.d} data-level={l.c.severity} data-off={(dim && !isOn(l.c, l.key)) || undefined} />)}
+              {lines.map((l) => {
+                // Dashes keep their own length, so those lines are wiped in instead of drawn
+                const dashed = l.c.severity === "low";
+                return <path key={l.c.id + l.key} d={l.d} className={dashed ? "ami-wipe" : "ami-draw"} pathLength={dashed ? undefined : 1} data-level={l.c.severity} data-off={(dim && !isOn(l.c, l.key)) || undefined} style={{ "--i": early.has(l.c.id) ? 3 + row.get(l.c.id)! * 2 : 0 } as React.CSSProperties} />;
+              })}
             </svg>
             <ul aria-label="Agents">
               {list.map((a, i) => {
@@ -283,7 +418,7 @@ export function AgentOverlapMap({
                   <li key={a.key}>
                     <button
                       id={me} type="button" aria-expanded={here} data-on={(chosen?.keys.includes(a.key)) || here || undefined}
-                      style={{ left: 12, top: top(i, list.length, h0), width: w0, height: h0 }}
+                      className="ami-in" onAnimationEnd={landed(`a${a.key}`)} style={{ left: 12, top: top(i, list.length, h0), width: w0, height: h0, "--i": i } as React.CSSProperties}
                       onClick={() => pickPerson(here ? null : a.person.id, me)}
                       onPointerEnter={() => setLitAgent(a.key)} onPointerLeave={() => setLitAgent(null)} onFocus={() => setLitAgent(a.key)} onBlur={() => setLitAgent(null)}
                     >
@@ -302,7 +437,8 @@ export function AgentOverlapMap({
                   <li key={c.id}>
                     <button
                       id={me} type="button" aria-expanded={chosen?.id === c.id} data-on={(dim && isOn(c)) || undefined}
-                      style={{ left: x1, top: top(i, open.length, h1), width: w1, height: h1 }}
+                      className="ami-in" onAnimationEnd={landed(`c${c.id}`)} data-urgent={c.severity === "high" || undefined}
+                      style={{ left: x1, top: top(i, open.length, h1), width: w1, height: h1, "--i": early.has(c.id) ? 9 + i * 2 : 6 } as React.CSSProperties}
                       onClick={() => pickConflict(chosen?.id === c.id ? null : c.id, me)}
                       onPointerEnter={() => setLit(c.id)} onPointerLeave={() => setLit(null)} onFocus={() => setLit(c.id)} onBlur={() => setLit(null)}
                     >
@@ -319,8 +455,9 @@ export function AgentOverlapMap({
           </>
         )}
       </div>
+      <div ref={more}>
       {(chosen || who) && (
-        <div role="region" aria-labelledby={`${id}-open`} className="ami-overlap__detail">
+        <div key={chosen ? `c${chosen.id}` : `p${who!.id}`} role="region" aria-labelledby={`${id}-open`} className="ami-overlap__detail">
           <div>
             <h4 id={`${id}-open`} dir="auto">{chosen ? chosen.title : who!.name}</h4>
             <button type="button" className="ami-btn" onClick={close}>Close</button>
@@ -333,6 +470,7 @@ export function AgentOverlapMap({
           </ul>
         </div>
       )}
+      </div>
       {calm.length > 0 && <p className="ami-overlap__calm">In sync: {calm.map((p) => p.name).join(", ")}</p>}
     </section>
   );
@@ -342,7 +480,7 @@ const css = `
 .ami-overlap__field { position: relative; }
 .ami-overlap__empty { padding: 20px 16px; color: var(--muted); }
 .ami-overlap__field svg { position: absolute; inset: 0; }
-.ami-overlap__field path { fill: none; stroke: var(--strong); stroke-width: 1.5; transition: opacity 160ms; }
+.ami-overlap__field path { fill: none; stroke: var(--strong); stroke-width: 1.5; transition: opacity 160ms, d 320ms var(--ease); }
 .ami-overlap__field path[data-level="high"] { stroke: var(--bad); }
 .ami-overlap__field path[data-level="medium"] { stroke: var(--warn); }
 .ami-overlap__field path[data-level="low"] { stroke: var(--muted); stroke-dasharray: 3 4; }
@@ -350,6 +488,9 @@ const css = `
 .ami-overlap__field button { position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: left; cursor: pointer; transition: border-color 120ms; }
 .ami-overlap__field button:is(:hover, [data-on]) { border-color: var(--strong); }
 .ami-overlap__field button[aria-expanded="true"] { border-color: var(--ink); }
+.ami-overlap__field button[data-urgent]::after { content: ""; position: absolute; inset: -4px; border: 3px solid color-mix(in srgb, var(--bad) 24%, transparent); border-radius: 11px; opacity: 0; animation: ami-overlap-breathe 2.6s ease-in-out infinite; pointer-events: none; }
+@keyframes ami-overlap-breathe { 50% { opacity: 1; } }
+@keyframes ami-overlap-drop { from { opacity: 0; transform: translateY(-10px); } }
 .ami-overlap__logo { flex: none; display: grid; place-items: center; width: 20px; height: 20px; }
 .ami-overlap__logo svg { display: block; max-width: 100%; max-height: 100%; }
 .ami-overlap__text { display: grid; flex: 1; min-width: 0; }
@@ -365,6 +506,7 @@ const css = `
 .ami-overlap__field[data-narrow] .ami-overlap__top { display: grid; gap: 0; }
 .ami-overlap__field[data-narrow] .ami-overlap__top span { margin: 0; }
 .ami-overlap__detail { padding: 10px 10px 14px 16px; border-top: 1px solid var(--line); background: var(--bg); }
+.ami-overlap__detail > * { animation: ami-overlap-drop 320ms var(--ease); }
 .ami-overlap__detail > div { display: flex; align-items: start; gap: 12px; }
 .ami-overlap__detail h4 { flex: 1; min-width: 0; padding-top: 5px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ami-overlap__detail > p { color: var(--muted); }
