@@ -161,6 +161,12 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
 function useFlip(root: React.RefObject<HTMLElement | null>) {
   const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
   const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   React.useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -180,7 +186,7 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     running.current.forEach((a) => a.cancel());
     running.current.clear();
     const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
+    if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
         const from = seen.get(id) ?? last.current.at.get(id);
@@ -455,7 +461,7 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
 const rollCss = `
 .ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
-.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
 .ami-roll i::after { content: "0"; visibility: hidden; }
 .ami-roll i::before {
   content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
@@ -469,7 +475,7 @@ function Roll({ text }: { text: string }) {
   const chars = Array.from(text);
   return (
     <span className="ami-roll">
-      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
       <span className="ami-sr">{text}</span>
       <span aria-hidden="true">
         {chars.map((c, i) => {
