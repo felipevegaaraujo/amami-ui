@@ -1,357 +1,351 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, type ComponentPropsWithoutRef, type ReactNode, type Ref, type RefObject } from "react";
+import * as React from "react";
 
 /*
- * Popover – a single self-contained file.
- * A small floating card attached to its trigger: a short form, a few settings, an explanation. It opens on the side
- * you ask for and flips to the other side (or edge) when there is no room, so it is always fully reachable; it lives
- * in the top layer, so no card's overflow cuts it. A press outside, Escape or tabbing away closes it, and the focus
- * goes back to the trigger. It fades and scales in from the side it is attached to.
- * The styles are injected below, so no extra files are needed.
+ * Popover: a small card attached to its trigger. It stays on screen, closes on a press outside
+ * or Escape and hands the focus back. Self-contained; MIT, amami-ui.
  */
 
-export type PopoverProps = Omit<ComponentPropsWithoutRef<"div">, "title" | "children"> & {
+export type PopoverProps = Omit<React.ComponentProps<"div">, "title"> & {
   open: boolean;
-  /** Called on a press outside, Escape, or when the focus leaves – set open to false here */
+  /** Called on a press outside, Escape, or when the focus leaves trigger and popover */
   onClose: () => void;
-  children?: ReactNode;
-  /** Where it opens; it flips to the other side when there is no room */
+  /** Flips to the other side when that has more room; under or above when there is none beside it */
   side?: "bottom" | "top" | "right" | "left";
-  /** Which edges line up: start (left, or top beside it) · center · end */
   align?: "start" | "center" | "end";
   /** Gap to the trigger in px */
   offset?: number;
-  /** The element it is attached to – by default its parent element (wrap trigger and Popover in one element) */
-  anchor?: RefObject<HTMLElement | null>;
-  /** A heading at the top – it also names the popover */
-  title?: ReactNode;
-  /** A quiet line under the title – read out with it */
-  description?: ReactNode;
-  /** The card's width – by default it fits its content */
+  /** What it attaches to; by default its parent element. The trigger is the anchor itself or its first control */
+  anchor?: React.RefObject<HTMLElement | null>;
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  /** By default it fits its content */
   width?: number | string;
-  /** Moves the focus to the first control inside when it opens (or onto the card when there is none) */
+  /** Moves the focus to the first control inside, or onto the card when there is none */
   focusOnOpen?: boolean;
-  /** Only the placing and the open/close: no card, padding or type of its own – your className draws it */
+  /** Only the placing and closing; your className draws the card */
   unstyled?: boolean;
-  ref?: Ref<HTMLDivElement>;
 };
 
-export function Popover({
-  open,
-  onClose,
-  children,
-  side = "bottom",
-  align = "start",
-  offset = 6,
-  anchor,
-  title,
-  description,
-  width,
-  focusOnOpen = true,
-  unstyled,
-  className,
-  style,
-  role = "dialog",
-  ref,
-  ...rest
-}: PopoverProps) {
-  const uid = useId();
-  const titleId = `${uid}-title`;
-  const descId = `${uid}-desc`;
-  const panel = useRef<HTMLDivElement | null>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  // Open from the start (a demo, a restored view) leaves the focus where it is – only an opening moves it
-  const wasClosed = useRef(!open);
-  if (!open) wasClosed.current = true;
+/* amami:shared core panel stay layer float refs */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-  const anchorEl = () => anchor?.current ?? panel.current?.parentElement ?? null;
-  const inside = (n: Node | null) => !!n && (!!panel.current?.contains(n) || !!anchorEl()?.contains(n));
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  // Into the top layer and next to the anchor, before paint; it follows on scroll and resize
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!open || !el) return;
-    showLayer(el);
-    const update = () => {
-      const a = anchorEl();
-      if (a) place(el, a.getBoundingClientRect(), side, align, offset);
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    ro?.observe(el);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      ro?.disconnect();
-      hideLayer(el);
-    };
-  }, [open, side, align, offset]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The focus moves in; however it closes, if the focus was inside, the trigger gets it back
-  useEffect(() => {
-    const el = panel.current;
-    if (!open || !el) return;
-    if (focusOnOpen && wasClosed.current && !el.contains(document.activeElement)) (firstControl(el) ?? el).focus({ preventScroll: true });
-    const trigger = triggerOf(anchorEl(), el);
-    let within = el.contains(document.activeElement);
-    const into = () => (within = true);
-    const away = (e: FocusEvent) => (within = !!e.relatedTarget && el.contains(e.relatedTarget as Node));
-    el.addEventListener("focusin", into);
-    el.addEventListener("focusout", away);
-    return () => {
-      el.removeEventListener("focusin", into);
-      el.removeEventListener("focusout", away);
-      if (within) refocus(trigger);
-    };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => {
-      if (!inside(e.target as Node)) close.current();
-    };
-    // Caught first (window, capture), so a page's own Escape – e.g. closing a detail view – doesn't fire as well
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      // A menu or another popover opened from inside this one closes first
-      const layer = (e.target as Element | null)?.closest?.("[popover]");
-      if (layer && layer !== panel.current && panel.current?.contains(layer)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const back = inside(document.activeElement);
-      const trigger = triggerOf(anchorEl(), panel.current);
-      close.current();
-      if (back) trigger?.focus({ preventScroll: true });
-    };
-    // Tabbing out of the trigger and the popover closes it
-    const out = (e: FocusEvent) => {
-      const to = e.relatedTarget as Node | null;
-      if (inside(e.target as Node) && to && !inside(to)) close.current();
-    };
-    document.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    document.addEventListener("focusout", out);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-      document.removeEventListener("focusout", out);
-    };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (!open) return null;
-  const hasHead = shows(title) || shows(description);
-  return (
-    <div
-      {...rest}
-      ref={(el) => {
-        panel.current = el;
-        if (typeof ref === "function") ref(el);
-        else if (ref) ref.current = el;
-      }}
-      className={["ui-pop", className].filter(Boolean).join(" ")}
-      data-unstyled={unstyled || undefined}
-      role={role}
-      aria-labelledby={shows(title) ? titleId : rest["aria-labelledby"]}
-      aria-describedby={shows(description) ? descId : rest["aria-describedby"]}
-      tabIndex={-1}
-      popover="manual"
-      data-side={side}
-      data-align={align}
-      style={width != null ? { ...style, width, maxWidth: "calc(100vw - 16px)" } : style}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many popovers render */}
-      <style href="ui-popover" precedence="default">
-        {css}
-      </style>
-      {hasHead && (
-        <div className="ui-pop__head">
-          {shows(title) && (
-            <p className="ui-pop__title" id={titleId}>
-              {title}
-            </p>
-          )}
-          {shows(description) && (
-            <p className="ui-pop__desc" id={descId}>
-              {description}
-            </p>
-          )}
-        </div>
-      )}
-      {children}
-    </div>
-  );
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/* ---------- Helpers ---------- */
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
 
-/** Text or an element – not true, false, null or an empty string */
-const shows = (v: ReactNode) => v != null && typeof v !== "boolean" && v !== "";
-
-/** The first control inside that is shown and reachable by Tab */
-const firstControl = (root: Element) =>
-  [...root.querySelectorAll<HTMLElement>("input, textarea, select, button, [href], [tabindex]")].find(
-    (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0,
-  );
-
-/** The trigger: the anchor itself when it is a control, or its first control that isn't inside the popover */
-function triggerOf(anchor: HTMLElement | null, panel: HTMLElement | null) {
-  if (!anchor) return null;
-  if (anchor.matches("button, [href], input, [tabindex]")) return anchor;
-  for (const el of anchor.querySelectorAll<HTMLElement>("button, [href], input, [tabindex]")) if (!panel?.contains(el)) return el;
-  return null;
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
-/** Back to the trigger – unless something inside moved the focus somewhere on purpose */
-const refocus = (trigger: HTMLElement | null) =>
-  window.setTimeout(() => {
-    const at = document.activeElement;
-    if (trigger?.isConnected && (!at || at === document.body)) trigger.focus({ preventScroll: true });
-  });
-
-/** The top layer, so no overflow cuts it and no z-index fights it */
-function showLayer(el: HTMLElement) {
-  if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-}
-function hideLayer(el: HTMLElement) {
-  if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
+/** True while open and for `ms` after, so an overlay can leave with motion. */
+function useStay(open: boolean, ms = 130) {
+  const [held, setHeld] = React.useState(open);
+  React.useLayoutEffect(() => {
+    if (open) return setHeld(true);
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setHeld(false);
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [open, ms]);
+  return open || held;
 }
 
 /**
- * Puts the fixed card next to a rectangle: on the preferred side, or the other one when that has more room; the edge
- * it lines up with switches when it would stick out, and it is pushed inside the window as a last resort. Too tall
- * for the room it gets: it scrolls.
+ * Closing for anything that opens on top. Every open layer carries a rising number in the page, so
+ * Escape reaches the newest one only, across components. Focus inside goes back to where it came from.
  */
-function place(el: HTMLElement, r: DOMRect, side: "top" | "bottom" | "left" | "right", align: "start" | "center" | "end", gap: number) {
-  const pad = 8;
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  el.style.maxHeight = "";
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  const room = { bottom: vh - r.bottom - gap - pad, top: r.top - gap - pad, right: vw - r.right - gap - pad, left: r.left - gap - pad };
-  const flip = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
-  let s: keyof typeof room = side;
-  let a = align;
-  if (room[s] < (s === "top" || s === "bottom" ? h : w) && room[flip[s]] > room[s]) s = flip[s];
-  // Beside it but no room either way (a phone): under it instead
-  if ((s === "left" || s === "right") && room[s] < w) s = room.bottom >= room.top ? "bottom" : "top";
-  let top: number;
-  let left: number;
-  if (s === "top" || s === "bottom") {
-    const fit = Math.min(h, Math.max(120, room[s]));
-    top = s === "bottom" ? r.bottom + gap : r.top - gap - fit;
-    left = a === "start" ? r.left : a === "end" ? r.right - w : r.left + r.width / 2 - w / 2;
-    if (a === "start" && left + w > vw - pad && r.right - w >= pad) (a = "end"), (left = r.right - w);
-    else if (a === "end" && left < pad && r.left + w <= vw - pad) (a = "start"), (left = r.left);
-    left = Math.min(Math.max(pad, left), vw - pad - w);
-    if (h > fit) el.style.maxHeight = `${fit}px`;
-  } else {
-    left = s === "right" ? r.right + gap : r.left - gap - w;
-    top = a === "start" ? r.top : a === "end" ? r.bottom - h : r.top + r.height / 2 - h / 2;
-    if (a === "start" && top + h > vh - pad && r.bottom - h >= pad) (a = "end"), (top = r.bottom - h);
-    else if (a === "end" && top < pad && r.top + h <= vh - pad) (a = "start"), (top = r.top);
-    top = Math.min(Math.max(pad, top), Math.max(pad, vh - pad - h));
-    if (h > vh - 2 * pad) el.style.maxHeight = `${vh - 2 * pad}px`;
-  }
-  el.style.top = `${Math.round(top)}px`;
-  el.style.left = `${Math.round(left)}px`;
-  el.dataset.side = s;
-  el.dataset.align = a;
+function useLayer({ open, panel, trigger, back = trigger, onClose, modal = false }: {
+  open: boolean; panel: React.RefObject<HTMLElement | null>; trigger: () => HTMLElement | null | undefined;
+  /** Gets the focus back, when that isn't the trigger */ back?: () => HTMLElement | null | undefined;
+  onClose: (why: "escape" | "press" | "focus") => void; /** Only Escape closes it */ modal?: boolean;
+}) {
+  const now = React.useRef({ trigger, back, onClose });
+  React.useLayoutEffect(() => { now.current = { trigger, back, onClose }; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const layers = () => [...document.querySelectorAll<HTMLElement>("[data-ami-layer]")];
+    const level = 1 + Math.max(0, ...layers().map((n) => Number(n.dataset.amiLayer)));
+    el.dataset.amiLayer = `${level}`;
+    const above = () => layers().filter((n) => n !== el && !n.contains(el) && (el.contains(n) || Number(n.dataset.amiLayer) > level));
+    const ours = (t: EventTarget | null) => t instanceof Node && [el, now.current.trigger(), ...above()].some((n) => n?.contains(t));
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || above().length) return;
+      e.preventDefault();
+      now.current.onClose("escape");
+    };
+    const press = (e: Event) => { if (!ours(e.target)) now.current.onClose("press"); };
+    const focus = (e: Event) => { if (!ours(e.target)) now.current.onClose("focus"); };
+    document.addEventListener("keydown", key);
+    if (!modal) document.addEventListener("pointerdown", press, true);
+    if (!modal) document.addEventListener("focusin", focus);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("focusin", focus);
+      delete el.dataset.amiLayer;
+      if (!el.contains(document.activeElement)) return;
+      const to = now.current.back();
+      const home = () => { if (to?.isConnected) to.focus({ preventScroll: true }); };
+      home();
+      // A press outside, or React putting the focus back, may still leave it on the bare page
+      setTimeout(() => { if (document.activeElement === document.body) home(); });
+    };
+  }, [open, panel, modal]);
 }
 
-/* ---------- Styles ---------- */
+type FloatSide = "top" | "bottom" | "left" | "right";
+type FloatAlign = "start" | "center" | "end";
+type FloatBox = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-pop (see Theming in the docs) */
-.ui-pop {
-  --ui-pop-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
-  --ui-pop-strong: var(--aui-ink, #171717);
-  --ui-pop-ink: var(--aui-ink, #171717);
-  --ui-pop-muted: var(--aui-muted, #8f8f8f);
-  --ui-pop-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
-  --ui-pop-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* A white card in the top layer: a 1px edge and a deeper drop */
-  position: fixed;
-  inset: auto;
-  z-index: 1000;
-  display: block;
-  box-sizing: border-box;
-  max-height: calc(100vh - 16px);
-  margin: 0;
-  border: 0;
-  transform-origin: top left;
-  animation: ui-pop-in 220ms var(--ui-pop-ease) both;
-  max-width: calc(100vw - 16px);
-}
-/* Unstyled: the browser's popover look switched off at no weight, so any class of yours wins */
-:where(.ui-pop) { padding: 0; background: none; color: inherit; overflow: visible; }
-/* The card itself – left out with unstyled, so your own classes draw it */
-.ui-pop:not([data-unstyled]) {
-  /* Fits its content up to 360px – a long URL or name wraps instead of stretching it; the width prop lifts the cap */
-  max-width: min(360px, calc(100vw - 16px));
-  padding: 16px;
-  border-radius: calc(var(--aui-radius-lg, 10px) + 6px);
-  background: var(--ui-pop-surface);
-  box-shadow: var(--ui-pop-shadow);
-  color: var(--ui-pop-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 400;
-  text-align: start;
-  overflow: auto;
-  overscroll-behavior: contain;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-pop::backdrop { display: none; }
-.ui-pop:focus { outline: none; }
-.ui-pop *, .ui-pop *::before, .ui-pop *::after { box-sizing: border-box; }
-
-/* It grows out of the side and edge it is attached to */
-.ui-pop[data-align="end"] { transform-origin: top right; }
-.ui-pop[data-align="center"] { transform-origin: top center; }
-.ui-pop[data-side="top"] { transform-origin: bottom left; animation-name: ui-pop-in-up; }
-.ui-pop[data-side="top"][data-align="end"] { transform-origin: bottom right; }
-.ui-pop[data-side="top"][data-align="center"] { transform-origin: bottom center; }
-.ui-pop[data-side="right"] { transform-origin: top left; animation-name: ui-pop-in-right; }
-.ui-pop[data-side="right"][data-align="end"] { transform-origin: bottom left; }
-.ui-pop[data-side="right"][data-align="center"] { transform-origin: center left; }
-.ui-pop[data-side="left"] { transform-origin: top right; animation-name: ui-pop-in-left; }
-.ui-pop[data-side="left"][data-align="end"] { transform-origin: bottom right; }
-.ui-pop[data-side="left"][data-align="center"] { transform-origin: center right; }
-
-.ui-pop__head { display: grid; gap: 2px; min-width: 0; }
-.ui-pop__head:not(:last-child) { margin-bottom: 14px; }
-.ui-pop__title { margin: 0; font-weight: 500; color: var(--ui-pop-strong); overflow-wrap: anywhere; }
-.ui-pop__desc { margin: 0; font-size: 12.5px; line-height: 17px; color: var(--ui-pop-muted); overflow-wrap: anywhere; }
-
-@keyframes ui-pop-in { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
-@keyframes ui-pop-in-up { from { opacity: 0; transform: scale(0.96) translateY(4px); } }
-@keyframes ui-pop-in-right { from { opacity: 0; transform: scale(0.96) translateX(-4px); } }
-@keyframes ui-pop-in-left { from { opacity: 0; transform: scale(0.96) translateX(4px); } }
-
-/* Touch screens: 15px text, so it reads like the rest of a phone UI */
-@media (pointer: coarse) {
-  .ui-pop { padding: 16px; font-size: 15px; line-height: 22px; }
-  .ui-pop__desc { font-size: 13px; line-height: 18px; }
+/** Where a w by h panel goes: the wanted side, else the roomier one, always 8px inside the view. */
+function placeFloat(a: FloatBox, w: number, h: number, view: { w: number; h: number }, side: FloatSide, align: FloatAlign, gap: number) {
+  const edge = 8;
+  const room = { top: a.top - gap - edge, bottom: view.h - a.bottom - gap - edge, left: a.left - gap - edge, right: view.w - a.right - gap - edge };
+  const other = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
+  const beside = (s: FloatSide) => s === "left" || s === "right";
+  let at = side;
+  if (room[at] < (beside(at) ? w : h) && room[other[at]] > room[at]) at = other[at];
+  if (beside(at) && room[at] < w) at = room.bottom >= h || room.bottom >= room.top ? "bottom" : "top";
+  const inside = (n: number, size: number, limit: number) => Math.max(edge, Math.min(n, limit - edge - size));
+  const along = (from: number, to: number, size: number, limit: number) => {
+    const spots = { start: from, center: (from + to - size) / 2, end: to - size };
+    const fits = (n: number) => n >= edge && n + size <= limit - edge;
+    const turned = align === "start" ? spots.end : spots.start;
+    return inside(align !== "center" && !fits(spots[align]) && fits(turned) ? turned : spots[align], size, limit);
+  };
+  // Beside something, or at a bare point, it may slide along it and use the whole height
+  const free = beside(at) || (a.top === a.bottom && a.left === a.right);
+  const max = free ? view.h - 2 * edge : Math.max(room[at], Math.min(160, view.h - 2 * edge));
+  const tall = Math.min(h, max);
+  const x = at === "right" ? a.right + gap : at === "left" ? a.left - gap - w : along(a.left, a.right, w, view.w);
+  const y = at === "bottom" ? a.bottom + gap : at === "top" ? a.top - gap - tall : along(a.top, a.bottom, tall, view.h);
+  return { side: at, x: Math.round(inside(x, w, view.w)), y: Math.round(inside(y, tall, view.h)), max };
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ui-pop { animation-duration: 1ms; }
+/** Lifts `panel` into the top layer and keeps it at its anchor while the page scrolls or either changes size. */
+function useFloat({ shown, panel, anchor, side, align, gap }: {
+  shown: boolean; panel: React.RefObject<HTMLElement | null>; anchor: () => Element | FloatBox | null | undefined; side: FloatSide; align: FloatAlign; gap: number;
+}) {
+  const find = React.useRef(anchor);
+  React.useLayoutEffect(() => { find.current = anchor; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!shown || !el) return;
+    // Without the popover API (old browsers, jsdom) it is a plain fixed box
+    if (!el.showPopover) el.style.display = "block";
+    else try { el.showPopover(); } catch { /* already up */ }
+    const place = () => {
+      const to = find.current();
+      if (!to) return;
+      const a = to instanceof Element ? to.getBoundingClientRect() : to;
+      const rtl = getComputedStyle(to instanceof Element ? to : el).direction === "rtl" && side !== "left" && side !== "right";
+      const line = rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      const at = placeFloat(a, el.offsetWidth, el.scrollHeight + el.offsetHeight - el.clientHeight, { w, h }, side, line, gap);
+      el.dataset.side = at.side;
+      Object.assign(el.style, {
+        left: `${at.x}px`, top: `${at.y}px`, maxHeight: `${at.max}px`,
+        // Grows out of the middle of what it belongs to
+        transformOrigin: `${Math.max(0, Math.min(el.offsetWidth, (a.left + a.right) / 2 - at.x))}px ${at.side === "top" ? "100%" : at.side === "bottom" ? "0" : `${Math.max(0, (a.top + a.bottom) / 2 - at.y)}px`}`,
+      });
+    };
+    place();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const to = find.current();
+    if (to instanceof Element) watch?.observe(to);
+    watch?.observe(el);
+    window.addEventListener("scroll", place, { capture: true, passive: true });
+    window.addEventListener("resize", place);
+    return () => {
+      watch?.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [shown, panel, side, align, gap]);
 }
 
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-pop {
-  --ui-pop-surface: var(--aui-overlay, var(--aui-surface, #19191b));
-  --ui-pop-strong: var(--aui-ink, #ededed);
-  --ui-pop-ink: var(--aui-ink, #ededed);
-  --ui-pop-muted: var(--aui-muted, #8b8b92);
-  --ui-pop-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.6));
-  color-scheme: dark;
+const floatCss = `
+.ami-float { position: fixed; inset: auto; display: block; width: max-content; max-width: min(320px, calc(100vw - 16px)); height: auto; margin: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; font-weight: 400; letter-spacing: normal; text-align: start; white-space: normal; cursor: default; animation: ami-float-in 180ms var(--ease) backwards; }
+.ami-float[data-side="bottom"] { --dy: -4px; }
+.ami-float[data-side="top"] { --dy: 4px; }
+.ami-float[data-side="right"] { --dx: -4px; }
+.ami-float[data-side="left"] { --dx: 4px; }
+.ami-float[data-leaving] { pointer-events: none; animation: ami-float-out 120ms ease-in forwards; }
+@keyframes ami-float-in { from { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.96); } }
+@keyframes ami-float-out { to { opacity: 0; transform: scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .ami-float { animation: none !important; } }
+`;
+const FLOAT = "ami-float-1";
+
+function FloatStyle() {
+  return <style href={FLOAT} precedence="ami-base">{floatCss}</style>;
 }
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+/* amami:end */
+
+const CONTROLS = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+export function Popover({
+  open, onClose, side = "bottom", align = "start", offset = 6, anchor, title, description, width, focusOnOpen = true, unstyled = false, role = "dialog",
+  className, style, children, ref, ...props
+}: PopoverProps) {
+  const id = React.useId();
+  const card = React.useRef<HTMLElement>(null);
+  const cardRef = useBothRefs(card, ref as React.Ref<HTMLElement>);
+  const mounted = useStay(open);
+  const base = () => anchor?.current ?? card.current?.parentElement;
+  const trigger = () => {
+    const el = base();
+    if (!el || el.matches(CONTROLS)) return el;
+    return [...el.querySelectorAll<HTMLElement>(CONTROLS)].find((n) => !card.current?.contains(n)) ?? el;
+  };
+  useFloat({ shown: mounted, panel: card, anchor: base, side, align, gap: offset });
+  useLayer({ open, panel: card, trigger, onClose });
+
+  // Open from the first render, it leaves the focus where it is
+  const was = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    if (open && focusOnOpen) (card.current?.querySelector<HTMLElement>("[data-autofocus]") ?? card.current?.querySelector<HTMLElement>(CONTROLS) ?? card.current)?.focus({ preventScroll: true });
+  }, [open, focusOnOpen]);
+
+  return (
+    <>
+      <Base />
+      <PanelStyle />
+      <FloatStyle />
+      <style href="ami-popover-1" precedence="ami">{css}</style>
+      {mounted && (
+        <div
+          tabIndex={-1} aria-labelledby={title ? `${id}-title` : undefined} aria-describedby={description ? `${id}-about` : undefined} {...props}
+          ref={cardRef} popover="manual" role={role} className={cx("ami ami-float ami-popover", !unstyled && "ami-pop ami-popover__card", className)} style={{ width, ...style }}
+          data-leaving={!open || undefined} inert={!open}
+        >
+          {title && <h3 id={`${id}-title`}>{title}</h3>}
+          {description && <p id={`${id}-about`} className="ami-popover__about">{description}</p>}
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
+const css = `
+.ami-popover { max-width: calc(100vw - 16px); border: 0; background: none; color: var(--ink); }
+.ami-popover:focus-visible { outline: none; }
+.ami-popover__card { padding: 14px 16px 16px; border: 1px solid var(--line); background: var(--surface); }
+.ami-popover__card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ami-popover > h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-popover__about { max-width: 40ch; margin-top: 2px; color: var(--muted); }
+.ami-popover > :is(h3, p.ami-popover__about) + :not(.ami-popover__about) { margin-top: 12px; }
 `;

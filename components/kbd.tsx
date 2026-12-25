@@ -1,216 +1,141 @@
 "use client";
 
-import { useSyncExternalStore, type ComponentPropsWithRef } from "react";
+import * as React from "react";
 
 /*
- * Kbd – a single self-contained file.
- * A key chip for shortcuts in menus, tooltips and help lists: one key (Esc), or a combo in one chip (⌘K). The key
- * `mod` is ⌘ on a Mac and Ctrl everywhere else; screen readers hear the keys spelled out ("Command K").
- * The styles are injected below, so no extra files are needed.
+ * Kbd: one key or a combo in one chip. "mod" is Command on a Mac and Ctrl elsewhere.
+ * It takes the colour of the text around it. Self-contained; MIT, amami-ui.
  */
 
-export type KbdPlatform = "mac" | "other";
-
-export type KbdProps = ComponentPropsWithRef<"kbd"> & {
-  /**
-   * One key or a combo, e.g. "esc" or ["mod", "K"]. Named keys: mod, cmd, ctrl, alt (option), shift, enter, esc, tab,
-   * space, backspace, delete, up, down, left, right, pageup, pagedown, home, end – anything else is shown as it is.
-   * Leave it out to show the children as one plain key.
-   */
-  keys?: string | readonly string[];
-  /** sm: 18px high, 11px text – in menus and hints · md: 22px high, 12px text – in lists and help */
+export type KbdProps = React.ComponentProps<"kbd"> & {
+  /** A key or a combo: mod, cmd, ctrl, alt, shift, enter, esc, up and so on; others show as they are */
+  keys?: string | string[];
   size?: "sm" | "md";
-  /** Draw the keys for a Mac (⌘ ⌥ ⇧) or for Windows and Linux (Ctrl, Alt, Shift) – found out on its own when left out */
-  platform?: KbdPlatform;
+  /** Found out from the browser when left out */
+  platform?: "mac" | "other";
 };
 
-export function Kbd({ keys, size = "sm", platform, className, children, ...rest }: KbdProps) {
-  const detected = usePlatform();
-  const os = platform === "mac" || platform === "other" ? platform : detected;
-  const list = keys == null ? [] : (typeof keys === "string" ? [keys] : [...keys]).filter((k) => typeof k === "string" && k.trim() !== "");
-  const parts = list.map((k) => describe(k, os));
-  // Nothing to show – no keys, no children: no empty chip either
-  if (!parts.length && (children == null || children === false || children === "")) return null;
+/* amami:shared core */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+/* amami:end */
+
+// name: [on a Mac, elsewhere, spoken on a Mac, spoken elsewhere]
+const KEYS: Record<string, [string, string, string, string?]> = {
+  mod: ["⌘", "Ctrl", "Command", "Control"], cmd: ["⌘", "Win", "Command", "Windows"], ctrl: ["⌃", "Ctrl", "Control"],
+  alt: ["⌥", "Alt", "Option", "Alt"], shift: ["⇧", "Shift", "Shift"], enter: ["↵", "Enter", "Return", "Enter"],
+  esc: ["Esc", "Esc", "Escape"], tab: ["⇥", "Tab", "Tab"], space: ["Space", "Space", "Space"],
+  backspace: ["⌫", "Backspace", "Delete", "Backspace"], delete: ["⌦", "Del", "Forward delete", "Delete"],
+  up: ["↑", "↑", "Up arrow"], down: ["↓", "↓", "Down arrow"], left: ["←", "←", "Left arrow"], right: ["→", "→", "Right arrow"],
+  pageup: ["⇞", "PgUp", "Page up"], pagedown: ["⇟", "PgDn", "Page down"], home: ["↖", "Home", "Home"], end: ["↘", "End", "End"],
+};
+// Screen readers often skip these
+const SPOKEN: Record<string, string> = {
+  ".": "Period", ",": "Comma", "/": "Slash", "\\": "Backslash", ";": "Semicolon", "'": "Quote", "`": "Backquote",
+  "[": "Left bracket", "]": "Right bracket", "-": "Minus", "=": "Equals", "+": "Plus", "?": "Question mark",
+};
+
+const isMac = () => /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+const never = () => () => {};
+
+export function Kbd({ keys, children, size = "sm", platform, className, ...props }: KbdProps) {
+  const here = React.useSyncExternalStore(never, isMac, () => false);
+  const mac = platform ? platform === "mac" : here;
+  const list = (keys === undefined ? [] : Array.isArray(keys) ? keys : [keys]).filter(Boolean);
+  if (!list.length && (children === undefined || children === null || children === false || children === "")) return null;
+  const parts = list.map((key) => {
+    const known = Object.hasOwn(KEYS, key.toLowerCase()) ? KEYS[key.toLowerCase()] : undefined;
+    const plain = Array.from(key).length === 1 ? key.toUpperCase() : key;
+    return known ? { shown: known[mac ? 0 : 1], said: (mac ? undefined : known[3]) ?? known[2] } : { shown: plain, said: Object.hasOwn(SPOKEN, key) ? SPOKEN[key] : plain };
+  });
   return (
     <>
-      {/* React 19 hoists this into <head> once, no matter how many chips render */}
-      <style href="ui-kbd" precedence="default">
-        {css}
-      </style>
-      <kbd
-        className={["ui-kbd", className].filter(Boolean).join(" ")}
-        data-size={size === "md" ? "md" : "sm"}
-        data-os={os}
-        {...rest}
-      >
+      <Base />
+      <style href="ami-kbd-1" precedence="ami">{css}</style>
+      <kbd {...props} className={cx("ami-kbd", className)} data-size={size}>
         {parts.length ? (
           <>
-            {/* The glyphs are for the eye; the spelled-out names for screen readers ("Command Shift P") */}
-            <span className="ui-kbd__keys" aria-hidden="true">
-              {parts.map((p, i) => (
-                <span key={i} className="ui-kbd__key" data-glyph={p.glyph ? "" : undefined}>
-                  {p.label}
-                </span>
-              ))}
-            </span>
-            <span className="ui-kbd__sr">{parts.map((p) => p.spoken).join(" ")}</span>
+            <span className="ami-sr">{parts.map((p) => p.said).join(" ")}</span>
+            {parts.map((p, i) => <span key={i} aria-hidden="true">{p.shown}</span>)}
           </>
-        ) : (
-          children
-        )}
+        ) : children}
       </kbd>
     </>
   );
 }
 
-/* ---------- Keys ---------- */
-
-type Named = { mac: string; other: string; spoken: [mac: string, other: string]; glyph?: boolean };
-
-const NAMED: Record<string, Named> = {
-  mod: { mac: "⌘", other: "Ctrl", spoken: ["Command", "Control"], glyph: true },
-  cmd: { mac: "⌘", other: "⌘", spoken: ["Command", "Command"], glyph: true },
-  ctrl: { mac: "⌃", other: "Ctrl", spoken: ["Control", "Control"], glyph: true },
-  alt: { mac: "⌥", other: "Alt", spoken: ["Option", "Alt"], glyph: true },
-  shift: { mac: "⇧", other: "Shift", spoken: ["Shift", "Shift"], glyph: true },
-  enter: { mac: "↵", other: "Enter", spoken: ["Return", "Enter"], glyph: true },
-  esc: { mac: "Esc", other: "Esc", spoken: ["Escape", "Escape"] },
-  tab: { mac: "Tab", other: "Tab", spoken: ["Tab", "Tab"] },
-  space: { mac: "Space", other: "Space", spoken: ["Space", "Space"] },
-  backspace: { mac: "⌫", other: "Backspace", spoken: ["Delete", "Backspace"], glyph: true },
-  delete: { mac: "⌦", other: "Del", spoken: ["Forward delete", "Delete"], glyph: true },
-  up: { mac: "↑", other: "↑", spoken: ["Up arrow", "Up arrow"], glyph: true },
-  down: { mac: "↓", other: "↓", spoken: ["Down arrow", "Down arrow"], glyph: true },
-  left: { mac: "←", other: "←", spoken: ["Left arrow", "Left arrow"], glyph: true },
-  right: { mac: "→", other: "→", spoken: ["Right arrow", "Right arrow"], glyph: true },
-  pageup: { mac: "PgUp", other: "PgUp", spoken: ["Page up", "Page up"] },
-  pagedown: { mac: "PgDn", other: "PgDn", spoken: ["Page down", "Page down"] },
-  home: { mac: "Home", other: "Home", spoken: ["Home", "Home"] },
-  end: { mac: "End", other: "End", spoken: ["End", "End"] },
-};
-
-/** Other spellings people use for the same key */
-const ALIAS: Record<string, string> = {
-  command: "cmd", meta: "cmd", "⌘": "cmd", control: "ctrl", option: "alt", opt: "alt", return: "enter", escape: "esc",
-  del: "delete", arrowup: "up", arrowdown: "down", arrowleft: "left", arrowright: "right", pgup: "pageup", pgdn: "pagedown",
-};
-
-/** Spoken names for punctuation a screen reader might skip */
-const SPOKEN: Record<string, string> = {
-  ".": "Period", ",": "Comma", "/": "Slash", "\\": "Backslash", "?": "Question mark", "[": "Left bracket",
-  "]": "Right bracket", "-": "Minus", "+": "Plus", "=": "Equals", ";": "Semicolon", "'": "Quote", "`": "Backtick",
-};
-
-const describe = (raw: string, os: KbdPlatform) => {
-  const key = raw.trim();
-  const id = ALIAS[key.toLowerCase()] ?? key.toLowerCase();
-  const named = NAMED[id];
-  if (named) {
-    const mac = os === "mac";
-    const label = mac ? named.mac : named.other;
-    return { label, spoken: named.spoken[mac ? 0 : 1], glyph: !!named.glyph && label.length === 1 };
-  }
-  // A single letter reads as a capital, like on the key itself
-  const label = key.length === 1 ? key.toUpperCase() : key;
-  return { label, spoken: SPOKEN[key] ?? label, glyph: false };
-};
-
-/* ---------- Platform ---------- */
-
-const noop = () => () => {};
-const isMac = () => {
-  if (typeof navigator === "undefined") return false;
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  return /mac|iphone|ipad|ipod/i.test(nav.userAgentData?.platform || nav.platform || nav.userAgent || "");
-};
-/** "other" on the server and during hydration, then the real platform – no hydration mismatch */
-const usePlatform = (): KbdPlatform => (useSyncExternalStore(noop, isMac, () => false) ? "mac" : "other");
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-kbd (see Theming in the docs). A small white keycap with a 1px edge and a
-   slightly heavier bottom, like a key on the keyboard */
-.ui-kbd {
-  --ui-kbd-bg: var(--aui-surface, #ffffff);
-  --ui-kbd-ink: var(--aui-muted, #616161);
-  --ui-kbd-line: var(--aui-border, #e3e3e3);
-  --ui-kbd-depth: #d9d9d9;
-  --h: 18px;
-  --pad: 5px;
-
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  min-width: var(--h);
-  height: var(--h);
-  margin: 0;
-  padding: 0 var(--pad);
-  border-radius: calc(var(--aui-radius-sm, 7px) - 2px);
-  background: var(--ui-kbd-bg);
-  box-shadow: inset 0 0 0 1px var(--ui-kbd-line), inset 0 -1px 0 var(--ui-kbd-depth);
-  color: var(--ui-kbd-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 11px;
-  font-weight: 500;
-  font-style: normal;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  vertical-align: middle;
-  font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
-  user-select: none;
-}
-.ui-kbd[data-size="md"] {
-  --h: 22px;
-  --pad: 6px;
-  border-radius: calc(var(--aui-radius-sm, 7px) - 1px);
-  font-size: 12px;
-}
-
-/* A combo sits in one chip: ⌘K close together, "Ctrl K" with a small space – left to right even in RTL text, like
-   the keys are pressed */
-.ui-kbd__keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  direction: ltr;
-  unicode-bidi: isolate;
-  /* The heavier bottom edge takes a pixel – the glyphs sit a half pixel higher to look centred */
-  translate: 0 -0.5px;
-}
-.ui-kbd[data-os="other"] .ui-kbd__keys { gap: 3px; }
-/* ⌘ ⇧ ⌥ and arrows look small next to letters in most fonts – a touch larger */
-.ui-kbd__key[data-glyph] { font-size: 1.1em; }
-
-/* Read by screen readers, not drawn */
-.ui-kbd__sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-.ui-kbd:has(.ui-kbd__sr) { position: relative; }
-
-/* Windows high contrast: the shadows are dropped, an edge keeps the chip visible */
-@media (forced-colors: active) {
-  .ui-kbd { border: 1px solid CanvasText; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-kbd {
-  --ui-kbd-bg: var(--aui-surface, #232326);
-  --ui-kbd-ink: var(--aui-muted, #a1a1a6);
-  --ui-kbd-line: var(--aui-border, #34343a);
-  --ui-kbd-depth: #1a1a1d;
-}
+const css = `
+.ami-kbd { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 4px; background: color-mix(in srgb, currentColor 4%, transparent); color: inherit; font-family: var(--ami-font, inherit); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; vertical-align: middle; }
+.ami-kbd[data-size="md"] { min-width: 24px; height: 24px; padding: 0 7px; gap: 4px; border-radius: 6px; font-size: 13px; }
 `;

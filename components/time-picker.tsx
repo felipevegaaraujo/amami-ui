@@ -1,739 +1,494 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import * as React from "react";
 
 /*
- * Time Picker – a single self-contained file.
- * A time of day: a field in the Text Field's look you can type into ("9", "930", "9:30 pm", "21.30") or open for a
- * list of times every few minutes – the chosen one has a check, a soft highlight glides to where the pointer or the
- * arrow keys are. 12 or 24 hours follow the locale unless you set them. Times outside min / max aren't offered, and
- * anything that isn't a time puts the last good one back. The value is "HH:mm" (24 h), like a native time input.
- * The list sits in the top layer, so a card's overflow never cuts it. The styles are injected below, so no extra
- * files are needed.
+ * Time Picker: a time of day you type or pick from a list. Values are wall-clock "HH:mm", like a
+ * native time input, so no time zone moves them. Self-contained; MIT, amami-ui.
  */
 
 export type TimePickerProps = {
-  /** The chosen time as "HH:mm" (24 h) – makes it controlled; null shows the placeholder */
+  /** "HH:mm", 24 hours */
   value?: string | null;
-  /** Starting time when uncontrolled */
   defaultValue?: string | null;
-  /** Called with "HH:mm", or null when the field is cleared */
+  /** null when the field is cleared */
   onChange?: (value: string | null) => void;
-  /** Minutes between the times in the list – typing can still set any minute */
+  /** Minutes between the times in the list, counted from min; any minute can be typed */
   step?: number;
-  /** The earliest time, "HH:mm" – the list starts here */
+  /** "HH:mm" */
   min?: string;
-  /** The latest time, "HH:mm" */
+  /** "HH:mm"; ignored when it lies before min */
   max?: string;
-  /** 12 (9:30 PM) or 24 (21:30) hours – defaults to the locale's */
+  /** 9:30 PM or 21:30; the locale's own when left out */
   hourCycle?: 12 | 24;
-  /** BCP 47 locale for how times are written – defaults to the browser's */
+  /** BCP 47; the browser's when left out */
   locale?: string;
-  /** Shown while nothing is chosen – defaults to an example time in the right format */
   placeholder?: string;
-  /** Shown above the field and tied to it */
-  label?: ReactNode;
-  /** A quiet line under the field – the error takes its place while there is one */
-  hint?: ReactNode;
-  /** Marks the field invalid and shows this under it, in place of the hint */
-  error?: ReactNode;
-  /** "Optional" next to the label */
+  label?: React.ReactNode;
+  hint?: React.ReactNode;
+  /** Marks the field invalid and takes the hint's place */
+  error?: React.ReactNode;
   optional?: boolean;
-  /** sm 28 · md 32 · lg 36 high */
   size?: "sm" | "md" | "lg";
-  disabled?: boolean;
-  /** Sends "HH:mm" with a form, through a hidden input */
+  /** Sends "HH:mm" with a form */
   name?: string;
   required?: boolean;
-  id?: string;
+  /** Goes to the wrapper; every other input prop goes to the field */
   className?: string;
-  "aria-label"?: string;
-  ref?: Ref<HTMLInputElement>;
-};
+  ref?: React.Ref<HTMLInputElement>;
+} & Omit<React.ComponentPropsWithoutRef<"input">, "value" | "defaultValue" | "onChange" | "type" | "size" | "min" | "max" | "step" | "name" | "role">;
 
-/* ---------- Times as minutes after midnight ---------- */
+/* amami:shared core controlled panel icon motion */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-const DAY = 24 * 60;
-const pad = (n: number) => String(n).padStart(2, "0");
-/** "HH:mm" (seconds allowed) → minutes, or null */
-const fromValue = (v?: string | null) => {
-  const m = typeof v === "string" ? v.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/) : null;
-  if (!m) return null;
-  const h = Number(m[1]);
-  const mi = Number(m[2]);
-  return h < 24 && mi < 60 ? h * 60 + mi : null;
-};
-const toValue = (t: number) => `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
-const norm = (s: string) => s.toLowerCase().replace(/[.\s\u00a0\u202f]/g, "");
-/** The zeros of the digit sets people type times in (Arabic-Indic, Persian, Devanagari, Bengali, Thai, full-width …) */
-const ZEROS = [0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xe50, 0xed0, 0xf20, 0x1040, 0x17e0, 0x1810, 0xff10];
-/** "٩:٣٠" → "9:30" */
-const latinDigits = (s: string) =>
-  s.replace(/\p{Nd}/gu, (c) => {
-    const cp = c.codePointAt(0)!;
-    const zero = ZEROS.find((z) => cp >= z && cp <= z + 9);
-    return zero == null ? c : String(cp - zero);
-  });
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-/** A locale the browser knows, or undefined (the browser's own) */
-function safeLocale(locale?: string) {
-  if (!locale) return undefined;
-  try {
-    return Intl.getCanonicalLocales(locale)[0];
-  } catch {
-    return undefined;
-  }
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/**
- * What people type: "9", "930", "9:30", "09.30", "9h30", "9:30 pm", "9p", "21:30", "2130" – and the locale's own day
- * periods, before or after ("下午3:30", "오후 3:30"). Without a period the hour is read as 24 h.
- */
-function parseTime(text: string, am: Set<string>, pm: Set<string>): number | null {
-  const t = latinDigits(text).trim().toLowerCase();
-  if (!t) return null;
-  let pre = "";
-  let post = "";
-  let h: number;
-  let mi = 0;
-  const a = t.match(/^(\D*?)\s*(\d{1,2})(?:\s*[:.h]\s*(\d{2}))?\s*(\D*)$/);
-  const b = a ? null : t.match(/^(\D*?)\s*(\d{3,4})\s*(\D*)$/);
-  if (a) {
-    [, pre, , , post] = a;
-    h = Number(a[2]);
-    mi = a[3] ? Number(a[3]) : 0;
-  } else if (b) {
-    [, pre, , post] = b;
-    h = Number(b[2].slice(0, -2));
-    mi = Number(b[2].slice(-2));
-  } else return null;
-  const before = norm(pre);
-  const after = norm(post);
-  if (before && after) return null;
-  const word = before || after;
-  const period = !word ? null : am.has(word) ? "am" : pm.has(word) ? "pm" : undefined;
-  if (period === undefined || mi > 59) return null;
-  if (period) {
-    if (h < 1 || h > 12) return null;
-    h = (h % 12) + (period === "pm" ? 12 : 0);
-  } else if (h === 24 && mi === 0) h = 0;
-  else if (h > 23) return null;
-  return h * 60 + mi;
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
+  };
+  return [value === undefined ? inner : value, set] as const;
 }
 
-/* ---------- Picker ---------- */
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+/* amami:end */
+
+const two = (n: number) => String(n).padStart(2, "0");
+const text24 = (m: number) => `${two(Math.floor(m / 60))}:${two(m % 60)}`;
+/** Minutes since midnight of "HH:mm", or null. */
+function minutesOf(time: string | null | undefined) {
+  const m = /^(\d\d?):(\d\d)(:\d\d)?$/.exec(time ?? "");
+  return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+}
+
+const never = () => () => {};
+/** The given locale, else the browser's; the server and the first render say en-US. */
+function useLocale(given?: string) {
+  const found = React.useSyncExternalStore(never, () => navigator.language, () => "en-US");
+  try { return new Intl.Locale(given || found).toString(); } catch { return "en-US"; }
+}
+/** Writes and reads times the way a locale does. */
+function makeClock(locale: string, cycle?: 12 | 24) {
+  const own = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
+  const twelve = cycle ? cycle === 12 : own === "h12" || own === "h11";
+  const format = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", hourCycle: twelve ? "h12" : "h23", timeZone: "UTC" });
+  const plain = (s: string) => s.replace(/[\u202f\u00a0]/g, " ");
+  const write = (m: number) => plain(format.format(m * 60_000));
+  const words = new Intl.DateTimeFormat(locale, { hour: "numeric", hourCycle: "h12", timeZone: "UTC" });
+  const half = (hour: number) => plain(words.formatToParts(hour * 3_600_000).find((p) => p.type === "dayPeriod")?.value.toLowerCase() ?? "");
+  const [am, pm] = [half(9), half(21)];
+  const digits = new Intl.NumberFormat(locale, { useGrouping: false });
+  const own10 = Array.from({ length: 10 }, (_, i) => digits.format(i));
+
+  /** 9, 930, 9:30 pm, 21.30, 9h30: minutes since midnight, or null. */
+  const read = (typed: string, inside: (m: number) => boolean = () => true) => {
+    let s = plain(typed).trim().toLowerCase();
+    own10.forEach((d, i) => { s = s.replaceAll(d, `${i}`); });
+    let later: boolean | undefined;
+    for (const [word, isPm] of [[pm, true], [am, false], ["p.m.", true], ["a.m.", false], ["pm", true], ["am", false], ["p", true], ["a", false]] as const) {
+      if (word && later === undefined && (s.endsWith(word) || s.startsWith(word))) { later = isPm; s = s.replace(word, "").trim(); }
+    }
+    const m = /^(\d{1,2})(?:\s*[:.,h\s]\s*(\d{0,2}))?\s*(?:h|uhr)?$/.exec(s) ?? /^(\d{1,2})(\d\d)$/.exec(s);
+    if (!m) return null;
+    // "9:3" is on its way to 9:30
+    const minute = m[2]?.length === 1 ? +m[2] * 10 : +(m[2] || 0);
+    let hour = +m[1];
+    if (hour > 23 || minute > 59 || (later === false && hour > 12)) return null;
+    if (later !== undefined && hour <= 12) hour = (hour % 12) + (later ? 12 : 0);
+    const at = hour * 60 + minute;
+    // "5" where only the afternoon is allowed means 5 PM
+    return twelve && later === undefined && hour < 12 && !inside(at) && inside(at + 720) ? at + 720 : at;
+  };
+  return { write, read };
+}
+
+/** Stays true for a moment after `open` ends, so the list can leave. */
+function useLinger(open: boolean, ms = 140) {
+  const [leaving, setLeaving] = React.useState(false);
+  const was = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    setLeaving(!open && !!window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }, [open]);
+  React.useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(false), ms);
+    return () => clearTimeout(timer);
+  }, [leaving, ms]);
+  return leaving && !open;
+}
+
+/** Lifts the open list into the top layer, as wide as its field and inside the window. */
+function usePlace(field: React.RefObject<HTMLElement | null>, card: React.RefObject<HTMLElement | null>, open: boolean) {
+  React.useLayoutEffect(() => {
+    const [at, el] = [field.current, card.current];
+    if (!open || !at || !el) return;
+    // Set here and not in the markup, so it also shows where popovers are unknown
+    if (typeof el.showPopover === "function") { el.popover = "manual"; if (!el.matches(":popover-open")) el.showPopover(); }
+    let up: boolean | undefined;
+    const place = () => {
+      const r = at.getBoundingClientRect();
+      const room = document.documentElement.clientHeight;
+      const [over, under] = [r.top - 14, room - r.bottom - 14];
+      const h = el.offsetHeight;
+      // Changes sides only when it has to
+      if (up === undefined || (up ? over : under) < h) up = under < h && over > under;
+      el.style.width = `${r.width}px`;
+      el.style.left = `${r.left}px`;
+      el.style.top = `${Math.max(8, Math.min(room - h - 8, up ? r.top - h - 6 : r.bottom + 6))}px`;
+      el.dataset.side = up ? "top" : "bottom";
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => { window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
+  }, [field, card, open]);
+}
 
 export function TimePicker({
-  value: valueProp,
-  defaultValue = null,
-  onChange,
-  step: stepProp = 15,
-  min,
-  max,
-  hourCycle,
-  locale,
-  placeholder,
-  label,
-  hint,
-  error,
-  optional = false,
-  size = "md",
-  disabled = false,
-  name,
-  required,
-  id,
-  className,
-  "aria-label": ariaLabel,
-  ref,
+  value, defaultValue = null, onChange, step = 15, min, max, hourCycle, locale: given, placeholder, label, hint, error, optional = false, size = "md",
+  disabled = false, readOnly = false, name, required, className, ref, id: ownId, form, onKeyDown, onBlur, onClick, "aria-describedby": described, ...rest
 }: TimePickerProps) {
-  const autoId = useId();
-  const inputId = id ?? `${autoId}-input`;
-  const listId = `${autoId}-list`;
-  const labelId = `${autoId}-label`;
-  const messageId = `${autoId}-message`;
-  const optionId = (i: number) => `${autoId}-option-${i}`;
+  const auto = React.useId();
+  const id = ownId ?? auto;
+  const box = React.useRef<HTMLDivElement>(null);
+  const input = React.useRef<HTMLInputElement>(null);
+  const list = React.useRef<HTMLDivElement>(null);
+  React.useImperativeHandle(ref, () => input.current!, []);
 
-  const loc = safeLocale(locale);
-  const { format, am, pm } = useMemo(() => {
-    const twelve = hourCycle === 12 || hourCycle === 24 ? hourCycle === 12 : /h1[12]/.test(new Intl.DateTimeFormat(loc, { hour: "numeric" }).resolvedOptions().hourCycle ?? "");
-    const f = new Intl.DateTimeFormat(loc, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", hourCycle: twelve ? "h12" : "h23" });
-    // The locale's own words for before and after noon, so "下午3:30" or "3:30 nachm." can be typed too
-    const period = (h: number) => {
-      const part = new Intl.DateTimeFormat(loc, { hour: "numeric", hourCycle: "h12" }).formatToParts(new Date(2000, 0, 1, h)).find((p) => p.type === "dayPeriod");
-      return part ? norm(part.value) : "";
-    };
-    return {
-      format: (t: number) => f.format(new Date(2000, 0, 1, Math.floor(t / 60), t % 60)),
-      am: new Set(["a", "am", period(1)].filter(Boolean)),
-      pm: new Set(["p", "pm", period(13)].filter(Boolean)),
-    };
-  }, [loc, hourCycle]);
+  const [time, setTime] = useControlled<string | null>(value, defaultValue);
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const [active, setActive] = React.useState(0);
+  // The keys chose a row after typing, so Enter takes the row and not the text
+  const [walked, setWalked] = React.useState(false);
+  const shown = open && !disabled && !readOnly;
+  const leaving = useLinger(shown);
+  usePlace(box, list, shown);
 
-  const step = Number.isFinite(stepProp) ? Math.min(DAY, Math.max(1, Math.round(stepProp))) : 15;
-  const minT = fromValue(min) ?? 0;
-  const maxRaw = fromValue(max);
-  const maxT = maxRaw != null && maxRaw >= minT ? maxRaw : DAY - 1;
-  const times = useMemo(() => {
-    const out: number[] = [];
-    for (let t = minT; t <= maxT; t += step) out.push(t);
-    return out;
-  }, [minT, maxT, step]);
+  const locale = useLocale(given);
+  const clock = React.useMemo(() => makeClock(locale, hourCycle), [locale, hourCycle]);
+  const lowest = minutesOf(min) ?? 0;
+  const top = minutesOf(max);
+  const highest = top !== null && top >= lowest ? top : 1439;
+  const inside = (m: number) => m >= lowest && m <= highest;
+  const by = Number.isFinite(step) && step >= 1 ? Math.round(step) : 15;
+  const times = Array.from({ length: Math.floor((highest - lowest) / by) + 1 }, (_, i) => lowest + i * by);
+  const now = minutesOf(time);
+  const at = Math.min(active, times.length - 1);
+  /** The row at a time, or the next one after it */
+  const rowOf = (m: number) => { const i = times.findIndex((t) => t >= m); return i < 0 ? times.length - 1 : i; };
 
-  const [own, setOwn] = useState<number | null>(() => fromValue(defaultValue));
-  const value = valueProp !== undefined ? fromValue(valueProp) : own;
-  const shown = value != null ? format(value) : "";
-
-  const [text, setText] = useState(shown);
-  const [editing, setEditing] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  const [glow, setGlow] = useState<{ top: number; height: number } | null>(null);
-  const navigated = useRef(false);
-  const center = useRef(false);
-
-  const input = useRef<HTMLInputElement | null>(null);
-  const box = useRef<HTMLDivElement | null>(null);
-  const list = useRef<HTMLDivElement | null>(null);
-
-  // While not typing, the field shows the chosen time in the locale's format
-  const fieldText = editing ? text : shown;
-  const invalid = Boolean(error);
-  const message = shows(error) ? error : shows(hint) ? hint : null;
-  const scale = SIZES.includes(size) ? size : "md";
-
-  /** The list row closest to a time (the first one at or after it, else the last) */
-  const nearest = (t: number) => {
-    const i = times.findIndex((x) => x >= t);
-    return i < 0 ? times.length - 1 : i;
+  const centre = React.useRef(false);
+  const scrollTo = (i: number, middle: boolean) => {
+    const el = list.current;
+    const row = el?.querySelectorAll<HTMLElement>("[role=option]")[i];
+    if (!el || !row) return;
+    const above = row.offsetTop - 4;
+    const below = row.offsetTop + row.offsetHeight + 4 - el.clientHeight;
+    if (middle) el.scrollTop = (above + below) / 2;
+    else if (el.scrollTop > above) el.scrollTop = above;
+    else if (el.scrollTop < below) el.scrollTop = below;
   };
-  const now = () => {
+  React.useLayoutEffect(() => { if (centre.current && shown) { centre.current = false; scrollTo(at, true); } });
+
+  const show = (row?: number) => {
     const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
-  };
-
-  const show = (at?: number) => {
-    if (disabled || !times.length) return;
-    const exact = value != null ? times.indexOf(value) : -1;
-    setActive(at ?? (exact >= 0 ? exact : nearest(value ?? now())));
-    navigated.current = false;
-    center.current = true;
+    if (!shown) centre.current = true;
+    setActive(row ?? rowOf(now ?? d.getHours() * 60 + d.getMinutes()));
+    setWalked(false);
     setOpen(true);
   };
-  const hide = () => {
-    setOpen(false);
-    setGlow(null);
+  const save = (m: number | null) => {
+    setDraft(null);
+    setWalked(false);
+    const next = m === null ? null : text24(m);
+    if (m === now) return;
+    setTime(next);
+    onChange?.(next);
   };
-  const commit = (t: number | null) => {
-    if (valueProp === undefined) setOwn(t);
-    if (t !== value) onChange?.(t == null ? null : toValue(t));
-    setEditing(false);
+  /** Keeps what was typed if it is a time that is allowed, else goes back to the last good one. */
+  const keep = () => {
+    if (draft === null) return;
+    const read = draft.trim() ? clock.read(draft, inside) : null;
+    if (!draft.trim()) save(null);
+    else if (read !== null && inside(read)) save(read);
+    else setDraft(null);
   };
-  const pick = (i: number) => {
-    if (i < 0 || i >= times.length) return;
-    commit(times[i]);
-    hide();
+  const type = (typed: string) => {
+    setDraft(typed);
+    const read = clock.read(typed, inside);
+    const row = read === null ? undefined : rowOf(read);
+    if (!shown) show(row);
+    else if (row !== undefined) { setActive(row); scrollTo(row, true); }
+    setWalked(false);
   };
-  /** The typed text: a time inside min / max is kept, an empty field clears, anything else puts the last time back */
-  const settle = () => {
-    if (!editing) return;
-    const t = text.trim() ? parseTime(text, am, pm) : null;
-    if (!text.trim()) commit(null);
-    else if (t != null && t >= minT && t <= maxT) commit(t);
-    else setEditing(false);
+  const walk = (to: number) => {
+    const row = Math.max(0, Math.min(times.length - 1, to));
+    setActive(row);
+    setWalked(true);
+    scrollTo(row, false);
   };
+  const pick = (i: number) => { save(times[i]); setOpen(false); };
 
-  const type = (next: string) => {
-    setText(next);
-    setEditing(true);
-    navigated.current = false;
-    if (!times.length) return;
-    // The list follows what is typed: the time it reads as, or the first row that starts with it
-    const t = next.trim() ? parseTime(next, am, pm) : null;
-    const q = norm(latinDigits(next));
-    const hit = t != null ? nearest(t) : q ? times.findIndex((x) => norm(latinDigits(format(x))).startsWith(q)) : -1;
-    if (!open) {
-      center.current = true;
-      setOpen(true);
-    }
-    if (hit >= 0) setActive(hit);
-  };
-
-  // Into the top layer, under the field (or above it when there is more room there); it follows on scroll
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!open || !el) return;
-    if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-    const update = (e?: Event) => {
-      // The list's own scrolling doesn't move it
-      if (e?.type === "scroll" && e.target instanceof Node && el.contains(e.target)) return;
-      if (box.current) place(el, box.current);
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
-    };
-  }, [open]);
-
-  // The highlight glides to the active time; the list keeps it in view (centred when it opens)
-  useLayoutEffect(() => {
-    if (!open || active < 0) return;
-    const el = list.current;
-    const row = el?.querySelector<HTMLElement>(`[data-index="${active}"]`);
-    if (!el || !row) return;
-    setGlow({ top: row.offsetTop, height: row.offsetHeight });
-    if (center.current) {
-      el.scrollTop = row.offsetTop - (el.clientHeight - row.offsetHeight) / 2;
-      center.current = false;
-    } else row.scrollIntoView({ block: "nearest" });
-  }, [active, open]);
-
-  // A press anywhere else closes it; what was typed is settled when the field loses the focus
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (box.current?.contains(target) || list.current?.contains(target)) return;
-      hide();
-    };
-    document.addEventListener("pointerdown", down, true);
-    return () => document.removeEventListener("pointerdown", down, true);
-  }, [open]);
-
-  const move = (by: number) => {
-    if (!open) return show();
-    navigated.current = true;
-    setActive((a) => Math.min(times.length - 1, Math.max(0, (a < 0 ? 0 : a) + by)));
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return;
-    const page = Math.max(1, Math.round(60 / step));
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        if (e.altKey && !open) show();
-        else move(1);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        move(-1);
-        break;
-      case "PageDown":
-        if (!open) return;
-        e.preventDefault();
-        move(page);
-        break;
-      case "PageUp":
-        if (!open) return;
-        e.preventDefault();
-        move(-page);
-        break;
-      case "Enter":
-        if (open && navigated.current && active >= 0) {
-          e.preventDefault();
-          pick(active);
-        } else if (editing || open) {
-          e.preventDefault();
-          settle();
-          hide();
-        }
-        break;
-      case "Escape":
-        if (open) {
-          e.preventDefault();
-          e.stopPropagation();
-          hide();
-        } else if (editing) {
-          e.preventDefault();
-          setEditing(false);
-        }
-        break;
-      case "Tab":
-        hide();
-        break;
+  const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || readOnly) return;
+    const hour = Math.max(1, Math.round(60 / by));
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ...(shown && { PageDown: hour, PageUp: -hour }) };
+    if (e.key in steps) { e.preventDefault(); if (shown) walk(at + steps[e.key]); else show(); }
+    else if (e.key === "Enter" && (shown || draft !== null)) {
+      e.preventDefault();
+      if (shown && (walked || draft === null)) pick(at);
+      else { keep(); setOpen(false); }
+    } else if (e.key === "Escape" && (shown || draft !== null)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (shown) setOpen(false); else setDraft(null);
     }
   };
 
-  const ph = placeholder ?? format(9 * 60);
+  React.useEffect(() => {
+    if (!shown) return;
+    const outside = (e: Event) => { const n = e.target as Node; if (!box.current?.contains(n) && !list.current?.contains(n)) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [shown]);
+  const reset = React.useRef(() => {});
+  React.useEffect(() => { reset.current = () => { setDraft(null); if (value === undefined) setTime(defaultValue); }; });
+  React.useEffect(() => {
+    const onReset = (e: Event) => { if (e.target === input.current?.form && !e.defaultPrevented) reset.current(); };
+    document.addEventListener("reset", onReset);
+    return () => document.removeEventListener("reset", onReset);
+  }, []);
 
+  const note = error || hint;
   return (
-    <div
-      className={["ui-tpk", className].filter(Boolean).join(" ")}
-      data-size={scale}
-      data-open={open || undefined}
-      data-invalid={invalid || undefined}
-      data-disabled={disabled || undefined}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many pickers render */}
-      <style href="ui-time-picker" precedence="default">
-        {css}
-      </style>
-      {label != null && (
-        <div className="ui-tpk__head">
-          <label className="ui-tpk__label" id={labelId} htmlFor={inputId}>
-            {label}
-          </label>
-          {optional && <span className="ui-tpk__optional">Optional</span>}
-        </div>
-      )}
-      <div ref={box} className="ui-tpk__box" onClick={() => input.current?.focus()}>
-        <span className="ui-tpk__icon" aria-hidden="true">
-          <ClockIcon />
-        </span>
+    <div className={cx("ami ami-timep", className)} data-size={size}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-timep-1" precedence="ami">{css}</style>
+      {(label || optional) && <div className="ami-timep__label"><label htmlFor={id} id={`${id}-label`}>{label}</label>{optional && <small>Optional</small>}</div>}
+      <div ref={box} className="ami-timep__box">
         <input
-          ref={(el) => {
-            input.current = el;
-            if (typeof ref === "function") ref(el);
-            else if (ref) ref.current = el;
-          }}
-          id={inputId}
-          className="ui-tpk__input"
-          type="text"
-          role="combobox"
-          inputMode="text"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
-          aria-label={ariaLabel}
-          aria-describedby={message ? messageId : undefined}
-          aria-invalid={invalid || undefined}
-          aria-required={required || undefined}
-          placeholder={ph}
-          disabled={disabled}
-          value={fieldText}
-          onChange={(e) => type(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPointerDown={() => !open && show()}
-          onBlur={() => {
-            settle();
-            hide();
-          }}
+          {...rest} ref={input} id={id} form={form} type="text" role="combobox" className="ami-input" autoComplete="off" spellCheck={false} disabled={disabled} readOnly={readOnly} required={required}
+          value={draft ?? (now === null ? "" : clock.write(now))} placeholder={placeholder ?? clock.write(540)}
+          aria-autocomplete="list" aria-expanded={shown} aria-controls={shown ? `${id}-list` : undefined} aria-activedescendant={shown ? `${id}-${at}` : undefined}
+          aria-describedby={cx(described, note ? `${id}-note` : "") || undefined} aria-invalid={error ? true : undefined}
+          onChange={(e) => type(e.target.value)} onKeyDown={onKey}
+          onClick={(e) => { onClick?.(e); if (shown || readOnly) return; e.currentTarget.select(); show(); }}
+          onBlur={(e) => { onBlur?.(e); keep(); setOpen(false); }}
         />
-        <button
-          type="button"
-          className="ui-tpk__toggle"
-          tabIndex={-1}
-          aria-label={open ? "Hide times" : "Show times"}
-          disabled={disabled}
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.stopPropagation();
-            input.current?.focus();
-            if (open) hide();
-            else show();
-          }}
-        >
-          <ChevronIcon />
-        </button>
+        {/* The keys open the list from the field, so this is for the pointer only */}
+        <span className="ami-timep__toggle" aria-hidden="true" onPointerDown={(e) => { e.preventDefault(); if (disabled || readOnly) return; input.current?.focus(); if (shown) setOpen(false); else show(); }} onMouseDown={(e) => e.preventDefault()}>
+          <Icon name="clock" />
+        </span>
+        {name && <input type="hidden" name={name} form={form} value={now === null ? "" : text24(now)} disabled={disabled} />}
       </div>
-      {name && <input type="hidden" name={name} value={value != null ? toValue(value) : ""} />}
-      {open && (
+      {note && <p key={error ? "error" : "hint"} id={`${id}-note`} className="ami-timep__note ami-swap" data-bad={error ? "" : undefined}>{note}</p>}
+      {(shown || leaving) && (
         <div
-          ref={list}
-          id={listId}
-          className="ui-tpk__list"
-          role="listbox"
-          aria-labelledby={label != null ? labelId : undefined}
-          aria-label={label == null ? ariaLabel ?? "Times" : undefined}
-          popover="manual"
+          ref={list} id={`${id}-list`} role="listbox" aria-label={rest["aria-label"] ?? (label ? undefined : "Times")} aria-labelledby={label && !rest["aria-label"] ? `${id}-label` : undefined}
+          className="ami-pop ami-timep__list" data-leaving={leaving || undefined} inert={leaving} style={{ "--at": at } as React.CSSProperties} onMouseDown={(e) => e.preventDefault()}
         >
-          {glow && <span className="ui-tpk__glow" aria-hidden="true" style={{ transform: `translateY(${glow.top}px)`, height: glow.height }} />}
+          <i className="ami-timep__glide" aria-hidden="true" />
           {times.map((t, i) => (
-            <div
-              key={t}
-              id={optionId(i)}
-              className="ui-tpk__option"
-              role="option"
-              data-index={i}
-              aria-selected={t === value}
-              data-active={i === active || undefined}
-              onPointerMove={() => {
-                navigated.current = true;
-                if (i !== active) setActive(i);
-              }}
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={() => pick(i)}
-            >
-              <span className="ui-tpk__time">{format(t)}</span>
-              <span className="ui-tpk__check" aria-hidden="true">
-                {t === value && <CheckIcon />}
-              </span>
+            <div key={t} id={`${id}-${i}`} role="option" aria-selected={t === now} onPointerMove={() => { if (i !== at) setActive(i); }} onClick={() => pick(i)}>
+              {clock.write(t)}
+              {t === now && <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path className="ami-draw" pathLength={1} d={ICONS.check} /></svg>}
             </div>
           ))}
         </div>
-      )}
-      {message && (
-        <p className="ui-tpk__message" id={messageId} key={shows(error) ? "error" : "hint"} aria-live={shows(error) ? "polite" : undefined}>
-          {message}
-        </p>
       )}
     </div>
   );
 }
 
-const SIZES = ["sm", "md", "lg"];
-/** Text or an element – not true, false, null or an empty string */
-const shows = (v: ReactNode) => v != null && typeof v !== "boolean" && v !== "";
-
-/** Under the field (or above it when there is more room there), as wide as the field, always inside the window */
-function place(el: HTMLElement, field: HTMLElement) {
-  const r = field.getBoundingClientRect();
-  const gap = 4;
-  const edge = 8;
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  const width = Math.min(Math.max(r.width, 120), vw - 2 * edge);
-  el.style.width = `${width}px`;
-  const want = Math.min(el.scrollHeight, 264);
-  const below = vh - r.bottom - gap - edge;
-  const above = r.top - gap - edge;
-  const up = below < Math.min(want, 160) && above > below;
-  const room = Math.max(120, Math.min(264, up ? above : below));
-  el.style.maxHeight = `${room}px`;
-  const h = Math.min(want, room);
-  el.style.left = `${Math.round(Math.min(Math.max(edge, r.left), vw - edge - width))}px`;
-  el.style.top = `${Math.round(up ? r.top - gap - h : r.bottom + gap)}px`;
-  el.toggleAttribute("data-up", up);
-}
-
-/* Icons: Hugeicons Free (MIT, © Hugeicons, hugeicons.com) – Clock 01, Arrow Down 01, Tick 02 */
-function ClockIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 8V12L14 14" />
-    </svg>
-  );
-}
-function ChevronIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M18 9C18 9 13.58 15 12 15C10.42 15 6 9 6 9" />
-    </svg>
-  );
-}
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path className="ui-tpk__tick" d="M5 14L8.5 17.5L19 6.5" pathLength={1} />
-    </svg>
-  );
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-tpk (see Theming in the docs) */
-.ui-tpk {
-  --ui-tpk-title: var(--aui-ink, #171717);
-  --ui-tpk-ink: var(--aui-ink, #171717);
-  --ui-tpk-subtle: var(--aui-muted, #8f8f8f);
-  --ui-tpk-faint: var(--aui-placeholder, #b5b5b5);
-  --ui-tpk-icon: var(--aui-muted, #8f8f8f);
-  --ui-tpk-surface: var(--aui-surface, #ffffff);
-  --ui-tpk-menu: var(--aui-overlay, var(--aui-surface, #ffffff));
-  --ui-tpk-line: var(--aui-border, #e6e6e8);
-  --ui-tpk-edge: var(--aui-border-strong, #d4d4d8);
-  --ui-tpk-edge-focus: var(--aui-border-strong, #b4b4bb);
-  --ui-tpk-glow: #f4f4f5;
-  --ui-tpk-readonly: #fafafa;
-  --ui-tpk-shadow-menu: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
-  --ui-tpk-danger: var(--aui-danger, #c4320a);
-  --ui-tpk-danger-edge: #ff8a7a;
-  --ui-tpk-danger-wash: color-mix(in srgb, var(--aui-red, #f04438) 4%, transparent);
-  --ui-tpk-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-tpk-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  --h: 36px;
-  --px: 12px;
-  --fs: 13.5px;
-  --radius: var(--aui-radius, 10px);
-
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  color: var(--ui-tpk-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-tpk[data-size="sm"] { --h: 32px; --px: 10px; --fs: 13px; --radius: calc(var(--aui-radius, 10px) - 1px); }
-.ui-tpk[data-size="lg"] { --h: 40px; --px: 14px; --fs: 14px; --radius: calc(var(--aui-radius, 10px) + 2px); }
-/* Touch screens: a comfortable tap height, and 16px text so iOS doesn't zoom in on focus */
-@media (pointer: coarse) {
-  .ui-tpk { --fs: 16px; }
-  .ui-tpk[data-size="sm"] { --h: 36px; }
-  .ui-tpk[data-size="md"] { --h: 40px; }
-  .ui-tpk[data-size="lg"] { --h: 44px; }
-}
-.ui-tpk *, .ui-tpk *::before, .ui-tpk *::after { box-sizing: border-box; }
-
-.ui-tpk__head { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0 2px; }
-.ui-tpk__label { min-width: 0; font-size: 13px; font-weight: 500; color: var(--ui-tpk-title); overflow-wrap: anywhere; cursor: default; }
-.ui-tpk__optional { flex: none; font-size: 12px; line-height: 16px; color: var(--ui-tpk-subtle); }
-
-/* The field: white with a 1px gray edge; hover and typing only darken that edge – no ring on a text field */
-.ui-tpk__box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: var(--h);
-  min-width: 0;
-  padding: 0 calc(var(--px) - 6px) 0 var(--px);
-  border-radius: var(--radius);
-  background: var(--ui-tpk-surface);
-  box-shadow: 0 0 0 1px var(--ui-tpk-line), 0 1px 2px rgba(0, 0, 0, 0.04);
-  cursor: text;
-  transition: box-shadow 160ms ease, background-color 160ms ease;
-}
-.ui-tpk__box:hover { box-shadow: 0 0 0 1px var(--ui-tpk-edge), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-tpk__box:focus-within, .ui-tpk[data-open] .ui-tpk__box { box-shadow: 0 0 0 1px var(--ui-tpk-edge-focus), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-tpk[data-invalid] .ui-tpk__box { background: var(--ui-tpk-danger-wash); box-shadow: 0 0 0 1px var(--ui-tpk-danger-edge), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-tpk[data-disabled] .ui-tpk__box { background: var(--ui-tpk-readonly); box-shadow: 0 0 0 1px var(--ui-tpk-line); cursor: not-allowed; }
-.ui-tpk[data-disabled] { opacity: 0.55; }
-.ui-tpk__icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--ui-tpk-icon); }
-.ui-tpk__icon svg { display: block; }
-.ui-tpk__input {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: none;
-  font: inherit;
-  font-size: var(--fs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-tpk-ink);
-  text-overflow: ellipsis;
-}
-.ui-tpk__input::placeholder { color: var(--ui-tpk-faint); opacity: 1; }
-.ui-tpk__input:disabled { cursor: not-allowed; }
-.ui-tpk__toggle {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--ui-tpk-icon);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.ui-tpk__toggle svg { display: block; transition: transform 240ms var(--ui-tpk-ease); }
-.ui-tpk__toggle:hover:not(:disabled) { background: var(--ui-tpk-glow); color: var(--ui-tpk-ink); }
-.ui-tpk__toggle:focus-visible { outline: 2px solid var(--ui-tpk-focus); outline-offset: -2px; }
-.ui-tpk__toggle:disabled { cursor: not-allowed; }
-.ui-tpk[data-open] .ui-tpk__toggle svg { transform: rotate(180deg); }
-
-/* The list: a white card in the top layer, at the field's edge */
-.ui-tpk__list {
-  position: fixed;
-  inset: auto;
-  z-index: 1000;
-  margin: 0;
-  padding: 5px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--ui-tpk-menu);
-  box-shadow: var(--ui-tpk-shadow-menu);
-  color: var(--ui-tpk-ink);
-  font: inherit;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  transform-origin: top center;
-  animation: ui-tpk-in 200ms var(--ui-tpk-ease) both;
-}
-.ui-tpk__list[data-up] { transform-origin: bottom center; animation-name: ui-tpk-in-up; }
-.ui-tpk__list::backdrop { display: none; }
-
-/* One soft highlight that glides between the rows */
-.ui-tpk__glow {
-  position: absolute;
-  top: 0;
-  left: 5px;
-  right: 5px;
-  border-radius: 9px;
-  background: var(--ui-tpk-glow);
-  pointer-events: none;
-  transition: transform 180ms var(--ui-tpk-ease), height 180ms var(--ui-tpk-ease);
-}
-
-.ui-tpk__option {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 13.5px;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-}
-.ui-tpk__time { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ui-tpk__option[aria-selected="true"] .ui-tpk__time { font-weight: 500; }
-.ui-tpk__check { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--ui-tpk-ink); }
-.ui-tpk__check svg { display: block; }
-.ui-tpk__tick { stroke-dasharray: 1; animation: ui-tpk-draw 280ms 40ms var(--ui-tpk-ease) both; }
-@media (pointer: coarse) {
-  .ui-tpk__option { height: 40px; font-size: 15px; }
-  .ui-tpk__toggle { width: 34px; height: 34px; }
-}
-
-.ui-tpk__message { margin: 0; padding: 0 2px; font-size: 12.5px; line-height: 17px; color: var(--ui-tpk-subtle); overflow-wrap: anywhere; animation: ui-tpk-message 260ms var(--ui-tpk-ease); }
-.ui-tpk[data-invalid] .ui-tpk__message { color: var(--ui-tpk-danger); }
-
-@keyframes ui-tpk-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
-@keyframes ui-tpk-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
-@keyframes ui-tpk-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes ui-tpk-message { from { opacity: 0; transform: translateY(-3px); filter: blur(2px); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-tpk *, .ui-tpk *::before, .ui-tpk *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-tpk {
-  --ui-tpk-title: var(--aui-ink, #ededed);
-  --ui-tpk-ink: var(--aui-ink, #ededed);
-  --ui-tpk-subtle: var(--aui-muted, #8b8b92);
-  --ui-tpk-faint: var(--aui-placeholder, #5c5c63);
-  --ui-tpk-icon: var(--aui-muted, #8b8b92);
-  --ui-tpk-surface: var(--aui-surface, #19191b);
-  --ui-tpk-menu: var(--aui-overlay, var(--aui-surface, #19191b));
-  --ui-tpk-line: var(--aui-border, #2a2a2e);
-  --ui-tpk-edge: var(--aui-border-strong, #3a3a40);
-  --ui-tpk-edge-focus: var(--aui-border-strong, #4e4e55);
-  --ui-tpk-glow: #26262a;
-  --ui-tpk-readonly: #151517;
-  --ui-tpk-shadow-menu: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.6));
-  --ui-tpk-danger: var(--aui-danger, #ff8a7a);
-  --ui-tpk-danger-edge: color-mix(in srgb, var(--aui-red, #ff6b5f) 45%, transparent);
-  --ui-tpk-danger-wash: color-mix(in srgb, var(--aui-red, #ff6b5f) 6%, transparent);
-  --ui-tpk-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+const css = `
+.ami-timep { display: grid; gap: 6px; width: 100%; min-width: 0; --high: 36px; }
+.ami-timep[data-size="sm"] { --high: 32px; }
+.ami-timep[data-size="lg"] { --high: 40px; }
+.ami-timep__label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 500; }
+.ami-timep__label small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.ami-timep__box { position: relative; min-width: 0; }
+.ami-timep__box > .ami-input { min-height: var(--high); padding-inline-end: 34px; text-overflow: ellipsis; transition: border-color 120ms, background-color 120ms; }
+.ami-timep__box > .ami-input:focus-visible { border-color: var(--ink); outline: none; }
+.ami-timep__box > .ami-input[aria-invalid="true"] { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 4%, var(--surface)); }
+.ami-timep__box > .ami-input:is(:disabled, :read-only) { border-color: var(--line); background: var(--fill); }
+.ami-timep__box > .ami-input:disabled { color: var(--muted); }
+.ami-timep__toggle { position: absolute; inset-block: 1px; inset-inline-end: 1px; display: grid; place-items: center; width: 34px; border-radius: 5px; color: var(--muted); cursor: pointer; }
+.ami-timep__toggle:hover { color: var(--ink); }
+.ami-timep__box > .ami-input:is(:disabled, :read-only) + .ami-timep__toggle { color: var(--muted); cursor: default; }
+.ami-timep__note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ami-timep__note[data-bad] { color: var(--bad); }
+.ami-timep__list { position: fixed; inset: auto; z-index: 50; max-height: min(264px, calc(100dvh - 16px)); margin: 0; padding: 4px; overflow: auto; overscroll-behavior: contain; border-radius: 8px; --row: 32px; --lift: -8px; animation: ami-timep-open 180ms var(--ease) backwards; scrollbar-width: thin; }
+.ami-timep__list[data-side="top"] { --lift: 8px; }
+.ami-timep__list[data-leaving] { animation: ami-timep-close 140ms ease-in forwards; }
+@keyframes ami-timep-open { from { opacity: 0; transform: translateY(var(--lift)); } }
+@keyframes ami-timep-close { to { opacity: 0; transform: translateY(var(--lift)); } }
+.ami-timep__glide { position: absolute; top: 4px; left: 4px; right: 4px; height: var(--row); border-radius: 5px; background: var(--fill); transform: translateY(calc(var(--at) * var(--row))); transition: transform 180ms var(--ease); }
+.ami-timep [role="option"] { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--row); padding: 0 9px; white-space: nowrap; cursor: pointer; }
+.ami-timep [aria-selected="true"] { font-weight: 500; }
+@media (pointer: coarse) { .ami-timep { --high: 42px !important; } .ami-timep__list { --row: 40px; } }
 `;

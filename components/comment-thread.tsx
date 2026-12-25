@@ -1,583 +1,433 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import * as React from "react";
 
 /*
- * Comment Thread – one comment with its replies, including an assistant that reports what it did, in a single
- * self-contained file. Assistant replies can fold open to show the details; replying shows a thinking state
- * while an async answer comes back. The styles are injected below, so no extra files are needed.
+ * Comment Thread: one conversation on a selection, a cell or a line. An assistant in it says what
+ * it did, with the details folded away. Self-contained; MIT, amami-ui.
  */
 
-export type ThreadAuthor = { name: string; avatar?: ReactNode | string; assistant?: boolean };
-
+export type ThreadAuthor = { name: string; /** An image address or your own mark */ avatar?: React.ReactNode; assistant?: boolean };
 export type ThreadMessage = {
   id: string;
   author: ThreadAuthor;
-  createdAt: Date | number;
-  text: string;
-  /** Assistant replies: a short status line that folds open to show these details */
+  createdAt: string | number | Date;
+  text?: string;
+  /** What the assistant did, in one line, e.g. "Changed 4 cells" */
   status?: string;
-  details?: string[];
+  /** Folds open under the status */
+  details?: React.ReactNode;
 };
-
 export type CommentThreadProps = {
-  title?: string;
+  /** Replies show at once; add them here with the same id when they are saved */
   messages: ThreadMessage[];
   currentUser: ThreadAuthor;
-  /** The assistant that answers – used for the thinking state */
   assistant?: ThreadAuthor;
-  /**
-   * Called with every new reply. Return a message (or a promise of one) to let the assistant answer;
-   * return nothing to just post the reply.
-   */
-  onReply?: (text: string) => ThreadMessage | Promise<ThreadMessage | void> | void;
+  /** Return a message, or a promise of one, to answer; return nothing to just post */
+  onReply?: (text: string, message: ThreadMessage) => ThreadMessage | void | Promise<ThreadMessage | void>;
   onClose?: () => void;
-  className?: string;
+  title?: string;
+} & Omit<React.ComponentPropsWithRef<"section">, "children" | "title">;
+
+/* amami:shared core mark clock ago face motion panel icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
+
+// Shape carries the meaning; colour only backs it up. Solid marks want a look, rings don't.
+const MARKS: Record<MarkState, { solid?: boolean; path?: string }> = {
+  queued: {},
+  running: { path: "M8 2a6 6 0 0 1 6 6" },
+  waiting: { solid: true, path: "M8 4.8v3.9M8 11.2h.01" },
+  done: { solid: true, path: "M5.2 8.3 7.2 10.3 10.9 6" },
+  failed: { solid: true, path: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" },
+  stopped: { path: "M6 6h4v4H6z" },
 };
 
-function ago(time: number, now: number) {
-  const s = Math.max(0, Math.round((now - time) / 1000));
-  if (s < 45) return "just now";
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}min ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return d < 365 ? `${Math.round(d / 30)}mo ago` : `${Math.round(d / 365)}y ago`;
-}
+const markCss = `
+.ami-mark { display: inline-block; flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ami-mark svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ami-mark [data-solid] { fill: currentColor; }
+.ami-mark [data-solid] + path { stroke: var(--surface); }
+.ami-mark[data-state="queued"] circle { stroke-dasharray: 2.1 2.6; }
+.ami-mark[data-state="running"] { color: var(--accent); }
+.ami-mark[data-state="running"] circle { opacity: 0.25; }
+.ami-mark[data-state="running"] path { transform-origin: 8px 8px; animation: ami-turn 900ms linear infinite; }
+.ami-mark[data-state="stopped"] path { fill: currentColor; stroke-width: 0; }
+.ami-mark[data-state="waiting"] { color: var(--warn); }
+.ami-mark[data-state="failed"] { color: var(--bad); }
+.ami-mark[data-state="done"] { color: var(--ink); }
+@keyframes ami-turn { to { transform: rotate(360deg); } }
+`;
 
-// 1284 → "1,284"
-const count = new Intl.NumberFormat("en");
-
-/** Two initials from whole letters – skips emoji and stray spaces, so "🦊 Fox" gives "F" */
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .map((w) => Array.from(w).find((c) => /[\p{L}\p{N}]/u.test(c)))
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
-export function CommentThread({
-  title = "Comment",
-  messages: initial,
-  currentUser,
-  assistant,
-  onReply,
-  onClose,
-  className,
-}: CommentThreadProps) {
-  const [messages, setMessages] = useState(initial);
-  // Assistant replies that are there from the start come in a beat after the comment above them
-  const [firstIds] = useState(() => new Set(initial.filter((m) => m.author.assistant).map((m) => m.id)));
-  const [open, setOpen] = useState<Set<string>>(new Set());
-  const [draft, setDraft] = useState("");
-  const [thinking, setThinking] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  const listRef = useRef<HTMLDivElement>(null);
-  const morphRef = useSmoothHeight(listRef);
-
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(t);
-  }, []);
-
-  // Follow the conversation as it grows
-  useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages.length, thinking]);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || thinking) return;
-    setDraft("");
-    setNow(Date.now());
-    lockHeight(true);
-    setMessages((m) => [...m, { id: `m-${Date.now()}`, author: currentUser, createdAt: Date.now(), text }]);
-    const answer = onReply?.(text);
-    if (!answer) return;
-    setThinking(true);
-    try {
-      const reply = await answer;
-      if (reply) setMessages((m) => [...m, { ...reply, createdAt: Date.now() }]);
-    } finally {
-      setThinking(false);
-      setNow(Date.now());
-    }
-  };
-
-  // New messages keep the card at its height and the conversation scrolls up; folding details lets it grow again
-  const lockHeight = (on: boolean) => {
-    const list = listRef.current;
-    if (list) list.style.maxHeight = on ? `${list.offsetHeight}px` : "";
-  };
-
-  const toggle = (id: string) => {
-    lockHeight(false);
-    setOpen((o) => {
-      const next = new Set(o);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
+function Mark({ state }: { state: MarkState }) {
+  const { solid, path } = MARKS[state];
   return (
-    <>
-      <style href="ui-comment-thread" precedence="default">
-        {css}
-      </style>
-      <section className={["ui-ct", className].filter(Boolean).join(" ")} aria-label={title}>
-        <header className="ui-ct__head">
-          <h3 className="ui-ct__title" title={title} dir="auto">
-            {title}
-          </h3>
-          <span className="ui-ct__count">
-            {count.format(messages.length)} {messages.length === 1 ? "message" : "messages"}
-          </span>
-          {onClose && (
-            <button type="button" className="ui-ct__icon-btn" aria-label="Close comment" onClick={onClose}>
-              <Icon d="m4 4 8 8M12 4l-8 8" />
-            </button>
-          )}
-        </header>
-
-        <div className="ui-ct__card ui-ct__morph" ref={morphRef}>
-        <div className="ui-ct__scroll" ref={listRef} aria-live="polite">
-          {messages.map((m) => {
-            const isOpen = open.has(m.id);
-            const command = /^\/edit\b/i.test(m.text.trim());
-            return (
-              <article key={m.id} className="ui-ct__msg" data-delayed={firstIds.has(m.id) || undefined}>
-                <div className="ui-ct__meta">
-                  <Avatar author={m.author} />
-                  <span className="ui-ct__name" title={m.author.name} dir="auto">
-                    {m.author.name}
-                  </span>
-                  <time className="ui-ct__time" dateTime={new Date(m.createdAt).toISOString()}>
-                    {ago(+m.createdAt, now)}
-                  </time>
-                </div>
-                {m.text && (
-                  <p className="ui-ct__text" dir="auto">
-                    {command ? (
-                      <>
-                        <span className="ui-ct__command">/Edit</span> {m.text.trim().replace(/^\/edit\s*/i, "")}
-                      </>
-                    ) : (
-                      m.text
-                    )}
-                  </p>
-                )}
-                {m.status && (
-                  <div className="ui-ct__status">
-                    <button
-                      type="button"
-                      className="ui-ct__status-btn"
-                      aria-expanded={isOpen}
-                      disabled={!m.details?.length}
-                      onClick={() => toggle(m.id)}
-                    >
-                      <span className="ui-ct__check">
-                        <Icon d="m4 8.3 2.6 2.6L12 5.4" size={12} />
-                      </span>
-                      <span className="ui-ct__status-text" title={m.status} dir="auto">
-                        {m.status}
-                      </span>
-                      {!!m.details?.length && (
-                        <span className="ui-ct__chevron">
-                          <Icon d="m4.5 6.25 3.5 3.5 3.5-3.5" size={14} />
-                        </span>
-                      )}
-                    </button>
-                    {!!m.details?.length && (
-                      <div className="ui-ct__details" data-open={isOpen || undefined} inert={!isOpen}>
-                        <ul>
-                          {m.details.map((d, i) => (
-                            <li key={i} dir="auto" style={{ "--i": i } as CSSProperties}>
-                              {d}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-          {thinking && assistant && (
-            <article className="ui-ct__msg" aria-label={`${assistant.name} is thinking`}>
-              <div className="ui-ct__meta">
-                <Avatar author={assistant} />
-                <span className="ui-ct__name">{assistant.name}</span>
-              </div>
-              <p className="ui-ct__thinking">Thinking…</p>
-            </article>
-          )}
-        </div>
-        </div>
-
-        <form
-          className="ui-ct__composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
-          }}
-        >
-          <input
-            className="ui-ct__input"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={assistant ? `Reply, or ask @${assistant.name}…` : "Add comment…"}
-            aria-label="Reply"
-          />
-          <button type="submit" className="ui-ct__send" aria-label="Send reply" disabled={!draft.trim() || thinking}>
-            <Icon d="M8 13V3M3.5 7.5 8 3l4.5 4.5" size={14} />
-          </button>
-        </form>
-      </section>
-    </>
-  );
-}
-
-function Avatar({ author }: { author: ThreadAuthor }) {
-  // A picture that fails to load falls back to the initials
-  const [failed, setFailed] = useState(false);
-  if (author.avatar && typeof author.avatar !== "string") return <span className="ui-ct__avatar">{author.avatar}</span>;
-  if (typeof author.avatar === "string" && !failed) {
-    return <img className="ui-ct__avatar" src={author.avatar} alt="" width={24} height={24} loading="lazy" onError={() => setFailed(true)} />;
-  }
-  return (
-    <span className="ui-ct__avatar ui-ct__avatar--initials" aria-hidden="true">
-      {initials(author.name)}
+    <span className="ami-mark" data-state={state} aria-hidden="true">
+      <style href="ami-mark-2" precedence="ami-base">{markCss}</style>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" data-solid={solid ? "" : undefined} />
+        {path && <path d={path} />}
+      </svg>
     </span>
   );
 }
 
-/** A simple assistant mark: a full circle with a blue-to-violet gradient – pass your own logo as `avatar` instead */
-export function AssistantMark() {
-  const id = useId();
+/** The current time, ticking every `every` ms while `active`. */
+function useClock(active: boolean, every = 1000) {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [active, every]);
+  return now;
+}
+
+/** just now, 4m ago, 2h ago, 3d ago */
+function formatAgo(at: number, now: number) {
+  const m = Math.floor(Math.max(0, now - at) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+  return `${Math.floor(m / 1440)}d ago`;
+}
+
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
   return (
-    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-      <defs>
-        <linearGradient id={`${id}-fill`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#5b9dff" />
-          <stop offset="0.5" stopColor="#2f6bff" />
-          <stop offset="1" stopColor="#8b5cf6" />
-        </linearGradient>
-      </defs>
-      <circle cx="12" cy="12" r="12" fill={`url(#${id}-fill)`} />
-    </svg>
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
   );
 }
 
-const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
-  <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={d} />
-  </svg>
-);
-
-/**
- * Lets a box glide to the height of its content instead of jumping: the outer box follows the inner one
- * with a height transition whenever the content grows or shrinks.
- */
-function useSmoothHeight(inner: RefObject<HTMLElement | null>) {
-  const outer = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const o = outer.current;
-    const i = inner.current;
-    if (!o || !i) return;
-    const sync = () => {
-      o.style.height = `${i.offsetHeight}px`;
-    };
-    sync();
-    const ro = new ResizeObserver(sync);
-    ro.observe(i);
-    // Transitions switch on after the first measurement, so the first render doesn't animate
-    const frame = requestAnimationFrame(() => o.setAttribute("data-smooth", ""));
-    return () => {
-      ro.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [inner]);
-  return outer;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-ct {
-  --ui-ct-tray: var(--aui-subtle, #f0f0f0);
-  --ui-ct-card: var(--aui-surface, #ffffff);
-  --ui-ct-ink: var(--aui-ink, #171717);
-  --ui-ct-text: var(--aui-ink, #404040);
-  --ui-ct-muted: var(--aui-muted, #8f8f8f);
-  --ui-ct-accent: var(--aui-blue, #4fb0fe);
-  --ui-ct-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-ct-ok: var(--aui-success, #1e8a4f);
-  --ui-ct-accent-text: var(--aui-blue, #4fb0fe);
-  --ui-ct-border: var(--aui-border, #e5e5e5);
-  --ui-ct-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --ui-ct-hover: var(--aui-subtle, rgba(0, 0, 0, 0.05));
-  --ui-ct-row-hover: var(--aui-subtle, #f5f5f5);
-  --ui-ct-initials: #eef7ff;
-  --ui-ct-dot: #d4d4d4;
-  --ui-ct-subtle: var(--aui-placeholder, #a3a3a3);
-  --ui-ct-avatar-ring: rgba(0, 0, 0, 0.06);
-  --ui-ct-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 420px;
-  /* Like the Chat Composer: a gray tray with heading and reply field, the white card sits on top of it */
-  background: var(--ui-ct-tray);
-  /* The gray tray frames the white card on every side */
-  padding: 6px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 6px);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  color: var(--ui-ct-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-ct *, .ui-ct *::before, .ui-ct *::after { box-sizing: border-box; }
-.ui-ct button { margin: 0; font: inherit; color: inherit; cursor: pointer; }
-.ui-ct button:focus-visible { outline: 2px solid var(--ui-ct-focus); outline-offset: 2px; }
-
-.ui-ct__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 6px 10px 6px 18px;
-}
-/* A long title takes two lines at most – the count and close stay in place */
-.ui-ct__title { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; margin: 0; font-size: 15px; font-weight: 500; line-height: 22px; }
-.ui-ct__count { flex: none; margin-right: auto; white-space: nowrap; font-size: 12.5px; color: var(--ui-ct-muted); }
-.ui-ct__icon-btn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 1px);
-  background: transparent;
-  color: var(--ui-ct-muted) !important;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.ui-ct__icon-btn:hover { background: var(--ui-ct-hover); color: var(--ui-ct-ink) !important; }
-
-.ui-ct__card {
-  background: var(--ui-ct-card);
-  border: 1px solid var(--ui-ct-border);
-  border-radius: var(--aui-radius-lg, 16px);
-  box-shadow: var(--ui-ct-shadow);
-}
-.ui-ct__scroll {
-  display: grid;
-  gap: 18px;
-  align-content: start;
-  min-height: var(--ui-ct-min-height, 0px);
-  max-height: var(--ui-ct-max-height, 340px);
-  padding: 16px 18px 18px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-/* Each message builds up piece by piece: name row, text, status – the assistant's first reply a beat later */
-.ui-ct__msg { --ui-ct-d: 0ms; min-width: 0; }
-.ui-ct__msg[data-delayed] { --ui-ct-d: 700ms; }
-.ui-ct__msg > * { animation: ui-ct-in 420ms var(--ui-ct-ease) both; animation-delay: var(--ui-ct-d); }
-.ui-ct__msg > :nth-child(2) { animation-delay: calc(var(--ui-ct-d) + 80ms); }
-.ui-ct__msg > :nth-child(3) { animation-delay: calc(var(--ui-ct-d) + 160ms); }
-.ui-ct__meta { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.ui-ct__avatar {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  object-fit: cover;
-  overflow: hidden;
-}
-img.ui-ct__avatar { box-shadow: 0 0 0 1px var(--ui-ct-avatar-ring); }
-.ui-ct__avatar svg { width: 100%; height: 100%; }
-.ui-ct__avatar--initials { background: var(--ui-ct-initials); font-size: 9px; font-weight: 600; color: var(--ui-ct-accent-text); }
-.ui-ct__name { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; }
-.ui-ct__time { flex: none; margin-left: auto; white-space: nowrap; font-size: 12.5px; color: var(--ui-ct-muted); font-variant-numeric: tabular-nums; }
-.ui-ct__text { margin: 8px 0 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; white-space: pre-line; text-align: start; color: var(--ui-ct-text); }
-.ui-ct__command { color: var(--ui-ct-muted); }
-
-.ui-ct__status { margin-top: 8px; }
-.ui-ct__status-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  height: 26px;
-  padding: 0 6px 0 8px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 1px);
-  background: transparent;
-  font-size: 14px !important;
-  transition: background-color 140ms ease;
-}
-/* The global button reset sets margin: 0 – shift the row so the check icon sits centered under the avatars */
-.ui-ct .ui-ct__status-btn { margin-left: -4px; }
-.ui-ct__status-btn:hover:not(:disabled) { background: var(--ui-ct-row-hover); }
-.ui-ct__status-btn:disabled { cursor: default; }
-.ui-ct__status-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-ct__check, .ui-ct__chevron { flex: none; }
-.ui-ct__check {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--ui-ct-ok);
-  color: #fff;
-}
-.ui-ct__chevron { display: grid; color: var(--ui-ct-muted); transition: transform 260ms var(--ui-ct-ease); }
-.ui-ct__status-btn[aria-expanded="true"] .ui-ct__chevron { transform: rotate(180deg); }
-.ui-ct__details {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 320ms var(--ui-ct-ease);
-}
-.ui-ct__details[data-open] { grid-template-rows: 1fr; }
-.ui-ct__details ul {
-  min-height: 0;
-  overflow: hidden;
-  margin: 0;
-  padding: 0 0 0 28px;
-  list-style: none;
-}
-.ui-ct__details li {
-  position: relative;
-  margin-top: 6px;
-  font-size: 13px;
-  line-height: 19px;
-  overflow-wrap: anywhere;
-  text-align: start;
-  color: var(--ui-ct-muted);
-  /* Closing: lines fade out quickly while the box folds */
-  opacity: 0;
-  transform: translateY(-4px);
-  transition: opacity 160ms ease, transform 220ms var(--ui-ct-ease);
-}
-/* Opening: lines come in one after another */
-.ui-ct__details[data-open] li {
-  opacity: 1;
-  transform: none;
-  transition-duration: 320ms, 420ms;
-  transition-delay: calc(60ms + var(--i, 0) * 60ms);
-}
-/* Tree lines instead of dots: each line gets its own corner – down on the axis of the check icon, then a rounded turn right */
-.ui-ct__details li:first-child { margin-top: 5px; }
-.ui-ct__details li::before {
-  content: "";
-  position: absolute;
-  left: -16.625px;
-  top: -3px;
-  width: 10.5px;
-  height: 13px;
-  border-left: 1.25px solid var(--ui-ct-dot);
-  border-bottom: 1.25px solid var(--ui-ct-dot);
-  border-bottom-left-radius: 5px;
-}
-/* The first branch starts with a small gap under the check icon */
-.ui-ct__details li:first-child::before {
-  top: -5px;
-  height: 15px;
-}
-
-.ui-ct__thinking {
-  display: inline-block;
-  margin: 8px 0 0;
-  font-size: 14px;
-  background: linear-gradient(90deg, var(--ui-ct-subtle) 0%, var(--ui-ct-subtle) 35%, rgba(255, 255, 255, 0.9) 50%, var(--ui-ct-subtle) 65%, var(--ui-ct-subtle) 100%);
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: ui-ct-shine 1.6s linear infinite;
-}
-
-.ui-ct__composer {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 9px 9px 18px;
-}
-.ui-ct__input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font: inherit;
-  font-size: 14px;
-  color: var(--ui-ct-ink);
-}
-.ui-ct__input::placeholder { color: var(--ui-ct-subtle); }
-.ui-ct__send {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: linear-gradient(#323137, #201e25);
-  box-shadow: 0 0 0 1px #0d0d0d, 0 2px 4px rgba(0, 0, 0, 0.1);
-  color: #fff !important;
-  transition: opacity 160ms ease, transform 160ms ease;
-}
-.ui-ct__send:disabled { opacity: 0.3; cursor: default; }
-.ui-ct__send:not(:disabled):active { transform: scale(0.94); }
-
-@keyframes ui-ct-in { from { opacity: 0; transform: translateY(4px); } }
-@keyframes ui-ct-shine { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .ui-ct__msg > *, .ui-ct__thinking { animation: none; }
-  .ui-ct__details, .ui-ct__details li, .ui-ct__chevron { transition: none; }
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
 }
 
-/* Height changes glide instead of jumping */
-.ui-ct__morph { overflow: hidden; }
-.ui-ct__morph[data-smooth] { transition: height 380ms var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1)); }
-@media (prefers-reduced-motion: reduce) { .ui-ct__morph[data-smooth] { transition: none; } }
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
 
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
 
-/* Text fields: no focus box while typing – also against global :focus-visible rules of the host page */
-.ui-ct input:not([type="checkbox"]):not([type="radio"]):focus-visible,
-.ui-ct textarea:focus-visible,
-.ui-ct [contenteditable]:focus-visible { outline: none; }
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-ct {
-  --ui-ct-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-ct-tray: var(--aui-subtle, #161618);
-  --ui-ct-card: var(--aui-surface, #232326);
-  --ui-ct-ink: var(--aui-ink, #ededed);
-  --ui-ct-text: var(--aui-ink, #c4c4c4);
-  --ui-ct-muted: var(--aui-muted, #8f8f8f);
-  --ui-ct-ok: #1e8a4f;
-  --ui-ct-accent-text: var(--aui-info, #4fb0fe);
-  --ui-ct-border: var(--aui-border, rgba(255, 255, 255, 0.08));
-  --ui-ct-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-ct-hover: var(--aui-subtle, rgba(255, 255, 255, 0.06));
-  --ui-ct-row-hover: var(--aui-subtle, rgba(255, 255, 255, 0.06));
-  --ui-ct-initials: color-mix(in srgb, var(--aui-blue, #4fb0fe) 16%, transparent);
-  --ui-ct-dot: rgba(255, 255, 255, 0.14);
-  --ui-ct-subtle: var(--aui-placeholder, #6b6b70);
-  --ui-ct-avatar-ring: rgba(255, 255, 255, 0.08);
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
 }
-:where(.dark, [data-theme="dark"]) .ui-ct__send {
-  background: linear-gradient(#f4f4f5, #e4e4e7);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 #ffffff;
-  color: #121213 !important;
+/* amami:end */
+
+const time = (at: ThreadMessage["createdAt"]) => new Date(at).getTime() || 0;
+
+/** A plain mark for an assistant without a logo. */
+export function AssistantMark() {
+  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none" /></svg>;
 }
+
+function Photo({ author }: { author: ThreadAuthor }) {
+  const [broken, setBroken] = React.useState(false);
+  const src = typeof author.avatar === "string" ? author.avatar : undefined;
+  return <Face name={author.name} logo={src ? (broken ? undefined : <img src={src} alt="" onError={() => setBroken(true)} />) : author.avatar} />;
+}
+
+/** The text with every @name set off. Names of people in the thread may have spaces. */
+function Mentions({ text, names }: { text: string; names: string[] }) {
+  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const parts = text.split(new RegExp(`(@(?:${[...known, "[\\p{L}\\p{N}_-]+"].join("|")}))`, "giu"));
+  return <>{parts.map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))}</>;
+}
+
+function Status({ message }: { message: ThreadMessage }) {
+  const id = React.useId();
+  const [open, setOpen] = React.useState(false);
+  if (!message.details) return <p className="ami-convo__status"><Mark state="done" />{message.status}</p>;
+  return (
+    <div className="ami-convo__status">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Mark state="done" /><span>{message.status}</span><Icon name="down" size={12} /></button>
+      <div id={id} className="ami-fold" data-open={open || undefined} inert={!open}><div><div>{message.details}</div></div></div>
+    </div>
+  );
+}
+
+export function CommentThread({ messages, currentUser, assistant, onReply, onClose, title = "Comment", className, ...rest }: CommentThreadProps) {
+  const id = React.useId();
+  const list = React.useRef<HTMLDivElement>(null);
+  const field = React.useRef<HTMLTextAreaElement>(null);
+  const made = React.useRef(0);
+  const alive = React.useRef(true);
+  const [text, setText] = React.useState("");
+  const [added, setAdded] = React.useState<ThreadMessage[]>([]);
+  const [thinking, setThinking] = React.useState<string[]>([]);
+  const [failed, setFailed] = React.useState<ThreadMessage | null>(null);
+  const [said, setSaid] = React.useState("");
+  const now = useClock(true, 30_000);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const all = [...messages, ...added.filter((a) => !messages.some((m) => m.id === a.id))].sort((a, b) => time(a.createdAt) - time(b.createdAt));
+  const names = [...all.map((m) => m.author.name), currentUser.name, assistant?.name ?? ""];
+
+  // Someone else's reply is read out, and the list follows if its end was in view
+  const count = React.useRef(all.length);
+  const atEnd = React.useRef(true);
+  const total = all.length + thinking.length + (failed ? 1 : 0);
+  React.useEffect(() => {
+    const last = all[all.length - 1];
+    if (all.length > count.current && last && last.author.name !== currentUser.name) setSaid(`${last.author.name}: ${last.text ?? last.status ?? ""}`);
+    count.current = all.length;
+    if (atEnd.current && list.current) list.current.scrollTop = list.current.scrollHeight;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when something was added or left
+  }, [total]);
+
+  const ask = async (message: ThreadMessage) => {
+    setFailed(null);
+    // A quick "nothing to add" must not flash a thinking line
+    const slow = setTimeout(() => setThinking((t) => [...t, message.id]), 150);
+    try {
+      const answer = await onReply?.(message.text ?? "", message);
+      if (alive.current && answer) setAdded((a) => [...a, answer]);
+    } catch {
+      if (alive.current) { setFailed(message); setSaid("No answer. Try again."); }
+    } finally {
+      clearTimeout(slow);
+      if (alive.current) setThinking((t) => t.filter((x) => x !== message.id));
+    }
+  };
+  const send = () => {
+    const body = text.trim();
+    if (!body) return;
+    const message = { id: `${id}-${Date.now()}-${++made.current}`, author: currentUser, createdAt: Date.now(), text: body };
+    atEnd.current = true;
+    setAdded((a) => [...a, message]);
+    setText("");
+    setSaid("Reply posted");
+    void ask(message);
+  };
+
+  return (
+    <section aria-label={title} {...rest} className={cx("ami ami-panel ami-convo", className)}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-convo-1" precedence="ami">{css}</style>
+      <header className="ami-head">
+        <h3>{title}</h3>
+        {onClose && <button type="button" className="ami-btn ami-convo__close" data-kind="quiet" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose}><Icon name="x" /></button>}
+      </header>
+      <div
+        ref={list} className="ami-convo__list" role="region" aria-label="Messages" tabIndex={0}
+        onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
+      >
+        {all.map((m) => (
+          <article key={m.id} className="ami-in" aria-label={`${m.author.name}${m.author.assistant ? ", assistant" : ""}`}>
+            <Photo author={m.author} />
+            <div>
+              <header><b title={m.author.name}>{m.author.name}</b>{m.author.assistant && <span>Assistant</span>}<time dateTime={time(m.createdAt) ? new Date(m.createdAt).toISOString() : undefined} suppressHydrationWarning>{formatAgo(time(m.createdAt), now)}</time></header>
+              {m.status && <Status message={m} />}
+              {m.text && <p dir="auto"><Mentions text={m.text} names={names} /></p>}
+            </div>
+          </article>
+        ))}
+        {thinking.length > 0 && assistant && (
+          <div className="ami-convo__wait ami-in"><Photo author={{ ...assistant }} /><span className="ami-shimmer">{assistant.name} is thinking</span></div>
+        )}
+        {failed && <div className="ami-convo__failed ami-in"><Mark state="failed" />No answer came back.<button type="button" className="ami-btn" onClick={() => { field.current?.focus(); void ask(failed); }}>Try again</button></div>}
+        {!all.length && <p className="ami-convo__none">No replies yet. Write the first one below.</p>}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <textarea
+          ref={field} className="ami-input" rows={1} dir="auto" aria-label="Reply" placeholder={assistant ? `Reply, or ask @${assistant.name}` : "Reply"} value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!e.repeat) send(); } }}
+        />
+        <button type="submit" className="ami-btn" data-kind="primary" aria-label="Send reply" disabled={!text.trim()}><Icon name="send" /></button>
+      </form>
+      <span className="ami-sr" role="status">{said}</span>
+    </section>
+  );
+}
+
+const css = `
+.ami-convo { display: flex; flex-direction: column; max-width: 380px; }
+.ami-convo__close { width: 32px; margin-left: auto; padding: 0; }
+.ami-convo__list { max-height: 380px; padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.ami-convo__list:focus-visible { outline-offset: -3px; }
+.ami-convo article { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; }
+.ami-convo article + :is(article, div) { margin-top: 16px; }
+/* A line from one voice to the next */
+.ami-convo article:has(+ :is(article, .ami-convo__wait))::before { content: ""; position: absolute; top: 31px; bottom: -11px; left: 12.5px; width: 1px; background: var(--line); }
+.ami-convo .ami-face > img { width: 100%; height: 100%; object-fit: cover; }
+.ami-convo article header { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.ami-convo article header b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ami-convo article header :is(span, time) { flex: none; color: var(--muted); font-size: 12px; }
+.ami-convo article p { color: var(--body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ami-convo article p > b { color: var(--ink); font-weight: 500; }
+.ami-convo article .ami-convo__status { margin: 2px 0 6px; color: var(--ink); }
+.ami-convo p.ami-convo__status { display: flex; align-items: center; gap: 7px; }
+.ami-convo__status > button { display: inline-flex; align-items: center; gap: 7px; max-width: calc(100% + 6px); min-height: 26px; margin-left: -6px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; text-align: start; cursor: pointer; }
+.ami-convo__status > button:hover { background: var(--fill); }
+.ami-convo__status > button > span:not(.ami-mark) { min-width: 0; overflow-wrap: anywhere; }
+.ami-convo__status > button > svg { color: var(--muted); transition: transform 260ms var(--ease); }
+.ami-convo__status > [aria-expanded="true"] > svg { transform: rotate(180deg); }
+.ami-convo__status .ami-fold > div > div { margin: 4px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--body); font-size: 12px; overflow-wrap: anywhere; }
+.ami-convo__wait { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.ami-convo__failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-left: 6px; }
+.ami-convo__failed .ami-btn { min-height: 28px; margin-left: auto; padding: 0 9px; }
+.ami-convo__none { color: var(--muted); }
+.ami-convo form { display: flex; align-items: flex-end; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+.ami-convo textarea { display: block; min-width: 0; max-height: 120px; resize: none; line-height: 1.55; field-sizing: content; }
+.ami-convo form .ami-btn { flex: none; width: 34px; min-height: 34px; padding: 0; }
+@media (pointer: coarse) { .ami-convo form .ami-btn { width: 42px; min-height: 42px; } .ami-convo__status > button { min-height: 36px; } }
 `;

@@ -1,933 +1,649 @@
 "use client";
 
-import {
-  cloneElement,
-  createElement,
-  Fragment,
-  isValidElement,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-  type SyntheticEvent,
-} from "react";
+import * as React from "react";
 
 /*
- * Context Menu – a single self-contained file.
- * The menu a right-click opens, right at the pointer: on a file, a row, a canvas or a whole list. A long press opens
- * it on touch screens, Shift F10 and the menu key from the focused element. Icons, a quiet second line, shortcuts,
- * dividers, red items, checks and submenus, one soft highlight that glides between the rows and type-ahead – the same
- * menu as the Dropdown Menu. It sits in the top layer, so no overflow cuts it, and opens to whichever side has room.
- * The styles are injected below, so no extra files are needed.
+ * Context Menu: the menu a right-click opens at the pointer, a long press on touch and
+ * Shift F10 from the keyboard. Self-contained; MIT, amami-ui.
  */
 
-/** An icon from Hugeicons (e.g. `import { Copy01Icon } from "@hugeicons/core-free-icons"`) – drawn inline */
-export type HugeIcon = readonly (readonly [string, { readonly [key: string]: string | number }])[];
-
-export type ContextMenuItem = {
-  label: string;
-  /** A second line in a lighter color */
-  description?: string;
-  /** A 16px glyph before the label: an inline SVG or a Hugeicons icon object */
-  icon?: ReactNode | HugeIcon;
-  /** A brand mark (Gmail, Slack …) in place of the icon, in its own colors */
-  logo?: ReactNode;
-  /** Shows a check – the item becomes a choice (true or false; leave it out for a plain action) */
-  checked?: boolean;
-  /** How a choice is announced: one of a set (radio, the default) or on/off on its own (checkbox) */
-  type?: "radio" | "checkbox";
-  /** Red text and icon, e.g. Delete */
-  danger?: boolean;
-  /** A keyboard shortcut on the right, e.g. "⌘C" – shown only, wire the keys up yourself */
-  shortcut?: string;
-  /** A line above this item, to group the ones after it */
-  divider?: boolean;
-  /** Shown, but can't be picked; the arrow keys skip it */
-  disabled?: boolean;
-  /** The menu stays open after a pick – for checkboxes you tick several of */
-  keepOpen?: boolean;
-  /** More items that open to the side on hover, →, Enter or Space */
-  submenu?: ContextMenuItem[];
-  onSelect?: () => void;
-};
+export type ContextMenuItem = MenuItem;
 
 export type ContextMenuProps = {
-  /** The area it opens on – exactly one element that takes a ref: a row, a card, a list, a canvas */
-  children: ReactElement;
-  /**
-   * The items – or a function that builds them for the element under the pointer (or the focused one), so one menu
-   * can cover a whole list: `(target) => target.closest("[data-file]") ? fileItems : listItems`. No items: the
-   * browser's own menu shows
-   */
+  /** The area it opens on: one element that takes a ref. Its own handlers run first; preventDefault keeps the menu shut */
+  children: React.ReactElement;
+  /** The items, or a function that builds them for the element under the pointer. No items: the browser's own menu shows */
   items: ContextMenuItem[] | ((target: HTMLElement) => ContextMenuItem[]);
-  /** A small heading above the items – it also names the menu */
+  /** A small heading above the items, also the menu's name */
   title?: string;
-  /** Names the menu when there is no title */
   "aria-label"?: string;
-  /** Never opens – the browser's own menu shows */
-  disabled?: boolean;
-  /** Called when it opens (with the element it opened on) and when it closes – e.g. to mark the row it is about */
+  /** Gets the element it opened on, and null when it closes */
   onOpenChange?: (open: boolean, target: HTMLElement | null) => void;
-  /** The menu's width – by default it fits its items (at least 168px) */
+  /** The browser's own menu shows */
+  disabled?: boolean;
   width?: number | string;
-  /** Classes on the menu panel */
   menuClassName?: string;
 };
 
-type At = { x: number; y: number; target: HTMLElement; back: HTMLElement | null; keyboard: boolean; n: number };
+/* amami:shared core panel motion stay layer float refs child menu */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-/** How long a finger rests before the menu opens, and how far it may drift meanwhile */
-const PRESS = 500;
-const SLOP = 10;
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-/** Shift F10 and the menu key open it from the keyboard */
-const isMenuKey = (e: { key: string; shiftKey: boolean }) => e.key === "ContextMenu" || (e.shiftKey && e.key === "F10");
-
-const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
-
-/** Text fields keep the browser's menu – paste, spelling, autofill */
-const editable = (el: Element | null) => !!el?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
-
-export function ContextMenu({
-  children,
-  items,
-  title,
-  "aria-label": ariaLabel = "Actions",
-  disabled,
-  onOpenChange,
-  width,
-  menuClassName,
-}: ContextMenuProps) {
-  const uid = useId();
-  const area = useRef<HTMLElement | null>(null);
-  const [at, setAt] = useState<At | null>(null);
-  const count = useRef(0);
-  // The keyboard and a long press open it themselves – the browser's contextmenu event that may follow is swallowed
-  const handled = useRef(0);
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const report = useRef(onOpenChange);
-  report.current = onOpenChange;
-
-  const build = (target: HTMLElement) => {
-    const list = typeof items === "function" ? items(target) : items;
-    return Array.isArray(list) ? list.filter(Boolean) : [];
-  };
-
-  const openAt = (x: number, y: number, target: HTMLElement, keyboard: boolean) => {
-    if (disabled || !build(target).length) return false;
-    const now = document.activeElement as HTMLElement | null;
-    const root = area.current;
-    // The focus comes back here when it closes: what had it inside the area, or the control that was clicked, or the area
-    const hit = target.closest<HTMLElement>(FOCUSABLE);
-    const back = now && root?.contains(now) ? now : hit && root?.contains(hit) ? hit : root && root.tabIndex >= 0 ? root : null;
-    setAt({ x, y, target, back, keyboard, n: ++count.current });
-    report.current?.(true, target);
-    return true;
-  };
-
-  const close = (focusBack: boolean | "now") => {
-    const back = at?.back ?? null;
-    if (focusBack === "now") back?.focus({ preventScroll: true });
-    setAt(null);
-    report.current?.(false, null);
-    if (focusBack === true) refocus(back);
-  };
-
-  useEffect(() => () => window.clearTimeout(press.current?.timer), []);
-  const endPress = () => {
-    window.clearTimeout(press.current?.timer);
-    press.current = null;
-  };
-
-  if (!isValidElement(children)) return <>{children}</>;
-  const own = children.props as Record<string, unknown> & { ref?: Ref<HTMLElement>; style?: CSSProperties };
-  const call = (name: string, e: SyntheticEvent) => (own[name] as ((e: SyntheticEvent) => void) | undefined)?.(e);
-  // The child's handler runs first; when it calls preventDefault, the menu leaves the event alone
-  const wrap =
-    <E extends SyntheticEvent>(name: string, mine: (e: E) => void) =>
-    (e: E) => {
-      call(name, e);
-      if (!e.defaultPrevented) mine(e);
-    };
-
-  const area$ = cloneElement(children as ReactElement<Record<string, unknown>>, {
-    ref: (el: HTMLElement | null) => {
-      area.current = el;
-      const r = own.ref;
-      if (typeof r === "function") r(el);
-      else if (r) (r as { current: HTMLElement | null }).current = el;
-    },
-    // No callout or magnifier on a long press (iOS) – the menu takes its place
-    style: disabled ? own.style : { WebkitTouchCallout: "none", ...own.style },
-    onContextMenu: wrap("onContextMenu", (e: ReactMouseEvent) => {
-      if (Date.now() - handled.current < 600) return e.preventDefault();
-      const target = e.target as HTMLElement;
-      if (disabled || editable(target)) return;
-      // Android sends its own contextmenu on a long press – the press timer then stands down
-      const touch = !!press.current;
-      endPress();
-      if (openAt(e.clientX, e.clientY, target, false)) {
-        e.preventDefault();
-        if (touch) handled.current = Date.now();
-      }
-    }),
-    onKeyDown: wrap("onKeyDown", (e: ReactKeyboardEvent) => {
-      if (!isMenuKey(e) || disabled) return;
-      const target = e.target as HTMLElement;
-      if (editable(target)) return;
-      // Opens at the focused element, a little in from its corner
-      const r = target.getBoundingClientRect();
-      const rtl = getComputedStyle(target).direction === "rtl";
-      const x = rtl ? r.right - Math.min(12, r.width / 2) : r.left + Math.min(12, r.width / 2);
-      if (openAt(x, r.top + Math.min(r.height, 26), target, true)) {
-        e.preventDefault();
-        handled.current = Date.now();
-      }
-    }),
-    // A long press on a touch screen
-    onPointerDown: wrap("onPointerDown", (e: ReactPointerEvent) => {
-      endPress();
-      if (e.pointerType !== "touch" || disabled || editable(e.target as Element)) return;
-      const target = e.target as HTMLElement;
-      const { clientX: x, clientY: y } = e;
-      press.current = {
-        x,
-        y,
-        timer: window.setTimeout(() => {
-          press.current = null;
-          if (openAt(x, y, target, false)) handled.current = Date.now();
-        }, PRESS),
-      };
-    }),
-    onPointerMove: wrap("onPointerMove", (e: ReactPointerEvent) => {
-      const p = press.current;
-      if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) endPress();
-    }),
-    onPointerUp: wrap("onPointerUp", endPress),
-    onPointerCancel: wrap("onPointerCancel", endPress),
-    // The tap that ends a long press doesn't also press what is under the finger
-    onClickCapture: (e: ReactMouseEvent) => {
-      if (Date.now() - handled.current < 600) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      call("onClickCapture", e);
-    },
-  });
-
-  const list = at ? build(at.target) : [];
-
-  return (
-    <>
-      {/* React 19 hoists this into <head> once, no matter how many menus render */}
-      <style href="ui-context-menu" precedence="default">
-        {css}
-      </style>
-      {area$}
-      {at && list.length > 0 && (
-        <MenuPanel
-          key={at.n}
-          id={`${uid}-menu`}
-          at={at}
-          items={list}
-          title={title}
-          label={ariaLabel}
-          width={width}
-          className={menuClassName}
-          onClose={close}
-        />
-      )}
-    </>
-  );
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/* ---------- The menu at the pointer ---------- */
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
 
-function MenuPanel({
-  id,
-  at,
-  items,
-  title,
-  label,
-  width,
-  className,
-  onClose,
-}: {
-  id: string;
-  at: At;
-  items: ContextMenuItem[];
-  title?: string;
-  label: string;
-  width?: number | string;
-  className?: string;
-  onClose: (focusBack: boolean | "now") => void;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  const titleId = `${id}-title`;
-
-  // Into the top layer at the pointer, before paint: its corner on the point, or turned to whichever side has room
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    showLayer(el);
-    const rtl = getComputedStyle(at.target).direction === "rtl";
-    const update = () => place(el, new DOMRect(at.x, at.y, 0, 0), "bottom", rtl ? "end" : "start", 0);
-    update();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    ro?.observe(el);
-    return () => {
-      ro?.disconnect();
-      hideLayer(el);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The focus moves in: onto the menu after a pointer (nothing looks picked yet), onto the first item from the keyboard
-  useEffect(() => {
-    const menu = panel.current?.querySelector<HTMLElement>(":scope > .ui-ctx__list");
-    if (!menu) return;
-    if (!at.keyboard) return menu.focus({ preventScroll: true });
-    focusRow(itemsOf(menu)[0] ?? menu);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // A press elsewhere, a scroll that moves the area, resizing or leaving the window closes it
-  useEffect(() => {
-    const inside = (t: EventTarget | null) => t instanceof Node && !!panel.current?.contains(t);
-    const down = (e: PointerEvent) => !inside(e.target) && close.current(false);
-    const scroll = (e: Event) => {
-      const t = e.target;
-      if (inside(t)) return;
-      if (t === document || (t instanceof Node && t.contains(at.target))) close.current(false);
-    };
-    const away = () => close.current(false);
-    document.addEventListener("pointerdown", down, true);
-    window.addEventListener("scroll", scroll, true);
-    window.addEventListener("resize", away);
-    window.addEventListener("blur", away);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("resize", away);
-      window.removeEventListener("blur", away);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // It sits beside the area in the tree – its clicks and right-clicks stop here instead of reaching the area's parents
-  const stop = (e: SyntheticEvent) => e.stopPropagation();
-
-  return (
-    <div
-      ref={panel}
-      className={["ui-ctx", "ui-ctx__panel", className].filter(Boolean).join(" ")}
-      popover="manual"
-      style={width != null ? { width, maxWidth: "calc(100vw - 16px)" } : undefined}
-      onClick={stop}
-      onDoubleClick={stop}
-      onPointerDown={stop}
-      onMouseDown={stop}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-    >
-      {title && (
-        <span className="ui-ctx__title" id={titleId}>
-          {title}
-        </span>
-      )}
-      <MenuLevel id={id} items={items} labelledBy={title ? titleId : undefined} label={title ? undefined : label} onPick={() => onClose(true)} onClose={onClose} />
-    </div>
-  );
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
-/* ---------- One level of the menu: the root, or a submenu ---------- */
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
 
-type LevelProps = {
-  id: string;
-  items: ContextMenuItem[];
-  empty?: ReactNode;
-  labelledBy?: string;
-  label?: string;
-  /** A pick that closes the whole menu */
-  onPick: () => void;
-  /** Escape at the root, Tab anywhere – the focus goes back to where it was */
-  onClose: (focusBack: boolean | "now") => void;
-  /** ← or Escape in a submenu: back to the item that opened it */
-  onBack?: () => void;
-};
-
-function MenuLevel({ id, items, empty, labelledBy, label, onPick, onClose, onBack }: LevelProps) {
-  const uid = useId();
-  const list = useRef<HTMLDivElement>(null);
-  const [glow, setGlow] = useState<{ top: number; height: number; danger: boolean } | null>(null);
-  const [sub, setSub] = useState<{ index: number; focus: boolean } | null>(null);
-  const timer = useRef(0);
-  /** What the timer will do: open the submenu of this index, or -1 to close the open one */
-  const pending = useRef<number | null>(null);
-  const typed = useRef({ text: "", at: 0 });
-
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  const stopTimer = () => {
-    window.clearTimeout(timer.current);
-    pending.current = null;
-  };
-  const later = (fn: () => void, ms: number, what: number) => {
-    window.clearTimeout(timer.current);
-    pending.current = what;
-    timer.current = window.setTimeout(() => {
-      pending.current = null;
-      fn();
-    }, ms);
-  };
-
-  const rowAt = (i: number) => list.current?.querySelector<HTMLElement>(`:scope > [data-index="${i}"]`) ?? null;
-  const openSub = (index: number, focus: boolean) => {
-    stopTimer();
-    setSub((s) => (s?.index === index ? (focus ? { index, focus } : s) : { index, focus }));
-    // Already open from a hover: the keyboard steps into it right away
-    if (focus && sub?.index === index) focusRow(itemsOf(document.getElementById(`${uid}-sub`)?.querySelector(".ui-ctx__list") ?? null)[0]);
-  };
-  const back = () => {
-    const at = sub?.index;
-    setSub(null);
-    if (at != null) focusRow(rowAt(at));
-  };
-
-  const activate = (i: number, keyboard: boolean) => {
-    const item = items[i];
-    if (!item || item.disabled) return;
-    if (item.submenu) {
-      if (!keyboard && sub?.index === i && !sub.focus) setSub(null);
-      else openSub(i, keyboard);
-      return;
-    }
-    item.onSelect?.();
-    if (!item.keepOpen) onPick();
-  };
-
-  // Typing letters jumps to the next item that starts with them
-  const typeahead = (key: string) => {
-    const now = Date.now();
-    typed.current.text = now - typed.current.at > 700 ? key : typed.current.text + key;
-    typed.current.at = now;
-    const q = typed.current.text.toLowerCase();
-    const rows = itemsOf(list.current);
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    const from = q.length === 1 ? at + 1 : Math.max(at, 0);
-    for (let k = 0; k < rows.length; k++) {
-      const row = rows[(from + k) % rows.length];
-      if ((items[Number(row.dataset.index)]?.label ?? "").toLowerCase().startsWith(q)) return focusRow(row);
-    }
-  };
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const rows = itemsOf(list.current);
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    const index = at >= 0 ? Number(rows[at].dataset.index) : -1;
-    const item = index >= 0 ? items[index] : undefined;
-    const stop = () => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    const go = (i: number) => {
-      stop();
-      // Moving on from an item closes a submenu the pointer had opened
-      if (sub) setSub(null);
-      if (rows.length) focusRow(rows[(i + rows.length) % rows.length]);
-    };
-    switch (e.key) {
-      case "ArrowDown":
-        return go(at + 1);
-      case "ArrowUp":
-        return go(at < 0 ? -1 : at - 1);
-      case "Home":
-      case "PageUp":
-        return go(0);
-      case "End":
-      case "PageDown":
-        return go(-1);
-      case "ArrowRight":
-        if (item?.submenu) {
-          stop();
-          openSub(index, true);
-        }
-        return;
-      case "ArrowLeft":
-        if (onBack) {
-          stop();
-          onBack();
-        }
-        return;
-      case "Escape":
-        stop();
-        return onBack ? onBack() : onClose("now");
-      case "Enter":
-      case " ":
-        stop();
-        if (e.key === " " && Date.now() - typed.current.at < 700) return typeahead(" ");
-        return activate(index, true);
-      case "Tab":
-        // The focus goes back first, so Tab moves on from there
-        return onClose("now");
-      default:
-        if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-          stop();
-          typeahead(e.key);
-        }
-    }
-  };
-
-  // The highlight follows the focused row – the pointer focuses the row it is on
-  const onFocus = (e: ReactFocusEvent<HTMLDivElement>) => {
-    const row = e.target as HTMLElement;
-    if (row === list.current || row.parentElement !== list.current) return setGlow(null);
-    setGlow({ top: row.offsetTop, height: row.offsetHeight, danger: row.hasAttribute("data-danger") });
-  };
-  const onBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
-    const to = e.relatedTarget as HTMLElement | null;
-    if (!to || to.parentElement !== list.current) setGlow(null);
-  };
-
-  const subItems = sub ? items[sub.index]?.submenu : undefined;
-
-  return (
-    <>
-      <div
-        ref={list}
-        id={id}
-        className="ui-ctx__list"
-        role="menu"
-        aria-orientation="vertical"
-        aria-labelledby={labelledBy}
-        aria-label={label}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        onPointerLeave={() => {
-          stopTimer();
-          // The pointer left: the highlight goes, the keys start again from the menu
-          if (list.current?.contains(document.activeElement) && document.activeElement !== list.current) list.current?.focus({ preventScroll: true });
-        }}
-      >
-        {glow && <span className="ui-ctx__glow" aria-hidden="true" data-danger={glow.danger || undefined} style={{ transform: `translateY(${glow.top}px)`, height: glow.height }} />}
-        {items.length === 0 && <span className="ui-ctx__empty">{empty}</span>}
-        {items.map((item, i) => {
-          const choice = item.checked !== undefined && !item.submenu;
-          const role = !choice ? "menuitem" : item.type === "checkbox" ? "menuitemcheckbox" : "menuitemradio";
-          const isOpen = sub?.index === i;
-          return (
-            <Fragment key={`${i}-${item.label}`}>
-              {item.divider && i > 0 && <span className="ui-ctx__sep" role="separator" />}
-              <div
-                className="ui-ctx__item"
-                role={role}
-                tabIndex={-1}
-                data-index={i}
-                aria-checked={choice ? Boolean(item.checked) : undefined}
-                aria-disabled={item.disabled || undefined}
-                aria-haspopup={item.submenu ? "menu" : undefined}
-                aria-expanded={item.submenu ? isOpen : undefined}
-                aria-controls={item.submenu && isOpen ? `${uid}-sub-list` : undefined}
-                data-danger={item.danger || undefined}
-                data-rich={item.description ? "" : undefined}
-                data-open={isOpen || undefined}
-                onPointerDown={(e) => e.preventDefault()}
-                onPointerMove={(e) => {
-                  const row = e.currentTarget;
-                  if (item.disabled) {
-                    if (document.activeElement !== list.current) list.current?.focus({ preventScroll: true });
-                    return;
-                  }
-                  if (document.activeElement !== row) row.focus({ preventScroll: true });
-                  // Rest on an item with a submenu to open it; on another item the open one closes after a beat
-                  if (item.submenu) {
-                    if (isOpen) stopTimer();
-                    else if (pending.current !== i) later(() => openSub(i, false), 90, i);
-                  } else if (!sub) stopTimer();
-                  else if (pending.current !== -1) later(() => setSub(null), 220, -1);
-                }}
-                onClick={(e) => activate(i, e.detail === 0)}
-              >
-                {(item.logo || item.icon) && (
-                  <span className="ui-ctx__icon" data-logo={item.logo ? "" : undefined} aria-hidden="true">
-                    {item.logo ?? <Glyph icon={item.icon} />}
-                  </span>
-                )}
-                <span className="ui-ctx__label">
-                  <span className="ui-ctx__text" title={item.label}>
-                    {item.label}
-                  </span>
-                  {item.description && <span className="ui-ctx__desc" title={item.description}>{item.description}</span>}
-                </span>
-                {item.shortcut && <kbd className="ui-ctx__kbd">{item.shortcut}</kbd>}
-                {item.submenu && (
-                  <span className="ui-ctx__more" aria-hidden="true">
-                    <ChevronIcon />
-                  </span>
-                )}
-                {choice && (
-                  <span className="ui-ctx__check" aria-hidden="true">
-                    {item.checked && <CheckIcon />}
-                  </span>
-                )}
-              </div>
-            </Fragment>
-          );
-        })}
-      </div>
-      {sub && subItems && (
-        <SubMenu
-          id={`${uid}-sub`}
-          listId={`${uid}-sub-list`}
-          row={() => rowAt(sub.index)}
-          items={subItems}
-          focus={sub.focus}
-          label={items[sub.index]?.label}
-          onEnter={() => stopTimer()}
-          onBack={back}
-          onPick={onPick}
-          onClose={onClose}
-        />
-      )}
-    </>
-  );
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
 }
 
-/** A submenu: its own small panel in the top layer, beside the item that opened it (or on the other side) */
-function SubMenu({
-  id,
-  listId,
-  row,
-  items,
-  focus,
-  label,
-  onEnter,
-  onBack,
-  onPick,
-  onClose,
-}: {
-  id: string;
-  listId: string;
-  row: () => HTMLElement | null;
-  items: ContextMenuItem[];
-  focus: boolean;
-  label?: string;
-  onEnter: () => void;
-  onBack: () => void;
-  onPick: () => void;
-  onClose: (focusBack: boolean | "now") => void;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    showLayer(el);
-    const update = () => {
-      const r = row()?.getBoundingClientRect();
-      // Its first item lines up with the item that opened it: the panel's 4px padding sits above it
-      if (r) place(el, new DOMRect(r.left - 4, r.top - 4, r.width + 8, r.height + 8), "right", "start", 4);
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      hideLayer(el);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (focus) focusRow(itemsOf(panel.current?.querySelector(".ui-ctx__list") ?? null)[0]);
-  }, [focus]);
-
-  return (
-    <div ref={panel} id={id} className="ui-ctx__panel" data-sub="" popover="manual" onPointerEnter={onEnter}>
-      <MenuLevel id={listId} items={items} label={label} onPick={onPick} onClose={onClose} onBack={onBack} />
-    </div>
-  );
-}
-
-/* ---------- Helpers ---------- */
-
-/** The rows of one level that can be focused – not separators, not disabled ones, not a submenu's */
-const itemsOf = (menu: Element | null) =>
-  menu ? [...menu.querySelectorAll<HTMLElement>(':scope > [role^="menuitem"]:not([aria-disabled="true"])')] : [];
-
-function focusRow(row: HTMLElement | null | undefined) {
-  if (!row) return;
-  row.focus({ preventScroll: true });
-  row.scrollIntoView?.({ block: "nearest" });
-}
-
-/** After a pick the menu is gone – the focus goes back to where it was, unless the pick moved it somewhere (a rename field) */
-const refocus = (back: HTMLElement | null) =>
-  window.setTimeout(() => {
-    const at = document.activeElement;
-    if (back?.isConnected && (!at || at === document.body)) back.focus({ preventScroll: true });
-  });
-
-/** The top layer, so no overflow cuts it and no z-index fights it */
-function showLayer(el: HTMLElement) {
-  if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-}
-function hideLayer(el: HTMLElement) {
-  if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
+/** True while open and for `ms` after, so an overlay can leave with motion. */
+function useStay(open: boolean, ms = 130) {
+  const [held, setHeld] = React.useState(open);
+  React.useLayoutEffect(() => {
+    if (open) return setHeld(true);
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setHeld(false);
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [open, ms]);
+  return open || held;
 }
 
 /**
- * Puts a fixed panel next to a rectangle: on the preferred side, or the other one when that has more room; the
- * edge it lines up with switches when it would stick out, and it is pushed inside the window as a last resort.
- * Too tall for the room it gets: it scrolls.
+ * Closing for anything that opens on top. Every open layer carries a rising number in the page, so
+ * Escape reaches the newest one only, across components. Focus inside goes back to where it came from.
  */
-function place(el: HTMLElement, r: DOMRect, side: "top" | "bottom" | "left" | "right", align: "start" | "end", gap: number) {
-  const pad = 8;
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  el.style.maxHeight = "";
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  const room = { bottom: vh - r.bottom - gap - pad, top: r.top - gap - pad, right: vw - r.right - gap - pad, left: r.left - gap - pad };
-  const flip = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
-  let s: keyof typeof room = side;
-  let a = align;
-  let top: number;
-  let left: number;
-  const vertical = s === "top" || s === "bottom";
-  if (room[s] < (vertical ? h : w) && room[flip[s]] > room[s]) s = flip[s];
-  if (!vertical && room[s] < w) {
-    // No room beside it on a narrow screen: under the row, a little indented
-    s = "bottom";
-    top = r.bottom - 2;
-    left = Math.min(Math.max(pad, r.left + 16), vw - pad - w);
-    el.style.maxHeight = `${Math.max(120, vh - top - pad)}px`;
-  } else if (s === "top" || s === "bottom") {
-    const fit = Math.min(h, Math.max(120, room[s]));
-    top = s === "bottom" ? r.bottom + gap : r.top - gap - fit;
-    left = a === "start" ? r.left : r.right - w;
-    if (a === "start" && left + w > vw - pad && r.right - w >= pad) (a = "end"), (left = r.right - w);
-    else if (a === "end" && left < pad && r.left + w <= vw - pad) (a = "start"), (left = r.left);
-    left = Math.min(Math.max(pad, left), vw - pad - w);
-    if (h > fit) el.style.maxHeight = `${fit}px`;
-  } else {
-    left = s === "right" ? r.right + gap : r.left - gap - w;
-    top = a === "start" ? r.top : r.bottom - h;
-    if (top + h > vh - pad) top = Math.max(pad, vh - pad - h);
-    if (top < pad) top = pad;
-    if (h > vh - 2 * pad) el.style.maxHeight = `${vh - 2 * pad}px`;
-  }
-  el.style.top = `${Math.round(top)}px`;
-  el.style.left = `${Math.round(left)}px`;
-  el.dataset.side = s;
-  el.dataset.align = a;
+function useLayer({ open, panel, trigger, back = trigger, onClose, modal = false }: {
+  open: boolean; panel: React.RefObject<HTMLElement | null>; trigger: () => HTMLElement | null | undefined;
+  /** Gets the focus back, when that isn't the trigger */ back?: () => HTMLElement | null | undefined;
+  onClose: (why: "escape" | "press" | "focus") => void; /** Only Escape closes it */ modal?: boolean;
+}) {
+  const now = React.useRef({ trigger, back, onClose });
+  React.useLayoutEffect(() => { now.current = { trigger, back, onClose }; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const layers = () => [...document.querySelectorAll<HTMLElement>("[data-ami-layer]")];
+    const level = 1 + Math.max(0, ...layers().map((n) => Number(n.dataset.amiLayer)));
+    el.dataset.amiLayer = `${level}`;
+    const above = () => layers().filter((n) => n !== el && !n.contains(el) && (el.contains(n) || Number(n.dataset.amiLayer) > level));
+    const ours = (t: EventTarget | null) => t instanceof Node && [el, now.current.trigger(), ...above()].some((n) => n?.contains(t));
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || above().length) return;
+      e.preventDefault();
+      now.current.onClose("escape");
+    };
+    const press = (e: Event) => { if (!ours(e.target)) now.current.onClose("press"); };
+    const focus = (e: Event) => { if (!ours(e.target)) now.current.onClose("focus"); };
+    document.addEventListener("keydown", key);
+    if (!modal) document.addEventListener("pointerdown", press, true);
+    if (!modal) document.addEventListener("focusin", focus);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("focusin", focus);
+      delete el.dataset.amiLayer;
+      if (!el.contains(document.activeElement)) return;
+      const to = now.current.back();
+      const home = () => { if (to?.isConnected) to.focus({ preventScroll: true }); };
+      home();
+      // A press outside, or React putting the focus back, may still leave it on the bare page
+      setTimeout(() => { if (document.activeElement === document.body) home(); });
+    };
+  }, [open, panel, modal]);
 }
 
-const isHugeIcon = (icon: unknown): icon is HugeIcon =>
-  Array.isArray(icon) && icon.length > 0 && icon.every((part) => Array.isArray(part) && typeof part[0] === "string");
+type FloatSide = "top" | "bottom" | "left" | "right";
+type FloatAlign = "start" | "center" | "end";
+type FloatBox = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
-/** Draws a Hugeicons icon object as an inline SVG; anything else is shown as it is */
-function Glyph({ icon }: { icon: ReactNode | HugeIcon }) {
-  if (!isHugeIcon(icon)) return <>{icon}</>;
-  return (
-    <svg viewBox="0 0 24 24" fill="none" focusable="false">
-      {icon.map(([tag, { key, ...attrs }], i) => createElement(tag, { ...attrs, key: String(key ?? i) }))}
-    </svg>
-  );
+/** Where a w by h panel goes: the wanted side, else the roomier one, always 8px inside the view. */
+function placeFloat(a: FloatBox, w: number, h: number, view: { w: number; h: number }, side: FloatSide, align: FloatAlign, gap: number) {
+  const edge = 8;
+  const room = { top: a.top - gap - edge, bottom: view.h - a.bottom - gap - edge, left: a.left - gap - edge, right: view.w - a.right - gap - edge };
+  const other = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
+  const beside = (s: FloatSide) => s === "left" || s === "right";
+  let at = side;
+  if (room[at] < (beside(at) ? w : h) && room[other[at]] > room[at]) at = other[at];
+  if (beside(at) && room[at] < w) at = room.bottom >= h || room.bottom >= room.top ? "bottom" : "top";
+  const inside = (n: number, size: number, limit: number) => Math.max(edge, Math.min(n, limit - edge - size));
+  const along = (from: number, to: number, size: number, limit: number) => {
+    const spots = { start: from, center: (from + to - size) / 2, end: to - size };
+    const fits = (n: number) => n >= edge && n + size <= limit - edge;
+    const turned = align === "start" ? spots.end : spots.start;
+    return inside(align !== "center" && !fits(spots[align]) && fits(turned) ? turned : spots[align], size, limit);
+  };
+  // Beside something, or at a bare point, it may slide along it and use the whole height
+  const free = beside(at) || (a.top === a.bottom && a.left === a.right);
+  const max = free ? view.h - 2 * edge : Math.max(room[at], Math.min(160, view.h - 2 * edge));
+  const tall = Math.min(h, max);
+  const x = at === "right" ? a.right + gap : at === "left" ? a.left - gap - w : along(a.left, a.right, w, view.w);
+  const y = at === "bottom" ? a.bottom + gap : at === "top" ? a.top - gap - tall : along(a.top, a.bottom, tall, view.h);
+  return { side: at, x: Math.round(inside(x, w, view.w)), y: Math.round(inside(y, tall, view.h)), max };
 }
 
-/* Icons: Hugeicons Free (MIT, © Hugeicons, hugeicons.com) */
-function ChevronIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M9 6s6 4.42 6 6-6 6-6 6" />
-    </svg>
-  );
-}
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path className="ui-ctx__tick" d="M5 14 8.5 17.5 19 6.5" pathLength={1} />
-    </svg>
-  );
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-ctx (see Theming in the docs) */
-.ui-ctx {
-  --ui-ctx-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
-  --ui-ctx-ink: var(--aui-ink, #171717);
-  --ui-ctx-text: var(--aui-ink, #262626);
-  --ui-ctx-icon: var(--aui-muted, #8f8f8f);
-  --ui-ctx-faint: var(--aui-placeholder, #a3a3a3);
-  --ui-ctx-line: var(--aui-border, #ececec);
-  --ui-ctx-glow: #f4f4f5;
-  --ui-ctx-danger: var(--aui-danger, #d92d20);
-  --ui-ctx-danger-glow: color-mix(in srgb, var(--aui-red, #f04438) 8%, transparent);
-  --ui-ctx-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
-  --ui-ctx-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-ctx-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-ctx-radius: calc(var(--aui-radius-lg, 10px) + 4px);
-  --ui-ctx-row-radius: calc(var(--aui-radius-sm, 5px) + 4px);
-}
-
-/* The menu: a white card in the top layer, a 1px edge and a deeper drop */
-.ui-ctx__panel {
-  position: fixed;
-  inset: auto;
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  min-width: 180px;
-  /* Fits its content up to 320px – long items shorten with … (full text on hover) instead of stretching it; the width prop lifts the cap */
-  max-width: min(320px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  margin: 0;
-  padding: 5px;
-  border: 0;
-  border-radius: var(--ui-ctx-radius);
-  background: var(--ui-ctx-surface);
-  box-shadow: var(--ui-ctx-shadow);
-  color: var(--ui-ctx-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 400;
-  text-align: start;
-  overflow: visible;
-  -webkit-font-smoothing: antialiased;
-  transform-origin: top left;
-  animation: ui-ctx-in 220ms var(--ui-ctx-ease) both;
-}
-.ui-ctx__panel::backdrop { display: none; }
-.ui-ctx__panel[data-align="end"] { transform-origin: top right; }
-.ui-ctx__panel[data-side="top"] { transform-origin: bottom left; animation-name: ui-ctx-in-up; }
-.ui-ctx__panel[data-side="top"][data-align="end"] { transform-origin: bottom right; }
-.ui-ctx__panel[data-side="right"] { transform-origin: top left; animation-name: ui-ctx-in-side; animation-duration: 160ms; }
-.ui-ctx__panel[data-side="left"] { transform-origin: top right; animation-name: ui-ctx-in-side; animation-duration: 160ms; }
-
-.ui-ctx__title { display: block; flex: none; padding: 7px 10px 5px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ui-ctx-icon); }
-
-/* The rows; a long menu scrolls inside the card */
-.ui-ctx__list {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 1px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-x: hidden; overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.ui-ctx__list:focus { outline: none; }
-
-/* One soft highlight that glides between the rows */
-.ui-ctx__glow {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  border-radius: var(--ui-ctx-row-radius);
-  background: var(--ui-ctx-glow);
-  pointer-events: none;
-  transition: transform 180ms var(--ui-ctx-ease), height 180ms var(--ui-ctx-ease), background-color 120ms ease;
-}
-.ui-ctx__glow[data-danger] { background: var(--ui-ctx-danger-glow); }
-
-.ui-ctx__item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 34px;
-  padding: 0 10px;
-  border-radius: var(--ui-ctx-row-radius);
-  color: var(--ui-ctx-text);
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: color 120ms ease;
-}
-.ui-ctx__item[data-rich] { min-height: 46px; padding: 7px 10px; }
-.ui-ctx__item:focus { outline: none; color: var(--ui-ctx-ink); }
-.ui-ctx__item:focus-visible { outline: 2px solid var(--ui-ctx-focus); outline-offset: -2px; }
-/* The item whose submenu is open keeps a highlight while the focus is in the submenu */
-.ui-ctx__item[data-open] { color: var(--ui-ctx-ink); }
-.ui-ctx__item[data-open]:not(:focus) { background: var(--ui-ctx-glow); }
-.ui-ctx__item[aria-checked="true"] { color: var(--ui-ctx-ink); font-weight: 500; }
-.ui-ctx__item[data-danger], .ui-ctx__item[data-danger]:focus { color: var(--ui-ctx-danger); }
-.ui-ctx__item[aria-disabled="true"] { color: var(--ui-ctx-faint); cursor: default; }
-
-.ui-ctx__icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--ui-ctx-icon); transition: color 120ms ease; }
-.ui-ctx__icon > svg { display: block; width: 16px; height: 16px; }
-.ui-ctx__icon[data-logo] > svg, .ui-ctx__icon[data-logo] > img { width: 14px; height: 14px; }
-.ui-ctx__item:focus .ui-ctx__icon:not([data-logo]), .ui-ctx__item[data-open] .ui-ctx__icon:not([data-logo]) { color: var(--ui-ctx-ink); }
-.ui-ctx__item[data-danger] .ui-ctx__icon { color: var(--ui-ctx-danger); }
-.ui-ctx__item[aria-disabled="true"] .ui-ctx__icon { opacity: 0.5; color: var(--ui-ctx-icon); }
-
-/* Long names stay on one line – the full name on hover */
-.ui-ctx__label { display: grid; flex: 1; gap: 1px; min-width: 0; }
-.ui-ctx__text, .ui-ctx__desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-ctx__desc { font-size: 12.5px; line-height: 17px; font-weight: 400; color: var(--ui-ctx-icon); }
-
-.ui-ctx__kbd { flex: none; padding-left: 16px; font: inherit; font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--ui-ctx-faint); }
-.ui-ctx__more, .ui-ctx__check { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }
-.ui-ctx__more { color: var(--ui-ctx-faint); }
-.ui-ctx__check { color: var(--ui-ctx-ink); }
-.ui-ctx__more > svg, .ui-ctx__check > svg { display: block; width: 14px; height: 14px; }
-.ui-ctx__tick { stroke-dasharray: 1; animation: ui-ctx-draw 280ms 40ms var(--ui-ctx-ease) both; }
-
-.ui-ctx__sep { display: block; height: 1px; margin: 5px 4px; background: var(--ui-ctx-line); }
-.ui-ctx__empty { display: block; padding: 6px 8px; color: var(--ui-ctx-faint); }
-
-@keyframes ui-ctx-in { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
-@keyframes ui-ctx-in-up { from { opacity: 0; transform: scale(0.96) translateY(4px); } }
-@keyframes ui-ctx-in-side { from { opacity: 0; transform: scale(0.98); } }
-@keyframes ui-ctx-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-
-/* Touch screens: rows a finger can hit */
-@media (pointer: coarse) {
-  .ui-ctx__item { min-height: 40px; }
-  .ui-ctx__item[data-rich] { min-height: 48px; }
+/** Lifts `panel` into the top layer and keeps it at its anchor while the page scrolls or either changes size. */
+function useFloat({ shown, panel, anchor, side, align, gap }: {
+  shown: boolean; panel: React.RefObject<HTMLElement | null>; anchor: () => Element | FloatBox | null | undefined; side: FloatSide; align: FloatAlign; gap: number;
+}) {
+  const find = React.useRef(anchor);
+  React.useLayoutEffect(() => { find.current = anchor; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!shown || !el) return;
+    // Without the popover API (old browsers, jsdom) it is a plain fixed box
+    if (!el.showPopover) el.style.display = "block";
+    else try { el.showPopover(); } catch { /* already up */ }
+    const place = () => {
+      const to = find.current();
+      if (!to) return;
+      const a = to instanceof Element ? to.getBoundingClientRect() : to;
+      const rtl = getComputedStyle(to instanceof Element ? to : el).direction === "rtl" && side !== "left" && side !== "right";
+      const line = rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      const at = placeFloat(a, el.offsetWidth, el.scrollHeight + el.offsetHeight - el.clientHeight, { w, h }, side, line, gap);
+      el.dataset.side = at.side;
+      Object.assign(el.style, {
+        left: `${at.x}px`, top: `${at.y}px`, maxHeight: `${at.max}px`,
+        // Grows out of the middle of what it belongs to
+        transformOrigin: `${Math.max(0, Math.min(el.offsetWidth, (a.left + a.right) / 2 - at.x))}px ${at.side === "top" ? "100%" : at.side === "bottom" ? "0" : `${Math.max(0, (a.top + a.bottom) / 2 - at.y)}px`}`,
+      });
+    };
+    place();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const to = find.current();
+    if (to instanceof Element) watch?.observe(to);
+    watch?.observe(el);
+    window.addEventListener("scroll", place, { capture: true, passive: true });
+    window.addEventListener("resize", place);
+    return () => {
+      watch?.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [shown, panel, side, align, gap]);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ui-ctx__panel, .ui-ctx__tick { animation-duration: 1ms; }
-  .ui-ctx__glow, .ui-ctx__item, .ui-ctx__icon { transition-duration: 1ms; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-ctx {
-  --ui-ctx-surface: var(--aui-overlay, var(--aui-surface, #19191b));
-  --ui-ctx-ink: var(--aui-ink, #ededed);
-  --ui-ctx-text: var(--aui-ink, #e4e4e7);
-  --ui-ctx-icon: var(--aui-muted, #8b8b92);
-  --ui-ctx-faint: var(--aui-placeholder, #5c5c63);
-  --ui-ctx-line: var(--aui-border, #2a2a2e);
-  --ui-ctx-glow: #26262a;
-  --ui-ctx-danger: var(--aui-danger, #ff8a7a);
-  --ui-ctx-danger-glow: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);
-  --ui-ctx-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.6));
-  --ui-ctx-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+const floatCss = `
+.ami-float { position: fixed; inset: auto; display: block; width: max-content; max-width: min(320px, calc(100vw - 16px)); height: auto; margin: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; font-weight: 400; letter-spacing: normal; text-align: start; white-space: normal; cursor: default; animation: ami-float-in 180ms var(--ease) backwards; }
+.ami-float[data-side="bottom"] { --dy: -4px; }
+.ami-float[data-side="top"] { --dy: 4px; }
+.ami-float[data-side="right"] { --dx: -4px; }
+.ami-float[data-side="left"] { --dx: 4px; }
+.ami-float[data-leaving] { pointer-events: none; animation: ami-float-out 120ms ease-in forwards; }
+@keyframes ami-float-in { from { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.96); } }
+@keyframes ami-float-out { to { opacity: 0; transform: scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .ami-float { animation: none !important; } }
 `;
+const FLOAT = "ami-float-1";
+
+function FloatStyle() {
+  return <style href={FLOAT} precedence="ami-base">{floatCss}</style>;
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+
+type ChildProps = React.HTMLAttributes<HTMLElement> & { ref?: React.Ref<HTMLElement> };
+
+/** The child's own handler first; if it calls preventDefault, ours stays out of it. */
+const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefined, ours: (e: E) => void) => (e: E) => {
+  theirs?.(e);
+  if (!e.defaultPrevented) ours(e);
+};
+
+type MenuItem = {
+  label: string;
+  description?: string;
+  /** A 16px glyph before the label */
+  icon?: React.ReactNode;
+  /** A mark in its own colours in place of the icon */
+  logo?: React.ReactNode;
+  /** Makes the item a choice with a check; leave it out for a plain action */
+  checked?: boolean;
+  /** One of a set, or on and off on its own */
+  type?: "radio" | "checkbox";
+  danger?: boolean;
+  /** Only shown, e.g. "⌘R"; wire the keys up yourself */
+  shortcut?: string;
+  /** A hairline above, to start a group */
+  divider?: boolean;
+  disabled?: boolean;
+  /** The menu stays open after the pick */
+  keepOpen?: boolean;
+  submenu?: MenuItem[];
+  /** Makes the item a link */
+  href?: string;
+  onSelect?: (event: React.MouseEvent<HTMLElement>) => void;
+};
+
+type MenuPanelProps = {
+  items: MenuItem[]; id: string; anchor: () => Element | FloatBox | null | undefined; side: FloatSide; align: FloatAlign; gap: number;
+  /** What gets the focus on opening; "none" leaves it where it is */
+  start: "first" | "last" | "menu" | "none";
+  onPick: (item: MenuItem, event: React.MouseEvent<HTMLElement>) => void; onBack: () => void; onTab: () => void; onEnter?: () => void;
+  panel?: React.RefObject<HTMLDivElement | null>; sub?: boolean; leaving?: boolean; title?: string; header?: React.ReactNode; empty?: React.ReactNode;
+  label?: string; labelledBy?: string; width?: number | string; className?: string; style?: React.CSSProperties;
+};
+
+/** The menu itself: one highlight that glides, roving focus, type-ahead and submenus. */
+function MenuPanel({ items, id, anchor, side, align, gap, start, onPick, onBack, onTab, onEnter, panel, sub = false, leaving = false, title, header, empty, label, labelledBy, width, className, style }: MenuPanelProps) {
+  const own = React.useRef<HTMLDivElement>(null);
+  const root = panel ?? own;
+  const rows = React.useRef<Array<HTMLElement | null>>([]);
+  const bar = React.useRef<HTMLElement>(null);
+  const aim = React.useRef({ x: 0, timer: 0 });
+  const typed = React.useRef({ text: "", at: 0 });
+  const [at, setAt] = React.useState<number | null>(null);
+  const [keyed, setKeyed] = React.useState(false);
+  const [open, setOpen] = React.useState<{ i: number; keyed: boolean } | null>(null);
+  const can = items.flatMap((it, i) => (it.disabled ? [] : [i]));
+  const slots = items.some((it) => it.icon || it.logo);
+  useFloat({ shown: true, panel: root, anchor, side, align, gap });
+
+  const go = (i: number | undefined, byKey = true) => {
+    if (i === undefined) return;
+    setAt(i);
+    setKeyed(byKey);
+    rows.current[i]?.focus({ preventScroll: !byKey });
+  };
+  React.useLayoutEffect(() => {
+    if (leaving || start === "none") return;
+    if (start === "menu" || !can.length) root.current?.focus({ preventScroll: true });
+    else go(start === "last" ? can[can.length - 1] : can.find((i) => items[i].checked && items[i].type !== "checkbox") ?? can[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it opens
+  }, [leaving]);
+  React.useEffect(() => () => clearTimeout(aim.current.timer), []);
+  // The highlight appears in place and glides from there
+  React.useLayoutEffect(() => {
+    const el = bar.current;
+    const row = at === null ? null : rows.current[at];
+    if (!el) return;
+    if (!row) return el.removeAttribute("data-on");
+    const fresh = !el.hasAttribute("data-on");
+    if (fresh) el.style.transition = "none";
+    el.style.transform = `translateY(${row.offsetTop}px)`;
+    el.style.height = `${row.offsetHeight}px`;
+    el.toggleAttribute("data-danger", !!items[at!]?.danger);
+    if (fresh) { void el.offsetWidth; el.style.transition = ""; }
+    el.setAttribute("data-on", "");
+  });
+
+  const hover = (e: React.PointerEvent, i: number) => {
+    if (e.pointerType === "touch") return;
+    const moved = e.clientX - aim.current.x;
+    aim.current.x = e.clientX;
+    const row = items[i];
+    if (at === i && (!row.submenu || open?.i === i)) return;
+    clearTimeout(aim.current.timer);
+    const land = () => {
+      if (row.disabled) { setAt(null); setOpen(null); return root.current?.focus({ preventScroll: true }); }
+      go(i, false);
+      if (open?.i !== i) setOpen(null);
+      if (row.submenu) aim.current.timer = window.setTimeout(() => setOpen({ i, keyed: false }), 90);
+    };
+    // On the way into an open submenu the pointer may cross other rows
+    const beside = open && root.current?.querySelector('[role="menu"]')?.getBoundingClientRect().left;
+    const toward = typeof beside === "number" && open?.i !== i && (beside > e.clientX ? moved > 0 : moved < 0);
+    if (toward) aim.current.timer = window.setTimeout(land, 160);
+    else land();
+  };
+  const leave = () => {
+    clearTimeout(aim.current.timer);
+    if (open) return;
+    if (root.current?.contains(document.activeElement)) root.current.focus({ preventScroll: true });
+    setAt(null);
+  };
+  const click = (e: React.MouseEvent<HTMLElement>, i: number) => {
+    e.stopPropagation();
+    if (items[i].disabled) return e.preventDefault();
+    clearTimeout(aim.current.timer);
+    if (items[i].submenu) { setAt(i); setOpen({ i, keyed: e.detail === 0 }); }
+    else onPick(items[i], e);
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    // Keys pressed in a submenu are its own
+    if ((e.target as HTMLElement).closest('[role="menu"]') !== root.current) return;
+    if (e.key === "Tab") return onTab();
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const [into, out] = getComputedStyle(e.currentTarget).direction === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+    const spot = at === null ? -1 : can.indexOf(at);
+    const typing = Date.now() - typed.current.at < 600 && typed.current.text !== "";
+    if (e.key === "ArrowDown") go(can[(spot + 1) % can.length]);
+    else if (e.key === "ArrowUp") go(can[(spot <= 0 ? can.length : spot) - 1]);
+    else if (e.key === "Home") go(can[0]);
+    else if (e.key === "End") go(can[can.length - 1]);
+    else if (e.key === "Escape" || (sub && e.key === out)) onBack();
+    else if (e.key === into && at !== null && items[at]?.submenu) setOpen({ i: at, keyed: true });
+    else if (e.key === "Enter" || (e.key === " " && !typing)) { if (!e.repeat && at !== null) rows.current[at]?.click(); }
+    else if (e.key.length === 1) {
+      const text = (typing ? typed.current.text : "") + e.key.toLowerCase();
+      typed.current = { text, at: Date.now() };
+      // The same letter again walks on through its items
+      const same = [...text].every((c) => c === text[0]);
+      const from = Math.max(0, spot) + (same && spot >= 0 ? 1 : 0);
+      const find = same ? text[0] : text;
+      go([...can.slice(from), ...can.slice(0, from)].find((i) => items[i].label.toLowerCase().startsWith(find)));
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const into = open ? items[open.i] : undefined;
+  return (
+    <div
+      ref={root} id={id} popover="manual" role="menu" tabIndex={-1} className={cx("ami-pop ami-float ami-menu", className)} style={{ width, ...style }}
+      aria-label={title ? undefined : label} aria-labelledby={title ? `${id}-title` : label ? undefined : labelledBy}
+      data-pointing={!keyed || undefined} data-leaving={leaving || undefined} inert={leaving} onKeyDown={onKeyDown} onPointerLeave={leave} onPointerEnter={onEnter}
+    >
+      <i ref={bar} className="ami-menu-bar" aria-hidden="true" />
+      {header && <div className="ami-menu-header" role="presentation">{header}</div>}
+      {title && <p id={`${id}-title`} className="ami-menu-title">{title}</p>}
+      {!items.length && <p className="ami-menu-empty" role="menuitem" aria-disabled="true">{empty ?? "Nothing here yet"}</p>}
+      {items.map((it, i) => {
+        const Row = it.href !== undefined && !it.disabled ? "a" : "div";
+        return (
+          <React.Fragment key={i}>
+            {it.divider && i > 0 && <hr />}
+            <Row
+              ref={(node: HTMLElement | null) => { rows.current[i] = node; }} href={Row === "a" ? it.href : undefined} tabIndex={-1} className="ami-menu-row"
+              role={it.checked === undefined ? "menuitem" : it.type === "checkbox" ? "menuitemcheckbox" : "menuitemradio"} aria-checked={it.checked}
+              aria-disabled={it.disabled || undefined} aria-haspopup={it.submenu ? "menu" : undefined} aria-expanded={it.submenu ? open?.i === i : undefined}
+              aria-controls={open?.i === i ? `${id}-${i}` : undefined} data-danger={it.danger || undefined}
+              onPointerMove={(e: React.PointerEvent) => hover(e, i)} onClick={(e: React.MouseEvent<HTMLElement>) => click(e, i)}
+            >
+              {slots && <span className="ami-menu-icon" aria-hidden="true">{it.logo ?? it.icon}</span>}
+              <span className="ami-menu-label" title={it.label}>{it.label}{it.description && <small>{it.description}</small>}</span>
+              {it.shortcut && <kbd>{it.shortcut}</kbd>}
+              {it.checked !== undefined && <svg viewBox="0 0 16 16" aria-hidden="true">{it.checked && <path className="ami-draw" pathLength={1} d="M3 8.5 6.5 12 13 4.5" />}</svg>}
+              {it.submenu && <svg viewBox="0 0 16 16" aria-hidden="true" data-more=""><path d="M6 4l4 4-4 4" /></svg>}
+            </Row>
+          </React.Fragment>
+        );
+      })}
+      {open && into?.submenu && !leaving && (
+        <MenuPanel
+          key={open.i} sub items={into.submenu} id={`${id}-${open.i}`} label={into.label} side={typeof document !== "undefined" && document.dir === "rtl" ? "left" : "right"} align="start" gap={2} start={open.keyed ? "first" : "none"}
+          anchor={() => {
+            const row = rows.current[open.i]?.getBoundingClientRect();
+            const box = root.current?.getBoundingClientRect();
+            return row && box && { left: box.left, right: box.right, top: row.top - 5, bottom: row.bottom + 5 };
+          }}
+          onPick={onPick} onTab={onTab} onEnter={() => { clearTimeout(aim.current.timer); setAt(open.i); }}
+          onBack={() => { setOpen(null); go(open.i); }}
+        />
+      )}
+    </div>
+  );
+}
+
+const menuCss = `
+.ami-menu { min-width: 180px; padding: 4px; }
+.ami-menu:focus-visible { outline: none; }
+.ami-menu-bar { position: absolute; top: 0; left: 4px; right: 4px; border-radius: 8px; background: var(--fill); opacity: 0; transition: transform 160ms var(--ease), height 160ms var(--ease), background-color 160ms, opacity 120ms; }
+.ami-menu-bar[data-on] { opacity: 1; }
+.ami-menu-bar[data-danger] { background: color-mix(in srgb, var(--bad) 9%, var(--surface)); }
+.ami-menu-header { position: relative; margin: -4px -4px 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.ami-menu-title { position: relative; padding: 6px 10px 4px; color: var(--muted); font-size: 12px; }
+.ami-menu-empty { padding: 8px 10px; color: var(--muted); }
+.ami-menu > hr { height: 1px; margin: 4px -4px; border: 0; background: var(--line); }
+.ami-menu-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 10px; border-radius: 8px; color: var(--ink); text-decoration: none; outline-offset: -2px; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.ami-menu[data-pointing] .ami-menu-row:focus-visible { outline: none; }
+.ami-menu .ami-menu-row:focus-visible { outline-offset: -2px; }
+.ami-menu-row[data-danger], .ami-menu-row[data-danger] .ami-menu-icon { color: var(--bad); }
+.ami-menu-row[aria-disabled] { color: var(--muted); cursor: default; }
+.ami-menu-row[aria-disabled] :is(.ami-menu-icon, kbd) { opacity: 0.55; }
+.ami-menu-icon { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--muted); }
+.ami-menu-icon > svg { width: 16px; height: 16px; }
+.ami-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-menu-label > small { display: block; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; }
+.ami-menu-row > kbd { flex: none; margin-left: 12px; color: var(--muted); font-family: inherit; font-size: 12px; }
+.ami-menu-row > svg { flex: none; width: 14px; height: 14px; margin-left: 6px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ami-menu-row > svg > .ami-draw { animation-duration: 280ms; }
+.ami-menu-row > svg[data-more] { margin-right: -3px; color: var(--muted); }
+:dir(rtl) > .ami-menu-row > svg[data-more] { transform: scaleX(-1); }
+@media (pointer: coarse) { .ami-menu-row { min-height: 40px; } }
+`;
+const MENU = "ami-menu-1";
+
+function MenuStyle() {
+  return <style href={MENU} precedence="ami-base">{menuCss}</style>;
+}
+/* amami:end */
+
+const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+
+export function ContextMenu({ children, items, title, "aria-label": label = "Actions", onOpenChange, disabled = false, width, menuClassName }: ContextMenuProps) {
+  const id = React.useId();
+  const child = children as React.ReactElement<ChildProps>;
+  const area = React.useRef<HTMLElement>(null);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const before = React.useRef<HTMLElement | null>(null);
+  const press = React.useRef({ timer: 0, x: 0, y: 0, eat: false });
+  const [spot, setSpot] = React.useState<{ x: number; y: number; target: HTMLElement; keyed: boolean; n: number } | null>(null);
+  const [open, setOpen] = React.useState(false);
+  const mounted = useStay(open);
+  const ref = useBothRefs(area, child.props.ref);
+  const build = (target: HTMLElement) => (typeof items === "function" ? items(target) : items);
+
+  const show = (target: HTMLElement, x: number, y: number, keyed: boolean) => {
+    if (disabled || !build(target).length) return false;
+    if (!open) before.current = document.activeElement as HTMLElement | null;
+    setSpot((s) => ({ x, y, target, keyed, n: (s?.n ?? 0) + 1 }));
+    setOpen(true);
+    onOpenChange?.(true, target);
+    return true;
+  };
+  const close = () => {
+    if (!open) return;
+    setOpen(false);
+    onOpenChange?.(false, null);
+  };
+  const back = () => { before.current?.focus({ preventScroll: true }); close(); };
+  useLayer({ open, panel, trigger: () => null, back: () => before.current, onClose: close });
+
+  const shut = React.useRef(close);
+  React.useLayoutEffect(() => { shut.current = close; });
+  React.useEffect(() => {
+    if (!open) return;
+    const end = () => shut.current();
+    const scroll = (e: Event) => { if (e.target instanceof Node && area.current && e.target.contains(area.current)) end(); };
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", end);
+    window.addEventListener("blur", end);
+    return () => { window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", end); window.removeEventListener("blur", end); };
+  }, [open]);
+  React.useEffect(() => () => clearTimeout(press.current.timer), []);
+
+  const p = child.props;
+  const stop = () => clearTimeout(press.current.timer);
+  const ours = disabled ? {} : {
+    onContextMenu: after(p.onContextMenu, (e) => {
+      const target = e.target as HTMLElement;
+      stop();
+      // A long press already opened it
+      if (press.current.eat) return e.preventDefault();
+      if (target.closest(FIELDS)) return;
+      if (show(target, e.clientX, e.clientY, false)) e.preventDefault();
+    }),
+    onKeyDown: after(p.onKeyDown, (e) => {
+      if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+      const target = e.target as HTMLElement;
+      if (target.closest(FIELDS)) return;
+      const box = target.getBoundingClientRect();
+      if (show(target, box.left + Math.min(16, box.width / 2), Math.min(box.bottom, box.top + 28), true)) e.preventDefault();
+    }),
+    onPointerDown: after(p.onPointerDown, (e) => {
+      press.current.eat = false;
+      if (e.pointerType !== "touch" || !e.isPrimary) return;
+      const [target, x, y] = [e.target as HTMLElement, e.clientX, e.clientY];
+      if (target.closest(FIELDS)) return;
+      stop();
+      Object.assign(press.current, { x, y, timer: window.setTimeout(() => { press.current.eat = show(target, x, y, false); }, 500) });
+    }),
+    onPointerMove: after(p.onPointerMove, (e) => { if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) stop(); }),
+    onPointerUp: after(p.onPointerUp, stop),
+    onPointerCancel: after(p.onPointerCancel, stop),
+    // Letting go after a long press is not a tap
+    onTouchEnd: after(p.onTouchEnd, (e) => { if (press.current.eat) e.preventDefault(); press.current.eat = false; }),
+    style: { WebkitTouchCallout: "none", ...p.style } as React.CSSProperties,
+  };
+
+  return (
+    <>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <FloatStyle />
+      <MenuStyle />
+      {React.cloneElement(child, { ...ours, ref })}
+      {mounted && spot && (
+        <MenuPanel
+          key={spot.n} panel={panel} id={`${id}-menu`} className={cx("ami", menuClassName)} items={build(spot.target)} title={title} label={label} width={width} leaving={!open}
+          anchor={() => ({ left: spot.x, right: spot.x, top: spot.y, bottom: spot.y })} side="bottom" align="start" gap={2} start={spot.keyed ? "first" : "menu"}
+          onPick={(item, e) => { if (!item.keepOpen) back(); item.onSelect?.(e); }} onBack={back} onTab={back}
+        />
+      )}
+    </>
+  );
+}

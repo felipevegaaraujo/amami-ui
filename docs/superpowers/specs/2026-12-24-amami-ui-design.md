@@ -16,10 +16,10 @@ and republishing it: rejected, likely not permitted.
 **Constraints.** React 19. One self-contained `.tsx` per component, no runtime
 dependencies. Dark mode, keyboard support, reduced motion, container-based layout.
 
-**Identity.** Amami Oshima's mud-dyed kasuri cloth. Ink is iron-brown, action is
-indigo, running is sea teal, attention is turmeric, failure is cycad-seed red, on
-cool silk grey. Status is a 3x3 woven mark, distinct by shape as well as colour,
-always beside text. Undyed cloth (a sparse dot grid) means unused. Hairlines, not shadows.
+**Identity (changed 2026-12-25 at the owner's request).** After the Vercel analysis at
+getdesign.md/vercel: near-white canvas, one near-black ink, 1px hairlines, Geist and Geist
+Mono, 6px controls, 12px panels, almost no colour. It replaces an earlier woven-cloth theme.
+Details in [house-style.md](../../house-style.md). No Vercel logo, name or artwork is used.
 
 **Scope.** 151 components in batches, then the 51 free ones aligned to the theme.
 Screens, blocks, illustrations and motion sold as Pro are out of scope.

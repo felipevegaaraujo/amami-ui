@@ -8,7 +8,14 @@ import { AgentInbox } from "../components/agent-inbox";
 import { AgentPlan } from "../components/agent-plan";
 import { ContextMap } from "../components/context-map";
 import { RunControls } from "../components/run-controls";
-import { demos } from "../site/demos";
+import { load } from "virtual:demos";
+
+const demos = (await Promise.all(Object.values(load).map((get) => get()))).flatMap((m) => m.demos);
+
+it("gives every demo its own component file", () => {
+  const slugs = demos.map((d) => d.slug);
+  expect(slugs.filter((s, i) => slugs.indexOf(s) !== i)).toEqual([]);
+});
 
 describe.each(demos)("$name", ({ Demo }) => {
   it("renders on the server", () => expect(renderToString(<Demo />)).toContain("ami"));

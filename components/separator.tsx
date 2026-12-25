@@ -1,132 +1,116 @@
 "use client";
 
-import type { ComponentPropsWithRef, ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Separator – a single self-contained file.
- * A 1px line between groups: across a card or a list, or upright between tools in a bar. It can carry a short
- * label in its middle – "or" between two ways in, "Earlier" above older rows.
- * The styles are injected below, so no extra files are needed.
+ * Separator: a thin line between groups, across or upright, with an optional word in its middle.
+ * Self-contained; MIT, amami-ui.
  */
 
-export type SeparatorProps = Omit<ComponentPropsWithRef<"div">, "children"> & {
-  /** horizontal: a line across, as wide as its container · vertical: an upright line, 18px high in a row */
+export type SeparatorProps = React.ComponentProps<"div"> & {
   orientation?: "horizontal" | "vertical";
-  /**
-   * true (the default): only a visual line, hidden from screen readers · false: a real separator (role="separator")
-   * that splits content into sections screen readers announce
-   */
+  /** A short word in the middle of a horizontal line */
+  label?: React.ReactNode;
+  /** true: only a visual line. false: a real separator for screen readers, named after a text label */
   decorative?: boolean;
-  /** A short word in the middle of a horizontal line – "or", "Earlier", "Today" */
-  label?: ReactNode;
 };
 
-export function Separator({ orientation = "horizontal", decorative = true, label, className, ...rest }: SeparatorProps) {
-  const vertical = orientation === "vertical";
-  const hasLabel = !vertical && label != null && label !== false && label !== "";
-  // A labelled separator names itself after its label, when the label is text
-  const name = hasLabel && (typeof label === "string" || typeof label === "number") ? String(label) : undefined;
-  const a11y = decorative
-    ? // A decorative line with a label: the label stays readable as plain text, only the lines are hidden
-      hasLabel
-      ? {}
-      : { role: "none" as const }
-    : {
-        role: "separator" as const,
-        "aria-orientation": vertical ? ("vertical" as const) : undefined,
-        "aria-label": name,
-      };
+/* amami:shared core */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+/* amami:end */
+
+export function Separator({ orientation = "horizontal", label, decorative = true, className, ...props }: SeparatorProps) {
+  const upright = orientation === "vertical";
+  const word = upright || label === null || label === undefined || label === "" || typeof label === "boolean" ? null : label;
+  const role = decorative ? (word === null ? { role: "none" } : {}) : {
+    role: "separator", "aria-orientation": upright ? "vertical" as const : undefined, "aria-label": typeof word === "string" || typeof word === "number" ? `${word}` : undefined,
+  };
   return (
-    <>
-      {/* React 19 hoists this into <head> once, no matter how many separators render */}
-      <style href="ui-separator" precedence="default">
-        {css}
-      </style>
-      <div
-        className={["ui-sep", className].filter(Boolean).join(" ")}
-        data-orientation={vertical ? "vertical" : "horizontal"}
-        data-label={hasLabel ? "" : undefined}
-        {...a11y}
-        {...rest}
-      >
-        {hasLabel && (
-          <>
-            <span className="ui-sep__line" aria-hidden="true" />
-            <span className="ui-sep__label">{label}</span>
-            <span className="ui-sep__line" aria-hidden="true" />
-          </>
-        )}
-      </div>
-    </>
+    <div {...role} {...props} className={cx("ami ami-sep", className)} data-upright={upright || undefined}>
+      <Base />
+      <style href="ami-sep-1" precedence="ami">{css}</style>
+      {word !== null && <span>{word}</span>}
+    </div>
   );
 }
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-sep (see Theming in the docs) */
-.ui-sep {
-  --ui-sep-line: var(--aui-border, #ececec);
-  --ui-sep-text: var(--aui-muted, #8f8f8f);
-  --ui-sep-weight: 1px;
-  flex: none;
-  box-sizing: border-box;
-}
-
-/* A line across: a border, so it stays one crisp device pixel on any screen */
-.ui-sep[data-orientation="horizontal"]:not([data-label]) {
-  width: 100%;
-  height: 0;
-  border-top: var(--ui-sep-weight) solid var(--ui-sep-line);
-}
-
-/* Upright between tools: 18px high, centred in its row – set height to change it */
-.ui-sep[data-orientation="vertical"] {
-  display: inline-block;
-  align-self: center;
-  width: 0;
-  vertical-align: middle;
-  height: 18px;
-  border-inline-start: var(--ui-sep-weight) solid var(--ui-sep-line);
-}
-
-/* With a label: line · word · line, the word in the middle */
-.ui-sep[data-label] {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 12.5px;
-  line-height: 18px;
-  color: var(--ui-sep-text);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-sep__line {
-  flex: 1 1 0;
-  min-width: 12px;
-  height: 0;
-  border-top: var(--ui-sep-weight) solid var(--ui-sep-line);
-}
-/* A long label wraps inside the middle rather than pushing the lines out */
-.ui-sep__label {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 80%;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-/* Windows high contrast: the line keeps a system color */
-@media (forced-colors: active) {
-  .ui-sep { --ui-sep-line: CanvasText; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-sep {
-  --ui-sep-line: var(--aui-border, #2a2a2e);
-  --ui-sep-text: var(--aui-muted, #8b8b92);
-}
+const css = `
+.ami-sep { display: flex; align-items: center; gap: 12px; width: 100%; color: var(--muted); font-size: 12px; text-align: center; }
+.ami-sep::before, .ami-sep:has(> span)::after { content: ""; flex: 1 0 12px; border-top: 1px solid var(--line); }
+.ami-sep > span { min-width: 0; overflow-wrap: anywhere; }
+.ami-sep[data-upright] { display: inline-flex; flex: none; align-self: center; width: auto; height: 18px; vertical-align: middle; }
+.ami-sep[data-upright]::before { flex: none; height: 100%; border-top: 0; border-inline-start: 1px solid var(--line); }
+@media (forced-colors: active) { .ami-sep::before, .ami-sep::after { border-color: CanvasText !important; } }
 `;

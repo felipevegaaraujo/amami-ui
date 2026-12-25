@@ -1,503 +1,324 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Tree View – a nested list of folders and files, or any hierarchy, in a single self-contained file.
- * A chevron opens and closes a branch, which grows and shrinks in height; thin guides show which level a row is on.
- * One row can be selected (onSelect). Follows the WAI-ARIA tree pattern: one tab stop, ↑ ↓ move, → opens or goes to
- * the first child, ← closes or goes to the parent, Home / End, * opens every sibling, and typing a name jumps to it.
- * The open branches can be controlled (expanded + onExpandedChange) or left to the tree (defaultExpanded).
- * 32px rows with soft gray glyphs; the selected row gets a gray fill and a firmer name.
- * The styles are injected below, so no extra files are needed.
+ * Tree View: folders and files, or any hierarchy, with one selected row and the keyboard of a
+ * WAI-ARIA tree. Self-contained; MIT, amami-ui.
  */
 
 export type TreeNode = {
   /** Unique in the whole tree */
   id: string;
-  /** The name – one line, long ones end in … with the full name on hover; also what typing jumps to */
   label: string;
-  /** A glyph before the name, e.g. a folder or file icon (16px) */
-  icon?: ReactNode;
-  /** A glyph for while the branch is open, e.g. an open folder – falls back to icon */
-  openIcon?: ReactNode;
-  /** Quiet text at the end of the row, e.g. a count or a size */
-  meta?: ReactNode;
+  icon?: React.ReactNode;
+  /** Instead of icon while the branch is open */
+  openIcon?: React.ReactNode;
+  meta?: React.ReactNode;
   disabled?: boolean;
-  /** Its children – any list (even an empty one) makes it a branch that opens and closes */
+  /** Any list, even an empty one, makes a branch */
   children?: TreeNode[];
 };
 
-export type TreeViewProps = {
+export type TreeViewProps = Omit<React.ComponentProps<"ul">, "onSelect" | "children"> & {
   items: TreeNode[];
-  /** Controlled: the ids of the open branches */
   expanded?: string[];
-  /** Uncontrolled: the branches open at the start */
   defaultExpanded?: string[];
   onExpandedChange?: (expanded: string[]) => void;
-  /** Controlled: the id of the selected row, or null for none */
   selected?: string | null;
-  /** Uncontrolled: the row selected at the start */
   defaultSelected?: string | null;
-  /** A row was picked – by a click, Enter or Space */
   onSelect?: (id: string, node: TreeNode) => void;
-  /** Thin vertical lines that show each level – on by default */
+  /** Thin lines under each open branch */
   guides?: boolean;
   /** Shown inside an open branch without children */
   emptyText?: string;
-  "aria-label"?: string;
-  "aria-labelledby"?: string;
-  className?: string;
 };
 
-/** A node with what the tree works out about it once: its level, parent, place among its siblings */
-type Entry = { node: TreeNode; id: string; n: number; depth: number; parent: string | null; pos: number; size: number; kids: Entry[] | null };
+/* amami:shared core controlled icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
+  };
+  return [value === undefined ? inner : value, set] as const;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+/* amami:end */
+
+type Row = { node: TreeNode; parent: string | null; path: string[] };
+
+/** The rows one can see, top to bottom. A node inside itself is left out. */
+function visible(items: TreeNode[], open: Set<string>, path: string[] = []): Row[] {
+  return items.filter((n) => !path.includes(n.id)).flatMap((node) => [
+    { node, parent: path[path.length - 1] ?? null, path },
+    ...(node.children && open.has(node.id) ? visible(node.children, open, [...path, node.id]) : []),
+  ]);
+}
+
+/** The ids above a node, outermost first */
+function above(items: TreeNode[], id: string, path: string[] = []): string[] | null {
+  for (const n of items) {
+    if (path.includes(n.id)) continue;
+    if (n.id === id) return path;
+    const found = n.children && above(n.children, id, [...path, n.id]);
+    if (found) return found;
+  }
+  return null;
+}
 
 export function TreeView({
-  items,
-  expanded: expandedProp,
-  defaultExpanded,
-  onExpandedChange,
-  selected: selectedProp,
-  defaultSelected = null,
-  onSelect,
-  guides = true,
-  emptyText = "Empty",
-  "aria-label": ariaLabel,
-  "aria-labelledby": ariaLabelledby,
-  className,
+  items, expanded, defaultExpanded = [], onExpandedChange, selected, defaultSelected = null, onSelect,
+  guides = true, emptyText = "Empty", className, ref, onKeyDown, onFocus, onBlur, ...props
 }: TreeViewProps) {
-  const uid = useId();
-  const root = useRef<HTMLUListElement>(null);
-  const els = useRef(new Map<string, HTMLLIElement>());
+  const root = React.useRef<HTMLUListElement>(null);
+  React.useImperativeHandle(ref, () => root.current!);
+  const [openIds, setOpenIds] = useControlled(expanded, defaultExpanded, onExpandedChange);
+  const [picked, setPicked] = useControlled<string | null>(selected, defaultSelected);
+  const [active, setActive] = React.useState<string | null>(null);
+  const focused = React.useRef(false);
+  const typed = React.useRef({ text: "", at: 0 });
 
-  // Gaps and repeated ids drop out – one id, one row (and no endless loop if a node holds itself)
-  const { roots, byId } = useMemo(() => normalize(items), [items]);
+  const open = new Set(openIds);
+  // Children stay once they were shown, so a branch can close with its rows in it
+  const shown = React.useRef(new Set<string>());
+  openIds.forEach((key) => shown.current.add(key));
 
-  const [innerOpen, setInnerOpen] = useState<string[]>(() => (Array.isArray(defaultExpanded) ? defaultExpanded : []));
-  const openList = expandedProp !== undefined ? (Array.isArray(expandedProp) ? expandedProp : []) : innerOpen;
-  const open = useMemo(() => new Set(openList.map(String)), [openList]);
+  const rows = visible(items, open);
+  const usable = rows.filter((r) => !r.node.disabled);
+  const can = (key: string | null) => key !== null && usable.some((r) => r.node.id === key);
+  // A row that went out of sight hands over to the closest branch above it that is left
+  const fallback = active !== null && !can(active) ? above(items, active)?.reverse().find(can) : undefined;
+  const stop = can(active) ? active : fallback ?? (can(picked) ? picked : usable[0]?.node.id ?? null);
+  const around = picked === null ? undefined : above(items, picked)?.at(-1);
 
-  const [innerSel, setInnerSel] = useState<string | null>(defaultSelected);
-  const selected = selectedProp !== undefined ? selectedProp : innerSel;
-
-  const [focused, setFocused] = useState<string | null>(null);
-  // Branches that were open once keep their rows, so closing (and opening again) can animate
-  const seen = useRef(new Set<string>());
-
-  // The rows you can see, top to bottom
-  const visible = useMemo(() => {
-    const out: Entry[] = [];
-    const walk = (list: Entry[]) => {
-      for (const e of list) {
-        out.push(e);
-        if (e.kids && open.has(e.id)) walk(e.kids);
-      }
-    };
-    walk(roots);
-    return out;
-  }, [roots, open]);
-  const nav = visible.filter((e) => !e.node.disabled);
-
-  const setOpen = (id: string, to: boolean) => {
-    if (open.has(id) === to) return;
-    const next = to ? [...openList, id] : openList.filter((x) => String(x) !== id);
-    if (expandedProp === undefined) setInnerOpen(next);
-    onExpandedChange?.(next);
+  const row = (key: string) => [...(root.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])].find((el) => el.dataset.id === key);
+  const focus = (key: string | undefined | null) => {
+    const el = key ? row(key) : undefined;
+    if (!el) return;
+    setActive(key!);
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: "nearest" });
   };
-  const openMany = (ids: string[]) => {
-    const add = ids.filter((id) => !open.has(id));
-    if (!add.length) return;
-    const next = [...openList, ...add];
-    if (expandedProp === undefined) setInnerOpen(next);
-    onExpandedChange?.(next);
-  };
-  const select = (e: Entry) => {
-    if (e.node.disabled) return;
-    if (selectedProp === undefined) setInnerSel(e.id);
-    onSelect?.(e.id, e.node);
-  };
-  const focusId = (id: string | undefined) => {
-    if (id) els.current.get(id)?.focus();
-  };
+  React.useLayoutEffect(() => {
+    if (focused.current && active !== null && stop !== null && stop !== active) focus(stop);
+  });
 
-  // One tab stop: the row last focused, else the selected one, else the first
-  const stop = (nav.find((e) => e.id === focused) ?? nav.find((e) => e.id === selected) ?? nav[0])?.id;
+  const setOpen = (keys: string[], to: boolean) => setOpenIds(to ? [...new Set([...openIds, ...keys])] : openIds.filter((k) => !keys.includes(k)));
+  const toggle = (node: TreeNode) => { if (node.children && !node.disabled) setOpen([node.id], !open.has(node.id)); };
+  const pick = (node: TreeNode) => { setPicked(node.id); onSelect?.(node.id, node); };
 
-  // A branch closed around the focused row (e.g. from outside): the focus moves up to the nearest row still shown
-  useEffect(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || !root.current?.contains(active) || active.getAttribute("role") !== "treeitem") return;
-    let id: string | null | undefined = active.dataset.id;
-    const shown = new Set(visible.map((e) => e.id));
-    if (id && shown.has(id)) return;
-    while (id && !shown.has(id)) id = byId.get(id)?.parent;
-    if (id) focusId(id);
-  }, [visible, byId]);
-
-  // Typing a name jumps to the next row that starts with it
-  const typed = useRef({ text: "", at: 0 });
-  const typeAhead = (key: string, from: number) => {
-    const now = Date.now();
-    const t = typed.current;
-    t.text = now - t.at > 700 ? key : t.text + key;
-    t.at = now;
-    const q = t.text.toLocaleLowerCase();
-    // The same letter again and again steps through the rows with that letter
-    const same = [...q].every((c) => c === q[0]);
-    const needle = same ? q[0] : q;
-    const start = same ? from + 1 : from;
-    for (let k = 0; k < nav.length; k++) {
-      const e = nav[(start + k + nav.length) % nav.length];
-      if (String(e.node.label ?? "").trimStart().toLocaleLowerCase().startsWith(needle)) return focusId(e.id);
-    }
+  const keyDown = (e: React.KeyboardEvent<HTMLUListElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const at = usable.findIndex((r) => r.node.id === stop);
+    if (at < 0) return;
+    const { node, parent, path } = usable[at];
+    const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+    const key = rtl ? ({ ArrowLeft: "ArrowRight", ArrowRight: "ArrowLeft" }[e.key] ?? e.key) : e.key;
+    const isOpen = !!node.children && open.has(node.id);
+    if (key === "ArrowDown") focus(usable[at + 1]?.node.id);
+    else if (key === "ArrowUp") focus(usable[at - 1]?.node.id);
+    else if (key === "Home") focus(usable[0].node.id);
+    else if (key === "End") focus(usable[usable.length - 1].node.id);
+    else if (key === "ArrowRight") {
+      if (node.children && !isOpen) toggle(node);
+      else if (isOpen) focus(usable.find((r) => r.parent === node.id)?.node.id);
+    } else if (key === "ArrowLeft") {
+      if (isOpen) toggle(node);
+      else focus([...path].reverse().find(can));
+    } else if (key === "Enter") { if (!e.repeat) { pick(node); toggle(node); } }
+    else if (key === " " && Date.now() - typed.current.at > 600) { if (!e.repeat) pick(node); }
+    else if (key === "*") setOpen(usable.filter((r) => r.parent === parent && r.node.children).map((r) => r.node.id), true);
+    else if (Array.from(key).length === 1) {
+      const now = Date.now();
+      const text = (now - typed.current.at > 600 ? "" : typed.current.text) + key.toLowerCase();
+      typed.current = { text, at: now };
+      const same = [...text].every((c) => c === text[0]);
+      const find = same ? text[0] : text;
+      // The same letter steps on; a longer word may stay on the row it is on
+      const order = [...usable.slice(at + (same ? 1 : 0)), ...usable.slice(0, at + 1)];
+      focus(order.find((r) => r.node.label.toLowerCase().startsWith(find))?.node.id);
+    } else return;
+    e.preventDefault();
   };
 
-  const onKeyDown = (ev: KeyboardEvent<HTMLUListElement>) => {
-    const el = ev.target as HTMLElement;
-    if (el.getAttribute("role") !== "treeitem" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    const e = byId.get(el.dataset.id ?? "");
-    if (!e) return;
-    const at = nav.indexOf(e);
-    // In right-to-left pages → closes and ← opens
-    const rtl = root.current ? getComputedStyle(root.current).direction === "rtl" : false;
-    const inward = rtl ? "ArrowLeft" : "ArrowRight";
-    const outward = rtl ? "ArrowRight" : "ArrowLeft";
-    const isOpen = e.kids !== null && open.has(e.id);
-    let done = true;
-    switch (ev.key) {
-      case "ArrowDown":
-        focusId(nav[at + 1]?.id);
-        break;
-      case "ArrowUp":
-        focusId(at > 0 ? nav[at - 1].id : undefined);
-        break;
-      case "Home":
-        focusId(nav[0]?.id);
-        break;
-      case "End":
-        focusId(nav[nav.length - 1]?.id);
-        break;
-      case inward:
-        if (e.kids && !e.node.disabled) {
-          if (!isOpen) setOpen(e.id, true);
-          else focusId(e.kids.find((k) => !k.node.disabled)?.id);
-        }
-        break;
-      case outward:
-        if (isOpen) setOpen(e.id, false);
-        else focusId(e.parent ?? undefined);
-        break;
-      case "Enter":
-        select(e);
-        if (e.kids && !e.node.disabled) setOpen(e.id, !isOpen);
-        break;
-      case " ":
-        select(e);
-        break;
-      case "*": {
-        const siblings = e.parent ? byId.get(e.parent)?.kids ?? [] : roots;
-        openMany(siblings.filter((s) => s.kids && !s.node.disabled).map((s) => s.id));
-        break;
-      }
-      default:
-        if (ev.key.length === 1 && /\S/.test(ev.key)) typeAhead(ev.key, at);
-        else done = false;
-    }
-    if (done) ev.preventDefault();
-  };
-
-  const level = (list: Entry[]): ReactNode =>
-    list.map((e) => {
-      const branch = e.kids !== null;
-      const isOpen = branch && open.has(e.id);
-      if (isOpen) seen.current.add(e.id);
-      const disabled = !!e.node.disabled;
-      const labelId = `${uid}-l${e.n}`;
-      const metaId = `${uid}-m${e.n}`;
-      const icon = isOpen && e.node.openIcon != null ? e.node.openIcon : e.node.icon;
-      return (
-        <li
-          key={e.id}
-          ref={(el) => {
-            if (el) els.current.set(e.id, el);
-            else els.current.delete(e.id);
-          }}
-          role="treeitem"
-          className="ui-tv__item"
-          data-id={e.id}
-          aria-level={e.depth + 1}
-          aria-posinset={e.pos}
-          aria-setsize={e.size}
-          aria-expanded={branch ? isOpen : undefined}
-          aria-selected={e.id === selected}
-          aria-disabled={disabled || undefined}
-          aria-labelledby={labelId}
-          aria-describedby={e.node.meta != null ? metaId : undefined}
-          tabIndex={e.id === stop ? 0 : -1}
-          onFocus={(ev) => {
-            if (ev.target === ev.currentTarget) setFocused(e.id);
-          }}
+  const branch = (nodes: TreeNode[], path: string[]) => nodes.filter((n) => !path.includes(n.id)).map((node, i, list) => {
+    const isBranch = !!node.children;
+    const isOpen = isBranch && open.has(node.id);
+    const inner = [...path, node.id];
+    return (
+      <li key={node.id} role="none">
+        {/* The item is the row alone, so it is named by its own text and not by the whole branch */}
+        <div
+          role="treeitem" data-id={node.id} tabIndex={node.id === stop ? 0 : -1}
+          aria-level={path.length + 1} aria-posinset={i + 1} aria-setsize={list.length}
+          aria-expanded={isBranch ? isOpen : undefined} aria-selected={node.id === picked} aria-disabled={node.disabled || undefined}
+          className="ami-files__row" style={{ "--level": path.length } as React.CSSProperties}
+          onClick={() => { if (node.disabled) return; focus(node.id); pick(node); toggle(node); }}
         >
-          <div
-            className="ui-tv__row"
-            style={{ ["--ui-tv-d" as string]: e.depth }}
-            // A disabled row takes no focus from a press – the focus stays where it was
-            onMouseDown={disabled ? (ev) => ev.preventDefault() : undefined}
-            onClick={() => {
-              if (disabled) return;
-              select(e);
-              if (branch) setOpen(e.id, !isOpen);
-            }}
-          >
-            <span
-              className="ui-tv__chev"
-              aria-hidden="true"
-              onClick={
-                branch
-                  ? (ev) => {
-                      // The chevron only opens and closes – it doesn't select
-                      ev.stopPropagation();
-                      if (!disabled) setOpen(e.id, !isOpen);
-                    }
-                  : undefined
-              }
-            >
-              {branch && <Chevron />}
-            </span>
-            {icon != null && (
-              <span className="ui-tv__icon" aria-hidden="true">
-                {icon}
-              </span>
-            )}
-            <span className="ui-tv__label" id={labelId} dir="auto" title={e.node.label}>
-              {e.node.label}
-            </span>
-            {e.node.meta != null && (
-              <span className="ui-tv__meta" id={metaId} dir="auto">
-                {e.node.meta}
-              </span>
+          <span className="ami-files__turn" onClick={(e) => { if (!isBranch || node.disabled) return; e.stopPropagation(); focus(node.id); toggle(node); }}>
+            {isBranch && <Icon name="right" size={14} />}
+          </span>
+          {(node.icon || node.openIcon) && <span className="ami-files__icon" aria-hidden="true">{(isOpen && node.openIcon) || node.icon}</span>}
+          <span className="ami-files__label" title={node.label}>{node.label}</span>
+          {node.meta && " "}{node.meta && <span className="ami-files__meta">{node.meta}</span>}
+        </div>
+        {isBranch && (
+          <div className="ami-files__fold" data-open={isOpen || undefined} inert={!isOpen}>
+            {shown.current.has(node.id) && (
+              <ul role="group" data-guide={guides ? (node.id === around ? "near" : "far") : undefined} style={{ "--level": path.length } as React.CSSProperties}>
+                {node.children!.length ? branch(node.children!, inner) : <li role="none" className="ami-files__none" style={{ "--level": path.length + 1 } as React.CSSProperties}>{emptyText}</li>}
+              </ul>
             )}
           </div>
-          {branch && (
-            <div className="ui-tv__fold" data-open={isOpen || undefined}>
-              <ul role="group" className="ui-tv__group" style={{ ["--ui-tv-d" as string]: e.depth + 1 }}>
-                {(isOpen || seen.current.has(e.id)) &&
-                  (e.kids!.length ? (
-                    level(e.kids!)
-                  ) : (
-                    <li role="none" className="ui-tv__empty" style={{ ["--ui-tv-d" as string]: e.depth + 1 }}>
-                      {emptyText}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
-        </li>
-      );
-    });
+        )}
+      </li>
+    );
+  });
 
   return (
-    <ul
-      ref={root}
-      role="tree"
-      aria-label={ariaLabel}
-      aria-labelledby={ariaLabelledby}
-      className={["ui-tv", className].filter(Boolean).join(" ")}
-      data-guides={guides || undefined}
-      onKeyDown={onKeyDown}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many trees render */}
-      <style href="ui-tree-view" precedence="default">
-        {css}
-      </style>
-      {level(roots)}
-    </ul>
+    <>
+      <Base />
+      <style href="ami-files-1" precedence="ami">{css}</style>
+      {items.length ? (
+        <ul
+          {...props} ref={root} role="tree" className={cx("ami ami-files", className)} onKeyDown={keyDown}
+          onFocus={(e) => {
+            onFocus?.(e);
+            focused.current = true;
+            const key = (e.target as HTMLElement).dataset.id;
+            if (key) setActive(key);
+          }}
+          onBlur={(e) => { onBlur?.(e); if (e.relatedTarget || document.activeElement === document.body) focused.current = e.currentTarget.contains(e.relatedTarget); }}
+        >
+          {branch(items, [])}
+        </ul>
+      ) : <p className={cx("ami ami-files__nothing", className)}>{emptyText}</p>}
+    </>
   );
 }
 
-function normalize(items: TreeNode[]) {
-  const byId = new Map<string, Entry>();
-  let n = 0;
-  const walk = (list: unknown, depth: number, parent: string | null): Entry[] => {
-    const out: Entry[] = [];
-    for (const node of Array.isArray(list) ? (list as TreeNode[]) : []) {
-      if (!node || node.id == null) continue;
-      const id = String(node.id);
-      if (byId.has(id)) continue;
-      const e: Entry = { node, id, n: n++, depth, parent, pos: 0, size: 0, kids: null };
-      byId.set(id, e);
-      out.push(e);
-    }
-    out.forEach((e, i) => {
-      e.pos = i + 1;
-      e.size = out.length;
-      e.kids = Array.isArray(e.node.children) ? walk(e.node.children, depth + 1, e.id) : null;
-    });
-    return out;
-  };
-  return { roots: walk(items, 0, null), byId };
-}
-
-/* Chevron – Hugeicons Free (MIT, © Hugeicons, hugeicons.com), ArrowRight01 */
-const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M9 6c0 0 6 4.42 6 6s-6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-tv (see Theming in the docs) */
-.ui-tv {
-  --ui-tv-ink: var(--aui-ink, #171717);
-  --ui-tv-text: var(--aui-ink, #262626);
-  --ui-tv-icon: var(--aui-muted, #8f8f8f);
-  --ui-tv-meta: var(--aui-muted, #8f8f8f);
-  --ui-tv-faint: var(--aui-placeholder, #a3a3a3);
-  --ui-tv-wash: #f4f4f5;
-  --ui-tv-fill: #ededed;
-  --ui-tv-guide: var(--aui-border, #ececec);
-  --ui-tv-guide-on: #c8c8c8;
-  --ui-tv-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-tv-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  /* Sizes: 32px rows, 18px per level */
-  --ui-tv-h: 32px;
-  --ui-tv-pad: 8px;
-  --ui-tv-indent: 18px;
-  --ui-tv-chev: 16px;
-  --ui-tv-r: calc(var(--aui-radius-sm, 5px) + 3px);
-
-  display: block;
-  box-sizing: border-box;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  font-weight: 400;
-  line-height: 20px;
-  color: var(--ui-tv-text);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-tv *, .ui-tv *::before, .ui-tv *::after { box-sizing: border-box; }
-.ui-tv__group { position: relative; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }
-.ui-tv__item { display: block; margin: 0; padding: 0; }
-
-/* A row: chevron, glyph, name, meta – one fixed height; deeper levels indent (at most to 45% of the width) */
-.ui-tv__row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: var(--ui-tv-h);
-  padding-inline: calc(var(--ui-tv-pad) + min(var(--ui-tv-d, 0) * var(--ui-tv-indent), 45%)) var(--ui-tv-pad);
-  overflow: hidden;
-  border-radius: var(--ui-tv-r);
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 90ms ease;
-}
-.ui-tv__item[aria-selected="true"] > .ui-tv__row { background: var(--ui-tv-fill); color: var(--ui-tv-ink); }
-.ui-tv__item[aria-selected="true"] > .ui-tv__row .ui-tv__label { font-weight: 500; }
-@media (hover: hover) {
-  .ui-tv__item:not([aria-selected="true"]):not([aria-disabled="true"]) > .ui-tv__row:hover { background: var(--ui-tv-wash); }
-  .ui-tv__row:hover .ui-tv__chev { color: var(--ui-tv-meta); }
-}
-.ui-tv__item[aria-disabled="true"] > .ui-tv__row { opacity: 0.4; cursor: not-allowed; }
-
-/* The ring sits on the row, inside it – never around the open branch below */
-.ui-tv__item:focus { outline: none; }
-.ui-tv__item:focus-visible > .ui-tv__row { outline: 2px solid var(--ui-tv-focus); outline-offset: -2px; }
-
-.ui-tv__chev {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--ui-tv-chev);
-  height: var(--ui-tv-chev);
-  color: var(--ui-tv-faint);
-  transition: transform 200ms var(--ui-tv-ease), color 90ms ease;
-}
-.ui-tv__chev svg { display: block; width: 14px; height: 14px; }
-.ui-tv__chev:dir(rtl) svg { transform: scaleX(-1); }
-.ui-tv__item[aria-expanded="true"] > .ui-tv__row > .ui-tv__chev { transform: rotate(90deg); }
-.ui-tv__item[aria-expanded="true"] > .ui-tv__row > .ui-tv__chev:dir(rtl) { transform: rotate(-90deg); }
-
-.ui-tv__icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; margin-inline-end: 4px; overflow: hidden; color: var(--ui-tv-icon); }
-.ui-tv__icon svg, .ui-tv__icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.ui-tv__item[aria-selected="true"] > .ui-tv__row .ui-tv__icon { color: var(--ui-tv-ink); }
-
-/* Long names end in … – the full name on hover */
-.ui-tv__label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-tv__meta {
-  flex: none;
-  max-width: 45%;
-  margin-inline-start: 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 12.5px;
-  line-height: 16px;
-  color: var(--ui-tv-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-/* A branch grows and shrinks in height; closed, its rows are hidden from the keyboard and screen readers too */
-.ui-tv__fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  visibility: hidden;
-  transition: grid-template-rows 220ms var(--ui-tv-ease), visibility 0s linear 220ms;
-}
-.ui-tv__fold[data-open] { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 220ms var(--ui-tv-ease), visibility 0s; }
-
-/* Guides: a thin line under each open branch's chevron – darker where the selected row is */
-.ui-tv[data-guides] .ui-tv__group::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  inset-inline-start: calc(var(--ui-tv-pad) + min((var(--ui-tv-d) - 1) * var(--ui-tv-indent), 45%) + var(--ui-tv-chev) / 2 - 0.5px);
-  width: 1px;
-  background: var(--ui-tv-guide);
-  pointer-events: none;
-  transition: background-color 160ms ease;
-}
-.ui-tv[data-guides] .ui-tv__group:has(> .ui-tv__item[aria-selected="true"])::before { background: var(--ui-tv-guide-on); }
-
-.ui-tv__empty {
-  display: flex;
-  align-items: center;
-  height: var(--ui-tv-h);
-  padding-inline: calc(var(--ui-tv-pad) + min(var(--ui-tv-d, 0) * var(--ui-tv-indent), 45%) + var(--ui-tv-chev) + 5px) var(--ui-tv-pad);
-  font-size: 12.5px;
-  color: var(--ui-tv-faint);
-  white-space: nowrap;
-}
-
-/* Touch screens: rows at least 40px tall */
-@media (pointer: coarse) {
-  .ui-tv { --ui-tv-h: 40px; --ui-tv-indent: 20px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-tv__row, .ui-tv__chev, .ui-tv__fold, .ui-tv__fold[data-open], .ui-tv[data-guides] .ui-tv__group::before { transition: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-tv {
-  --ui-tv-ink: var(--aui-ink, #ededed);
-  --ui-tv-text: var(--aui-ink, #e4e4e7);
-  --ui-tv-icon: var(--aui-muted, #8b8b92);
-  --ui-tv-meta: var(--aui-muted, #8b8b92);
-  --ui-tv-faint: var(--aui-placeholder, #5c5c63);
-  --ui-tv-wash: rgba(255, 255, 255, 0.05);
-  --ui-tv-fill: #26262a;
-  --ui-tv-guide: var(--aui-border, #2a2a2e);
-  --ui-tv-guide-on: #4a4a50;
-  --ui-tv-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
+const css = `
+.ami-files { width: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ami-files__row { display: flex; align-items: center; gap: 6px; min-height: 30px; padding-block: 5px; padding-inline: calc(6px + min(var(--level) * 18px, 45%)) 10px; border-radius: 6px; color: var(--body); line-height: 20px; cursor: pointer; user-select: none; }
+.ami-files__row:hover { background: color-mix(in srgb, var(--fill) 60%, transparent); }
+.ami-files__row:active { background: var(--fill); }
+.ami-files__row[aria-selected="true"] { background: var(--fill); color: var(--ink); font-weight: 500; }
+.ami-files .ami-files__row:focus-visible { outline-offset: -2px; }
+.ami-files__row[aria-disabled="true"] { background: none; color: var(--muted); cursor: default; }
+.ami-files__row[aria-disabled="true"] > .ami-files__label { text-decoration: line-through; text-decoration-color: var(--strong); }
+.ami-files__turn { display: grid; flex: none; place-items: center; align-self: stretch; width: 16px; margin-block: -5px; color: var(--muted); }
+.ami-files__turn svg { transition: transform 220ms var(--ease); }
+.ami-files__row[aria-expanded="true"] > .ami-files__turn svg { transform: rotate(90deg); }
+[dir="rtl"] .ami-files .ami-files__row[aria-expanded="false"] > .ami-files__turn svg { transform: rotate(180deg); }
+.ami-files__icon { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--muted); }
+.ami-files__icon svg { width: 16px; height: 16px; }
+.ami-files__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-files__meta { flex: 0 1 auto; max-width: 45%; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.ami-files__fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 220ms var(--ease), visibility 220ms; }
+.ami-files__fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-files__fold > ul { position: relative; min-height: 0; overflow: hidden; }
+.ami-files__fold > ul[data-guide]::before { content: ""; position: absolute; z-index: 1; inset-block: 0; inset-inline-start: calc(13px + min(var(--level) * 18px, 45%)); border-inline-start: 1px solid var(--line); pointer-events: none; }
+.ami-files__fold > ul[data-guide="near"]::before { border-color: var(--muted); }
+.ami-files .ami-files__none { padding-block: 5px; padding-inline: calc(28px + min(var(--level) * 18px, 45%)) 10px; color: var(--muted); }
+.ami-files__nothing { color: var(--muted); }
+@media (pointer: coarse) { .ami-files__row { min-height: 40px; } }
 `;

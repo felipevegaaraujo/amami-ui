@@ -1,264 +1,405 @@
 "use client";
 
-import {
-  cloneElement,
-  isValidElement,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FocusEvent as ReactFocusEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-  type SyntheticEvent,
-} from "react";
+import * as React from "react";
 
 /*
- * Hover Card – a single self-contained file.
- * A preview of what a link or a name points to – an agent, a person, a file, a run – that shows when the pointer
- * rests on it and when the keyboard focuses it. It waits a moment before it opens, so passing over a list doesn't
- * flash cards, and stays open while the pointer travels into it (a grace area across the gap), so you can read it,
- * select text or press a link inside. Touch never opens it: a tap follows the link. It lives in the top layer, so no
- * card's overflow cuts it, and flips to stay on screen.
- * The styles are injected below, so no extra files are needed.
+ * Hover Card: a preview of what a link or name points to. Opens after a short rest of the pointer
+ * or on keyboard focus, never on touch. Self-contained; MIT, amami-ui.
  */
 
 export type HoverCardProps = {
-  /** What the card shows – a name, a line, a few facts, a link to the full page */
-  content: ReactNode;
-  /** Exactly one element that takes a ref and focus – usually a link or a button with a name */
-  children: ReactElement;
-  /** Where it opens; it flips to the other side when there is no room */
+  /** What the card shows. Empty or null: only the trigger is rendered */
+  content: React.ReactNode;
+  /** One element that takes a ref and focus, usually a link. Its own handlers run first */
+  children: React.ReactElement;
   side?: "bottom" | "top" | "right" | "left";
-  /** Which edges line up: start (left, or top beside it) · center · end – start and end follow the reading direction */
   align?: "start" | "center" | "end";
   /** Gap to the trigger in px */
   offset?: number;
-  /** How long the pointer rests (or the keyboard focus stays) before it opens, in ms */
+  /** How long the pointer or the keyboard focus rests before it opens, in ms */
   openDelay?: number;
   /** How long it stays after the pointer leaves trigger and card, in ms */
   closeDelay?: number;
-  /** The card's width – by default it fits its content, up to 320px */
+  /** By default it fits its content, up to 320px */
   width?: number | string;
-  /** Never opens */
-  disabled?: boolean;
-  /** Controls it from outside (with onOpenChange); leave it out and it opens on its own */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** A class for the card */
+  disabled?: boolean;
+  /** On the card */
   className?: string;
 };
 
-/** Only one card at a time on the page */
-const group: { current: { close: () => void } | null } = { current: null };
+/* amami:shared core controlled panel stay layer float refs child */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
+  };
+  return [value === undefined ? inner : value, set] as const;
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+/** True while open and for `ms` after, so an overlay can leave with motion. */
+function useStay(open: boolean, ms = 130) {
+  const [held, setHeld] = React.useState(open);
+  React.useLayoutEffect(() => {
+    if (open) return setHeld(true);
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setHeld(false);
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [open, ms]);
+  return open || held;
+}
+
+/**
+ * Closing for anything that opens on top. Every open layer carries a rising number in the page, so
+ * Escape reaches the newest one only, across components. Focus inside goes back to where it came from.
+ */
+function useLayer({ open, panel, trigger, back = trigger, onClose, modal = false }: {
+  open: boolean; panel: React.RefObject<HTMLElement | null>; trigger: () => HTMLElement | null | undefined;
+  /** Gets the focus back, when that isn't the trigger */ back?: () => HTMLElement | null | undefined;
+  onClose: (why: "escape" | "press" | "focus") => void; /** Only Escape closes it */ modal?: boolean;
+}) {
+  const now = React.useRef({ trigger, back, onClose });
+  React.useLayoutEffect(() => { now.current = { trigger, back, onClose }; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const layers = () => [...document.querySelectorAll<HTMLElement>("[data-ami-layer]")];
+    const level = 1 + Math.max(0, ...layers().map((n) => Number(n.dataset.amiLayer)));
+    el.dataset.amiLayer = `${level}`;
+    const above = () => layers().filter((n) => n !== el && !n.contains(el) && (el.contains(n) || Number(n.dataset.amiLayer) > level));
+    const ours = (t: EventTarget | null) => t instanceof Node && [el, now.current.trigger(), ...above()].some((n) => n?.contains(t));
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || above().length) return;
+      e.preventDefault();
+      now.current.onClose("escape");
+    };
+    const press = (e: Event) => { if (!ours(e.target)) now.current.onClose("press"); };
+    const focus = (e: Event) => { if (!ours(e.target)) now.current.onClose("focus"); };
+    document.addEventListener("keydown", key);
+    if (!modal) document.addEventListener("pointerdown", press, true);
+    if (!modal) document.addEventListener("focusin", focus);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("focusin", focus);
+      delete el.dataset.amiLayer;
+      if (!el.contains(document.activeElement)) return;
+      const to = now.current.back();
+      const home = () => { if (to?.isConnected) to.focus({ preventScroll: true }); };
+      home();
+      // A press outside, or React putting the focus back, may still leave it on the bare page
+      setTimeout(() => { if (document.activeElement === document.body) home(); });
+    };
+  }, [open, panel, modal]);
+}
+
+type FloatSide = "top" | "bottom" | "left" | "right";
+type FloatAlign = "start" | "center" | "end";
+type FloatBox = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
+
+/** Where a w by h panel goes: the wanted side, else the roomier one, always 8px inside the view. */
+function placeFloat(a: FloatBox, w: number, h: number, view: { w: number; h: number }, side: FloatSide, align: FloatAlign, gap: number) {
+  const edge = 8;
+  const room = { top: a.top - gap - edge, bottom: view.h - a.bottom - gap - edge, left: a.left - gap - edge, right: view.w - a.right - gap - edge };
+  const other = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
+  const beside = (s: FloatSide) => s === "left" || s === "right";
+  let at = side;
+  if (room[at] < (beside(at) ? w : h) && room[other[at]] > room[at]) at = other[at];
+  if (beside(at) && room[at] < w) at = room.bottom >= h || room.bottom >= room.top ? "bottom" : "top";
+  const inside = (n: number, size: number, limit: number) => Math.max(edge, Math.min(n, limit - edge - size));
+  const along = (from: number, to: number, size: number, limit: number) => {
+    const spots = { start: from, center: (from + to - size) / 2, end: to - size };
+    const fits = (n: number) => n >= edge && n + size <= limit - edge;
+    const turned = align === "start" ? spots.end : spots.start;
+    return inside(align !== "center" && !fits(spots[align]) && fits(turned) ? turned : spots[align], size, limit);
+  };
+  // Beside something, or at a bare point, it may slide along it and use the whole height
+  const free = beside(at) || (a.top === a.bottom && a.left === a.right);
+  const max = free ? view.h - 2 * edge : Math.max(room[at], Math.min(160, view.h - 2 * edge));
+  const tall = Math.min(h, max);
+  const x = at === "right" ? a.right + gap : at === "left" ? a.left - gap - w : along(a.left, a.right, w, view.w);
+  const y = at === "bottom" ? a.bottom + gap : at === "top" ? a.top - gap - tall : along(a.top, a.bottom, tall, view.h);
+  return { side: at, x: Math.round(inside(x, w, view.w)), y: Math.round(inside(y, tall, view.h)), max };
+}
+
+/** Lifts `panel` into the top layer and keeps it at its anchor while the page scrolls or either changes size. */
+function useFloat({ shown, panel, anchor, side, align, gap }: {
+  shown: boolean; panel: React.RefObject<HTMLElement | null>; anchor: () => Element | FloatBox | null | undefined; side: FloatSide; align: FloatAlign; gap: number;
+}) {
+  const find = React.useRef(anchor);
+  React.useLayoutEffect(() => { find.current = anchor; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!shown || !el) return;
+    // Without the popover API (old browsers, jsdom) it is a plain fixed box
+    if (!el.showPopover) el.style.display = "block";
+    else try { el.showPopover(); } catch { /* already up */ }
+    const place = () => {
+      const to = find.current();
+      if (!to) return;
+      const a = to instanceof Element ? to.getBoundingClientRect() : to;
+      const rtl = getComputedStyle(to instanceof Element ? to : el).direction === "rtl" && side !== "left" && side !== "right";
+      const line = rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      const at = placeFloat(a, el.offsetWidth, el.scrollHeight + el.offsetHeight - el.clientHeight, { w, h }, side, line, gap);
+      el.dataset.side = at.side;
+      Object.assign(el.style, {
+        left: `${at.x}px`, top: `${at.y}px`, maxHeight: `${at.max}px`,
+        // Grows out of the middle of what it belongs to
+        transformOrigin: `${Math.max(0, Math.min(el.offsetWidth, (a.left + a.right) / 2 - at.x))}px ${at.side === "top" ? "100%" : at.side === "bottom" ? "0" : `${Math.max(0, (a.top + a.bottom) / 2 - at.y)}px`}`,
+      });
+    };
+    place();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const to = find.current();
+    if (to instanceof Element) watch?.observe(to);
+    watch?.observe(el);
+    window.addEventListener("scroll", place, { capture: true, passive: true });
+    window.addEventListener("resize", place);
+    return () => {
+      watch?.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [shown, panel, side, align, gap]);
+}
+
+const floatCss = `
+.ami-float { position: fixed; inset: auto; display: block; width: max-content; max-width: min(320px, calc(100vw - 16px)); height: auto; margin: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; font-weight: 400; letter-spacing: normal; text-align: start; white-space: normal; cursor: default; animation: ami-float-in 180ms var(--ease) backwards; }
+.ami-float[data-side="bottom"] { --dy: -4px; }
+.ami-float[data-side="top"] { --dy: 4px; }
+.ami-float[data-side="right"] { --dx: -4px; }
+.ami-float[data-side="left"] { --dx: 4px; }
+.ami-float[data-leaving] { pointer-events: none; animation: ami-float-out 120ms ease-in forwards; }
+@keyframes ami-float-in { from { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.96); } }
+@keyframes ami-float-out { to { opacity: 0; transform: scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .ami-float { animation: none !important; } }
+`;
+const FLOAT = "ami-float-1";
+
+function FloatStyle() {
+  return <style href={FLOAT} precedence="ami-base">{floatCss}</style>;
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+
+type ChildProps = React.HTMLAttributes<HTMLElement> & { ref?: React.Ref<HTMLElement> };
+
+/** The child's own handler first; if it calls preventDefault, ours stays out of it. */
+const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefined, ours: (e: E) => void) => (e: E) => {
+  theirs?.(e);
+  if (!e.defaultPrevented) ours(e);
+};
+/* amami:end */
+
+/** Closes the card that is open now; only one shows at a time. */
+let closeOpen: (() => void) | null = null;
+
+type Point = { x: number; y: number };
+
+/** Whether p lies in the triangle a, b, c. */
+function inTriangle(p: Point, a: Point, b: Point, c: Point) {
+  const turn = (u: Point, v: Point) => (p.x - v.x) * (u.y - v.y) - (u.x - v.x) * (p.y - v.y);
+  const turns = [turn(a, b), turn(b, c), turn(c, a)];
+  return !(turns.some((t) => t < 0) && turns.some((t) => t > 0));
+}
 
 export function HoverCard({
-  content,
-  children,
-  side = "bottom",
-  align = "start",
-  offset = 8,
-  openDelay = 600,
-  closeDelay = 300,
-  width,
-  disabled,
-  open: openProp,
-  onOpenChange,
-  className,
+  content, children, side = "bottom", align = "start", offset = 8, openDelay = 600, closeDelay = 300, width, open, onOpenChange, disabled = false, className,
 }: HoverCardProps) {
-  const trigger = useRef<HTMLElement | null>(null);
-  const card = useRef<HTMLDivElement | null>(null);
-  const timer = useRef(0);
-  // On its way into the card: the corridor from where the pointer left the trigger to the card's far edges
-  const corridor = useRef<{ x: number; y: number }[] | null>(null);
-  // After a press or Escape it stays closed until the pointer leaves or the focus goes
-  const blocked = useRef(false);
-  const [shown, setShown] = useState(false);
-  const empty = content == null || typeof content === "boolean" || content === "";
-  const open = !disabled && !empty && (openProp ?? shown);
-  const isOpen = useRef(open);
-  isOpen.current = open;
+  const child = children as React.ReactElement<ChildProps>;
+  const trigger = React.useRef<HTMLElement>(null);
+  const card = React.useRef<HTMLDivElement>(null);
+  const timer = React.useRef(0);
+  const exit = React.useRef<Point | null>(null);
+  const [on, setOn] = useControlled(open, false, onOpenChange);
+  const nothing = content === null || content === undefined || content === false || content === "";
+  const shown = on && !disabled && !nothing;
+  const mounted = useStay(shown) && !nothing;
+  const ref = useBothRefs(trigger, child.props.ref);
+  useFloat({ shown: mounted, panel: card, anchor: () => trigger.current, side, align, gap: offset });
 
-  const change = useRef<(v: boolean) => void>(() => {});
-  change.current = (v: boolean) => {
-    window.clearTimeout(timer.current);
-    corridor.current = null;
-    if (openProp === undefined) setShown(v);
-    if (v !== isOpen.current) onOpenChange?.(v);
+  const set = (next: boolean) => { clearTimeout(timer.current); if (next !== on) setOn(next); };
+  const now = React.useRef(set);
+  React.useLayoutEffect(() => { now.current = set; });
+  const wait = (next: boolean, ms: number) => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => now.current(next), ms);
   };
-  const me = useRef({ close: () => change.current(false) });
-
-  const show = () => {
-    window.clearTimeout(timer.current);
-    if (disabled || empty || blocked.current || isOpen.current) return;
-    timer.current = window.setTimeout(() => change.current(true), Math.max(0, openDelay));
-  };
-  const hide = () => {
-    window.clearTimeout(timer.current);
-    if (!isOpen.current) return;
-    timer.current = window.setTimeout(() => change.current(false), Math.max(0, closeDelay));
-  };
-  const stay = () => {
-    window.clearTimeout(timer.current);
-    corridor.current = null;
-  };
-
-  // One at a time: opening this one closes the other
-  useEffect(() => {
-    if (!open) return;
-    const self = me.current;
-    if (group.current && group.current !== self) group.current.close();
-    group.current = self;
-    return () => {
-      if (group.current === self) group.current = null;
+  useLayer({ open: shown, panel: card, trigger: () => trigger.current, onClose: () => set(false) });
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  React.useEffect(() => {
+    if (!shown) return;
+    const close = () => now.current(false);
+    if (closeOpen !== close) closeOpen?.();
+    closeOpen = close;
+    // Crossing the gap towards the card's near corners keeps it open
+    const cross = (e: PointerEvent) => {
+      const box = card.current?.getBoundingClientRect();
+      if (!exit.current || !box || e.pointerType === "touch") return;
+      const at = card.current!.dataset.side;
+      const near = at === "top" ? [{ x: box.left, y: box.bottom }, { x: box.right, y: box.bottom }] : at === "left" ? [{ x: box.right, y: box.top }, { x: box.right, y: box.bottom }]
+        : at === "right" ? [{ x: box.left, y: box.top }, { x: box.left, y: box.bottom }] : [{ x: box.left, y: box.top }, { x: box.right, y: box.top }];
+      if (inTriangle({ x: e.clientX, y: e.clientY }, exit.current, near[0], near[1])) wait(false, closeDelay);
     };
-  }, [open]);
+    document.addEventListener("pointermove", cross);
+    return () => { document.removeEventListener("pointermove", cross); if (closeOpen === close) closeOpen = null; };
+  }, [shown, closeDelay]);
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  // Into the top layer next to the trigger before paint; it follows on scroll and resize
-  useLayoutEffect(() => {
-    const el = card.current;
-    if (!open || !el) return;
-    showLayer(el);
-    const update = () => trigger.current && place(el, trigger.current, side, align, offset);
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    ro?.observe(el);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      ro?.disconnect();
-      hideLayer(el);
-    };
-  }, [open, side, align, offset]);
-
-  useEffect(() => {
-    if (!open) return;
-    // Escape closes it first – caught early, so a dialog around it stays open
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      blocked.current = true;
-      const back = card.current?.contains(document.activeElement);
-      change.current(false);
-      if (back) trigger.current?.focus({ preventScroll: true });
-    };
-    // The grace area: inside the corridor it stays; out of it (and off trigger and card) the close delay starts
-    const move = (e: PointerEvent) => {
-      const c = corridor.current;
-      if (!c || e.pointerType === "touch") return;
-      if (!inHull(c, e.clientX, e.clientY)) {
-        corridor.current = null;
-        hide();
-      }
-    };
-    // A tap or press anywhere else closes it at once (on touch, nothing else would)
-    const down = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!card.current?.contains(t) && !trigger.current?.contains(t)) change.current(false);
-    };
-    window.addEventListener("keydown", key, true);
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerdown", down, true);
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerdown", down, true);
-    };
-  }, [open]);
-
-  if (!isValidElement(children)) return <>{children}</>;
-  const own = children.props as Record<string, unknown> & { ref?: Ref<HTMLElement> };
-  const call = (name: string, e: SyntheticEvent) => (own[name] as ((e: SyntheticEvent) => void) | undefined)?.(e);
-  // The child's handler runs first; when it calls preventDefault, the card leaves the event alone
-  const wrap =
-    <E extends SyntheticEvent>(name: string, mine: (e: E) => void) =>
-    (e: E) => {
-      call(name, e);
-      if (!e.defaultPrevented) mine(e);
-    };
-
-  /** Leaving trigger or card: toward the card the corridor keeps it open, anywhere else the close delay starts */
-  const leave = (e: ReactPointerEvent, fromTrigger: boolean) => {
-    blocked.current = false;
+  const p = child.props;
+  const enter = (e: React.PointerEvent) => {
     if (e.pointerType === "touch") return;
-    const r = card.current?.getBoundingClientRect();
-    const to = e.relatedTarget as Node | null;
-    if (to instanceof Node && (card.current?.contains(to) || trigger.current?.contains(to))) return stay();
-    if (fromTrigger && isOpen.current && r) {
-      corridor.current = hull([{ x: e.clientX, y: e.clientY }, { x: r.left, y: r.top }, { x: r.right, y: r.top }, { x: r.right, y: r.bottom }, { x: r.left, y: r.bottom }]);
-      if (inHull(corridor.current, e.clientX, e.clientY)) return window.clearTimeout(timer.current);
-    }
-    corridor.current = null;
-    if (isOpen.current) hide();
-    else window.clearTimeout(timer.current);
+    exit.current = null;
+    if (on) clearTimeout(timer.current);
+    else wait(true, openDelay);
   };
-
-  const trig = cloneElement(children as ReactElement<Record<string, unknown>>, {
-    ref: (el: HTMLElement | null) => {
-      trigger.current = el;
-      const r = own.ref;
-      if (typeof r === "function") r(el);
-      else if (r) (r as { current: HTMLElement | null }).current = el;
-    },
-    // Touch has no hover: a tap follows the link and never opens it
-    onPointerEnter: wrap("onPointerEnter", (e: ReactPointerEvent) => {
-      if (e.pointerType === "touch") return;
-      if (isOpen.current) stay();
-      else show();
-    }),
-    onPointerLeave: wrap("onPointerLeave", (e: ReactPointerEvent) => leave(e, true)),
-    // A press means the link is followed or the button acts – the card gets out of the way
-    onPointerDown: wrap("onPointerDown", () => {
-      blocked.current = true;
-      change.current(false);
-    }),
-    // Keyboard focus opens it after the same wait; a click's focus does not
-    onFocus: wrap("onFocus", (e: ReactFocusEvent) => {
-      let visible = true;
-      try {
-        visible = (e.currentTarget as HTMLElement).matches(":focus-visible");
-      } catch {}
-      if (visible) show();
-    }),
-    onBlur: wrap("onBlur", (e: ReactFocusEvent) => {
-      blocked.current = false;
-      // Tab goes on into the card (it follows the trigger) – it stays open for its links
-      if (e.relatedTarget instanceof Node && card.current?.contains(e.relatedTarget)) return;
-      if (isOpen.current) change.current(false);
-      else window.clearTimeout(timer.current);
-    }),
-  });
+  const leave = (e: React.PointerEvent) => {
+    if (e.pointerType === "touch") return;
+    exit.current = { x: e.clientX, y: e.clientY };
+    if (on) wait(false, closeDelay);
+    else clearTimeout(timer.current);
+  };
+  const blur = (e: React.FocusEvent) => {
+    if (on && !card.current?.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) wait(false, 0);
+    else if (!on) clearTimeout(timer.current);
+  };
 
   return (
     <>
-      {/* React 19 hoists this into <head> once, no matter how many cards render */}
-      <style href="ui-hover-card" precedence="default">
-        {css}
-      </style>
-      {trig}
-      {open && (
+      <Base />
+      <PanelStyle />
+      <FloatStyle />
+      <style href="ami-hovercard-1" precedence="ami">{css}</style>
+      {nothing || disabled ? child : React.cloneElement(child, {
+        ref,
+        onPointerEnter: after(p.onPointerEnter, enter),
+        onPointerLeave: after(p.onPointerLeave, leave),
+        onFocus: after(p.onFocus, (e) => { if (!on && e.target.matches(":focus-visible")) wait(true, openDelay); }),
+        onBlur: after(p.onBlur, blur),
+        onClick: after(p.onClick, () => { if (!on) clearTimeout(timer.current); }),
+      })}
+      {mounted && (
         <div
-          ref={card}
-          className={["ui-hvc", className].filter(Boolean).join(" ")}
-          popover="manual"
-          data-side={side}
-          data-align={align}
-          style={width != null ? ({ width, maxWidth: "calc(100vw - 16px)" } as CSSProperties) : undefined}
-          onPointerEnter={(e) => e.pointerType !== "touch" && stay()}
-          onPointerLeave={(e) => leave(e, false)}
-          onBlur={(e) => {
-            const to = e.relatedTarget;
-            if (to instanceof Node && (card.current?.contains(to) || trigger.current?.contains(to))) return;
-            change.current(false);
-          }}
+          ref={card} popover="manual" className={cx("ami ami-pop ami-float ami-hovercard", className)} style={{ width }} data-leaving={!shown || undefined} inert={!shown}
+          onPointerEnter={(e) => { exit.current = null; if (e.pointerType !== "touch") clearTimeout(timer.current); }} onPointerLeave={leave} onBlur={blur}
         >
           {content}
         </div>
@@ -267,168 +408,6 @@ export function HoverCard({
   );
 }
 
-/* ---------- Helpers ---------- */
-
-type Point = { x: number; y: number };
-
-/** The convex hull of a few points (monotone chain) – the corridor from the exit point to the card */
-function hull(points: Point[]) {
-  const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower: Point[] = [];
-  for (const q of p) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
-    lower.push(q);
-  }
-  const upper: Point[] = [];
-  for (const q of [...p].reverse()) {
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
-    upper.push(q);
-  }
-  return lower.slice(0, -1).concat(upper.slice(0, -1));
-}
-
-/** Inside the convex polygon, with a few px to spare for a shaky hand */
-function inHull(poly: Point[], x: number, y: number) {
-  if (poly.length < 3) return false;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    // Counter-clockwise hull: a point to the right of an edge by more than the slack is outside
-    if (((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / len < -4) return false;
-  }
-  return true;
-}
-
-/** The top layer, so no overflow cuts it and no z-index fights it */
-function showLayer(el: HTMLElement) {
-  if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-}
-function hideLayer(el: HTMLElement) {
-  if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
-}
-
-/**
- * Puts the fixed card next to the trigger: on the preferred side, or the other one when that has more room (beside it
- * with no room either way: under or above it); the edge it lines up with switches when it would stick out, and it is
- * pushed inside the window as a last resort. Too tall for the room it gets: it scrolls.
- */
-function place(el: HTMLElement, trigger: HTMLElement, side: "top" | "bottom" | "left" | "right", align: "start" | "center" | "end", gap: number) {
-  const pad = 8;
-  const r = trigger.getBoundingClientRect();
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  el.style.maxHeight = "";
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  const room = { bottom: vh - r.bottom - gap - pad, top: r.top - gap - pad, right: vw - r.right - gap - pad, left: r.left - gap - pad };
-  const flip = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
-  let s: keyof typeof room = side;
-  if (room[s] < (s === "top" || s === "bottom" ? h : w) && room[flip[s]] > room[s]) s = flip[s];
-  if ((s === "left" || s === "right") && room[s] < w) s = room.bottom >= room.top ? "bottom" : "top";
-  // start and end follow the reading direction above and below
-  const rtl = getComputedStyle(trigger).direction === "rtl";
-  let a = (s === "top" || s === "bottom") && rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
-  let top: number;
-  let left: number;
-  if (s === "top" || s === "bottom") {
-    const fit = Math.min(h, Math.max(120, room[s]));
-    top = s === "bottom" ? r.bottom + gap : r.top - gap - fit;
-    left = a === "start" ? r.left : a === "end" ? r.right - w : r.left + r.width / 2 - w / 2;
-    if (a === "start" && left + w > vw - pad && r.right - w >= pad) (a = "end"), (left = r.right - w);
-    else if (a === "end" && left < pad && r.left + w <= vw - pad) (a = "start"), (left = r.left);
-    left = Math.min(Math.max(pad, left), vw - pad - w);
-    if (h > fit) el.style.maxHeight = `${fit}px`;
-  } else {
-    left = s === "right" ? r.right + gap : r.left - gap - w;
-    top = a === "start" ? r.top : a === "end" ? r.bottom - h : r.top + r.height / 2 - h / 2;
-    top = Math.min(Math.max(pad, top), Math.max(pad, vh - pad - h));
-    if (h > vh - 2 * pad) el.style.maxHeight = `${vh - 2 * pad}px`;
-  }
-  el.style.top = `${Math.round(top)}px`;
-  el.style.left = `${Math.round(left)}px`;
-  el.dataset.side = s;
-  el.dataset.align = a;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-hvc (see Theming in the docs) */
-.ui-hvc {
-  --ui-hvc-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
-  --ui-hvc-ink: var(--aui-ink, #171717);
-  --ui-hvc-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
-  --ui-hvc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-hvc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* A white card in the top layer: a 1px edge and a deeper drop. It fits its content up to 320px; width lifts the cap */
-  position: fixed;
-  inset: auto;
-  z-index: 1000;
-  display: block;
-  box-sizing: border-box;
-  width: max-content;
-  max-width: min(320px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  margin: 0;
-  padding: 16px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-lg, 10px) + 6px);
-  background: var(--ui-hvc-surface);
-  box-shadow: var(--ui-hvc-shadow);
-  color: var(--ui-hvc-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 400;
-  text-align: start;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  overscroll-behavior: contain;
-  -webkit-font-smoothing: antialiased;
-  transform-origin: top left;
-  animation: ui-hvc-in 200ms var(--ui-hvc-ease) both;
-}
-.ui-hvc::backdrop { display: none; }
-.ui-hvc *, .ui-hvc *::before, .ui-hvc *::after { box-sizing: border-box; }
-/* Links and buttons you put inside get the library's ring */
-.ui-hvc :is(a, button, [tabindex]):focus-visible { outline: 2px solid var(--ui-hvc-focus); outline-offset: 2px; }
-
-/* It grows out of the side and edge it is attached to */
-.ui-hvc[data-align="end"] { transform-origin: top right; }
-.ui-hvc[data-align="center"] { transform-origin: top center; }
-.ui-hvc[data-side="top"] { transform-origin: bottom left; animation-name: ui-hvc-in-up; }
-.ui-hvc[data-side="top"][data-align="end"] { transform-origin: bottom right; }
-.ui-hvc[data-side="top"][data-align="center"] { transform-origin: bottom center; }
-.ui-hvc[data-side="right"] { transform-origin: top left; animation-name: ui-hvc-in-right; }
-.ui-hvc[data-side="right"][data-align="end"] { transform-origin: bottom left; }
-.ui-hvc[data-side="right"][data-align="center"] { transform-origin: center left; }
-.ui-hvc[data-side="left"] { transform-origin: top right; animation-name: ui-hvc-in-left; }
-.ui-hvc[data-side="left"][data-align="end"] { transform-origin: bottom right; }
-.ui-hvc[data-side="left"][data-align="center"] { transform-origin: center right; }
-
-@keyframes ui-hvc-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
-@keyframes ui-hvc-in-up { from { opacity: 0; transform: scale(0.97) translateY(4px); } }
-@keyframes ui-hvc-in-right { from { opacity: 0; transform: scale(0.97) translateX(-4px); } }
-@keyframes ui-hvc-in-left { from { opacity: 0; transform: scale(0.97) translateX(4px); } }
-
-/* Touch screens with a mouse or pen (a tablet): 15px text, so it reads like the rest of the UI there */
-@media (pointer: coarse) {
-  .ui-hvc { padding: 16px; font-size: 15px; line-height: 22px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-hvc { animation: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-hvc {
-  --ui-hvc-surface: var(--aui-overlay, var(--aui-surface, #19191b));
-  --ui-hvc-ink: var(--aui-ink, #ededed);
-  --ui-hvc-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.6));
-  --ui-hvc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+const css = `
+.ami-hovercard { padding: 14px 16px; }
 `;

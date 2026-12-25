@@ -1,509 +1,283 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import * as React from "react";
 
 /*
- * Code Block – a single self-contained file.
- * Code on a white card inside a light-gray tray: the tray carries the file name (or the language) and a copy button
- * that turns into a check for a moment. Optional line numbers that stay put while long lines scroll sideways, highlighted lines,
- * wrapping instead of scrolling, and a max height after which the code scrolls inside.
- * A tiny built-in colorizer for TypeScript / JavaScript, JSON, Bash and Python – no highlighter to install;
- * every other language is shown as plain text.
- * The styles are injected below, so no extra files are needed.
+ * Code Block: code to read and copy, with line numbers, marked lines and a small built-in
+ * highlighter that works with weight and grey. Self-contained; MIT, amami-ui.
  */
 
-export type CodeBlockProps = {
-  /** The code – copied exactly as given */
+export type CodeBlockProps = Omit<React.ComponentProps<"figure">, "children" | "onCopy"> & {
+  /** Copied exactly as given; one trailing newline isn't shown */
   code: string;
-  /** ts, tsx, js, jsx, json, bash, sh, python … – colors the code when known, otherwise plain text */
+  /** ts, tsx, js, jsx, json, bash, sh, python; anything else is plain text */
   language?: string;
-  /** Shown in the header, e.g. "agent.config.ts" – without it the header names the language */
+  /** Shown in the header instead of the language */
   filename?: string;
-  /** Numbers in front of every line, they stay in place while the code scrolls sideways */
   showLineNumbers?: boolean;
-  /** Lines to mark, counted from 1 – e.g. [3, 4, 5] */
+  /** Counted from 1 */
   highlightLines?: number[];
-  /** Long lines wrap instead of scrolling sideways */
   wrap?: boolean;
-  /** After this height the code scrolls inside, e.g. 320 or "40vh" */
+  /** After this height the code scrolls inside */
   maxHeight?: number | string;
-  /** The copy button in the header */
   copyable?: boolean;
-  /** Called after the code was copied – e.g. for a toast */
   onCopy?: (code: string) => void;
-  className?: string;
-  style?: CSSProperties;
 };
 
-type Kind = "com" | "str" | "kw" | "num" | "lit" | "fn" | "key" | "var";
-type Token = [Kind | null, string];
+/* amami:shared core icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-export function CodeBlock({
-  code,
-  language,
-  filename,
-  showLineNumbers = false,
-  highlightLines,
-  wrap = false,
-  maxHeight,
-  copyable = true,
-  onCopy,
-  className,
-  style,
-}: CodeBlockProps) {
-  // One trailing newline is how files end – it shouldn't show as an empty last line
-  const source = typeof code === "string" ? code : code == null ? "" : String(code);
-  const shown = source.replace(/\r\n?/g, "\n").replace(/\n$/, "");
-  const lang = resolve(language);
-  const lines = useMemo(() => toLines(tokenize(shown, lang)), [shown, lang]);
-  const marked = useMemo(() => new Set(Array.isArray(highlightLines) ? highlightLines : []), [highlightLines]);
-  const label = filename || languageName(language);
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const [scrolls, setScrolls] = useState(false);
-  const [copied, setCopied] = useState(false);
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-  // A scrolling block is reachable by Tab, so keyboard users can scroll it with the arrow keys
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const check = () => setScrolls(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    if (el.firstElementChild) ro.observe(el.firstElementChild);
-    return () => ro.disconnect();
-  }, [shown, wrap, maxHeight, showLineNumbers]);
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
 
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(false), 1400);
-    return () => window.clearTimeout(t);
-  }, [copied]);
-
-  const copy = () =>
-    copyText(source).then((ok) => {
-      if (!ok) return;
-      setCopied(true);
-      onCopy?.(source);
-    });
-
-  const header = !!label || copyable;
-  const digits = String(lines.length).length;
-
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
   return (
-    <figure
-      className={["ui-code", className].filter(Boolean).join(" ")}
-      data-wrap={wrap || undefined}
-      data-numbers={showLineNumbers || undefined}
-      style={{ ...style, ["--ui-code-digits" as string]: digits }}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many blocks render */}
-      <style href="ui-code-block" precedence="default">
-        {css}
-      </style>
-      {header && (
-        <figcaption className="ui-code__head">
-          <span className="ui-code__label" dir="auto" title={label || undefined}>
-            {label}
-          </span>
-          {copyable && (
-            <button
-              type="button"
-              className="ui-code__copy"
-              data-copied={copied || undefined}
-              aria-label={copied ? "Copied" : "Copy code"}
-              title={copied ? "Copied" : "Copy code"}
-              onClick={copy}
-            >
-              <svg className="ui-code__copy-icon" viewBox="0 0 16 16" aria-hidden="true">
-                <rect x="5.5" y="5.5" width="8.5" height="8.5" rx="2" />
-                <path d="M10.5 3.75v-.25A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h.25" />
-              </svg>
-              <svg className="ui-code__copy-done" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M3.5 8.4 6.6 11.3 12.5 4.9" />
-              </svg>
-            </button>
-          )}
-        </figcaption>
-      )}
-      {/* Screen readers hear the copy – the button's new name alone isn't announced */}
-      {copyable && (
-        <span className="ui-code__sr" role="status">
-          {copied ? "Copied" : ""}
-        </span>
-      )}
-      <div
-        ref={scroller}
-        className="ui-code__scroll"
-        style={maxHeight != null ? { maxHeight } : undefined}
-        tabIndex={scrolls ? 0 : undefined}
-        role={scrolls ? "region" : undefined}
-        aria-label={scrolls ? `${label || "Code"}, code` : undefined}
-      >
-        <pre className="ui-code__pre" dir="ltr">
-          <code className="ui-code__code">
-            {lines.map((line, i) => (
-              <span key={i} className="ui-code__line" data-marked={marked.has(i + 1) || undefined}>
-                {showLineNumbers && (
-                  <span className="ui-code__ln" aria-hidden="true">
-                    {i + 1}
-                  </span>
-                )}
-                <span className="ui-code__text">
-                  {line.map(([kind, text], j) =>
-                    kind ? (
-                      <span key={j} className={`ui-code__t-${kind}`}>
-                        {text}
-                      </span>
-                    ) : (
-                      text
-                    ),
-                  )}
-                </span>
-              </span>
-            ))}
-          </code>
-        </pre>
-      </div>
-    </figure>
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
   );
 }
+/* amami:end */
 
-/* ---------- The colorizer ---------- */
+type Kind = "key" | "text" | "note" | "sign";
+type Token = [kind: Kind | null, text: string];
 
-type Lang = "js" | "json" | "bash" | "python";
+const words = (list: string) => new Set(list.split(" "));
+const JS = {
+  // comment, string, word or number, spaces, anything else
+  scan: /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\[\s\S]|[^`\\])*`?)|([\w$]+)|(\s+)|([\s\S])/g,
+  keys: words("as async await break case catch class const continue default delete do else enum export extends false finally for from function if implements import in instanceof interface let new null of return static super switch this throw true try type typeof undefined var void while yield"),
+};
+const PYTHON = {
+  scan: /(#[^\n]*)|("""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(@?\w+)|(\s+)|([\s\S])/g,
+  keys: words("and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield"),
+};
+const BASH = {
+  scan: /((?<![^\s])#[^\n]*)|("(?:\\[\s\S]|[^"\\])*"?|'[^']*'?)|([\w./:@%+~=$-]+)|(\s+)|([\s\S])/g,
+  keys: words("if then else elif fi for in do done while until case esac function export local return"),
+};
+const JSON_LANG = { scan: /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?)|([\w.+-]+)|(\s+)|([\s\S])/g, keys: words("true false null") };
 
-const ALIASES: Record<string, Lang> = {
-  ts: "js", tsx: "js", typescript: "js", js: "js", jsx: "js", javascript: "js", mjs: "js", cjs: "js",
-  json: "json", jsonc: "json",
-  bash: "bash", sh: "bash", shell: "bash", zsh: "bash", console: "bash",
-  python: "python", py: "python",
+const LANGUAGES: Record<string, { name: string; rules?: typeof JS }> = {
+  ts: { name: "TypeScript", rules: JS }, typescript: { name: "TypeScript", rules: JS }, tsx: { name: "TSX", rules: JS },
+  js: { name: "JavaScript", rules: JS }, javascript: { name: "JavaScript", rules: JS }, jsx: { name: "JSX", rules: JS },
+  json: { name: "JSON", rules: JSON_LANG }, jsonc: { name: "JSON", rules: JSON_LANG },
+  bash: { name: "Bash", rules: BASH }, sh: { name: "Shell", rules: BASH }, shell: { name: "Shell", rules: BASH }, zsh: { name: "Shell", rules: BASH },
+  python: { name: "Python", rules: PYTHON }, py: { name: "Python", rules: PYTHON },
+  html: { name: "HTML" }, css: { name: "CSS" }, sql: { name: "SQL" }, yaml: { name: "YAML" }, yml: { name: "YAML" }, md: { name: "Markdown" }, text: { name: "Text" },
+};
+const languageOf = (language?: string) => {
+  const key = language?.toLowerCase() ?? "";
+  return Object.hasOwn(LANGUAGES, key) ? LANGUAGES[key] : undefined;
 };
 
-const NAMES: Record<string, string> = {
-  ts: "TypeScript", typescript: "TypeScript", tsx: "TSX", js: "JavaScript", javascript: "JavaScript", jsx: "JSX",
-  mjs: "JavaScript", cjs: "JavaScript", json: "JSON", jsonc: "JSON", bash: "Bash", sh: "Shell", shell: "Shell",
-  zsh: "Zsh", console: "Terminal", python: "Python", py: "Python",
-};
-
-const resolve = (language?: string): Lang | null => (language ? ALIASES[language.toLowerCase()] ?? null : null);
-const languageName = (language?: string) => (language ? NAMES[language.toLowerCase()] ?? language : "");
-
-const END = "(?![\\s\\S])";
-const BLOCK_COMMENT = `\\/\\*[\\s\\S]*?(?:\\*\\/|${END})`;
-
-/** Each language: [kind, pattern] in order – at one spot the first that matches wins */
-const RULES: Record<Lang, [Kind, string][]> = {
-  js: [
-    ["com", `\\/\\/[^\\n]*|${BLOCK_COMMENT}`],
-    ["str", `"(?:[^"\\\\\\n]|\\\\.)*"?|'(?:[^'\\\\\\n]|\\\\.)*'?|\`(?:[^\`\\\\]|\\\\[\\s\\S])*\`?`],
-    ["num", `\\b0[xXbBoO][\\da-fA-F_]+n?\\b|\\b\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?n?\\b`],
-    ["lit", `\\b(?:true|false|null|undefined|NaN|Infinity)\\b`],
-    [
-      "kw",
-      `\\b(?:abstract|as|async|await|break|case|catch|class|const|continue|debugger|declare|default|delete|do|else|enum|export|extends|finally|for|from|function|if|implements|import|in|instanceof|interface|keyof|let|new|of|private|protected|public|readonly|return|satisfies|static|super|switch|this|throw|try|type|typeof|var|void|while|with|yield)\\b`,
-    ],
-    ["fn", `(?<![\\w$])[A-Za-z_$][\\w$]*(?=\\s*\\()`],
-  ],
-  json: [
-    ["com", `\\/\\/[^\\n]*|${BLOCK_COMMENT}`],
-    ["key", `"(?:[^"\\\\\\n]|\\\\.)*"(?=\\s*:)`],
-    ["str", `"(?:[^"\\\\\\n]|\\\\.)*"?`],
-    ["num", `-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b`],
-    ["lit", `\\b(?:true|false|null)\\b`],
-  ],
-  bash: [
-    ["com", `(?<![^\\s;|&(])#[^\\n]*`],
-    ["str", `"(?:[^"\\\\]|\\\\[\\s\\S])*"?|'[^']*'?`],
-    ["var", `\\$\\{[^}\\n]*\\}?|\\$[A-Za-z_]\\w*|\\$[0-9@#?*$!-]`],
-    ["kw", `\\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|return|export|local|readonly|unset|exit)\\b`],
-    // The command: the first word of a line or after a pipe, ;, && or $( – but not NAME=value
-    ["fn", `(?<=^[ \\t]*|[|;&(][ \\t]*)[A-Za-z_.\\/~][\\w.\\/~+-]*(?![\\w=])`],
-  ],
-  python: [
-    ["com", `#[^\\n]*`],
-    [
-      "str",
-      `(?:\\b[rRbBuUfF]{1,2})?(?:"""[\\s\\S]*?(?:"""|${END})|'''[\\s\\S]*?(?:'''|${END})|"(?:[^"\\\\\\n]|\\\\.)*"?|'(?:[^'\\\\\\n]|\\\\.)*'?)`,
-    ],
-    ["fn", `@[A-Za-z_][\\w.]*`],
-    ["num", `\\b0[xXoObB][\\da-fA-F_]+\\b|\\b\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?j?\\b`],
-    ["lit", `\\b(?:True|False|None|self|cls)\\b`],
-    [
-      "kw",
-      `\\b(?:and|as|assert|async|await|break|case|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|match|nonlocal|not|or|pass|raise|return|try|while|with|yield)\\b`,
-    ],
-    ["fn", `\\b[A-Za-z_]\\w*(?=\\s*\\()`],
-  ],
-};
-
-const compiled = new Map<Lang, { re: RegExp; kinds: Kind[] }>();
-function grammar(lang: Lang) {
-  let g = compiled.get(lang);
-  if (!g) {
-    const rules = RULES[lang];
-    g = { re: new RegExp(rules.map(([, p]) => `(${p})`).join("|"), "gm"), kinds: rules.map(([k]) => k) };
-    compiled.set(lang, g);
-  }
-  return g;
-}
-
-function tokenize(text: string, lang: Lang | null): Token[] {
-  if (!lang || !text) return [[null, text]];
-  const { re, kinds } = grammar(lang);
-  re.lastIndex = 0;
-  const out: Token[] = [];
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    if (!m[0]) {
-      re.lastIndex++;
-      continue;
-    }
-    if (m.index > last) out.push([null, text.slice(last, m.index)]);
-    const group = m.findIndex((g, i) => i > 0 && g !== undefined);
-    out.push([kinds[group - 1] ?? null, m[0]]);
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push([null, text.slice(last)]);
-  return out;
-}
-
-/** Splits the tokens into lines – a comment or string that runs over several lines keeps its color on each */
-function toLines(tokens: Token[]): Token[][] {
+/** The code as lines of tokens. Joined back together they are the code. */
+function highlight(code: string, rules?: typeof JS): Token[][] {
   const lines: Token[][] = [[]];
-  for (const [kind, text] of tokens) {
-    text.split("\n").forEach((part, i) => {
-      if (i) lines.push([]);
-      if (part) lines[lines.length - 1].push([kind, part]);
-    });
+  const add = (kind: Kind | null, text: string) => text.split("\n").forEach((part, i) => {
+    if (i) lines.push([]);
+    const line = lines[lines.length - 1];
+    const last = line[line.length - 1];
+    if (last && last[0] === kind) last[1] += part;
+    else if (part) line.push([kind, part]);
+  });
+  // Very long code stays plain, so the page stays quick
+  if (!rules || code.length > 60_000) { add(null, code); return lines; }
+  let command = true;
+  for (const m of code.matchAll(rules.scan)) {
+    const [all, note, text, word, space] = m;
+    if (note) add("note", all);
+    else if (text) add(rules === JSON_LANG && /^\s*:/.test(code.slice(m.index + all.length, m.index + all.length + 20)) ? "key" : "text", all);
+    else if (word) add(rules.keys.has(word) || (rules === BASH && command && !word.includes("=")) || (rules === PYTHON && word[0] === "@") ? "key" : null, all);
+    else add(space ? null : "sign", all);
+    // In a shell the first word of each command is the one that matters
+    if (rules === BASH) command = space ? command || all.includes("\n") : word ? word.includes("=") && command : !text && "|&;(".includes(all);
   }
   return lines;
 }
 
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Older browsers and non-secure contexts
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.cssText = "position:fixed;opacity:0;pointer-events:none";
-    document.body.appendChild(area);
-    area.select();
-    let ok = false;
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
-    area.remove();
-    return ok;
-  }
+export function CodeBlock({
+  code, language, filename, showLineNumbers, highlightLines, wrap, maxHeight, copyable = true, onCopy, className, ...props
+}: CodeBlockProps) {
+  const known = languageOf(language);
+  const lines = React.useMemo(() => highlight(code.replace(/\r\n?/g, "\n").replace(/\n$/, ""), known?.rules), [code, known]);
+  const marked = new Set(highlightLines);
+  const pre = React.useRef<HTMLPreElement>(null);
+  const [scrolls, setScrolls] = React.useState(false);
+  const [copied, setCopied] = React.useState<"yes" | "no" | null>(null);
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+
+  // Only code that scrolls is a tab stop
+  React.useLayoutEffect(() => {
+    const el = pre.current;
+    if (!el) return;
+    const measure = () => setScrolls(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, [code, wrap, maxHeight, showLineNumbers]);
+
+  const copy = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(code); } catch { ok = false; }
+    clearTimeout(timer.current);
+    setCopied(ok ? "yes" : "no");
+    timer.current = setTimeout(() => setCopied(null), ok ? 1400 : 4000);
+    if (ok) onCopy?.(code);
+  };
+  const title = filename || known?.name || language;
+
+  return (
+    <figure {...props} className={cx("ami ami-code", className)}>
+      <Base />
+      <style href="ami-code-1" precedence="ami">{css}</style>
+      {(title || copyable) && (
+        <figcaption>
+          {title && <bdi className={cx("ami-code__name", filename && "ami-mono")} title={title}>{title}</bdi>}
+          {copied === "no" && <span className="ami-code__failed">Couldn't copy. Select the code instead.</span>}
+          {copyable && (
+            <button type="button" data-copied={copied === "yes" || undefined} aria-label={copied === "yes" ? "Copied" : "Copy code"} onClick={() => void copy()}>
+              <Icon name="copy" /><Icon name="check" />
+            </button>
+          )}
+          <span className="ami-sr" role="status">{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : ""}</span>
+        </figcaption>
+      )}
+      <pre
+        ref={pre} dir="ltr" style={{ maxHeight }} data-wrap={wrap || undefined} data-numbers={showLineNumbers || undefined}
+        {...(scrolls && { tabIndex: 0, role: "region", "aria-label": title ? `Code, ${title}` : "Code" })}
+      >
+        <code style={{ "--digits": `${lines.length}`.length } as React.CSSProperties}>
+          {lines.map((line, i) => (
+            <span key={i} className="ami-code__line" data-marked={marked.has(i + 1) || undefined}>
+              {showLineNumbers && <span className="ami-code__no" data-n={i + 1} aria-hidden="true" />}
+              {line.map(([kind, text], n) => (kind ? <span key={n} data-kind={kind}>{text}</span> : text))}
+              {"\n"}
+            </span>
+          ))}
+        </code>
+      </pre>
+    </figure>
+  );
 }
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-code (see Theming in the docs) */
-.ui-code {
-  --ui-code-tray: var(--aui-subtle, #f4f4f4);
-  --ui-code-bg: var(--aui-surface, #ffffff);
-  --ui-code-line: var(--aui-border, #e7e7e7);
-  --ui-code-ink: var(--aui-ink, #171717);
-  --ui-code-muted: var(--aui-muted, #737373);
-  --ui-code-faint: #b4b4b4;
-  --ui-code-icon: var(--aui-muted, #8a8a8a);
-  --ui-code-wash: rgba(0, 0, 0, 0.05);
-  --ui-code-mark: rgba(0, 96, 226, 0.06);
-  --ui-code-mark-edge: rgba(0, 96, 226, 0.5);
-  --ui-code-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-code-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-code-mono: var(--aui-font-mono, ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace);
-  --ui-code-r: calc(var(--aui-radius, 10px) + 2px);
-  --ui-code-pad: 3px;
-  /* Tokens */
-  --ui-code-com: #9a9a9a;
-  --ui-code-str: #0b8576;
-  --ui-code-kw: #8a35d6;
-  --ui-code-num: #b25e00;
-  --ui-code-lit: #b25e00;
-  --ui-code-fn: #1f63c9;
-  --ui-code-key: #171717;
-  --ui-code-var: #1f63c9;
-
-  box-sizing: border-box;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  margin: 0;
-  padding: var(--ui-code-pad);
-  border-radius: var(--ui-code-r);
-  background: var(--ui-code-tray);
-  color: var(--ui-code-ink);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-code *, .ui-code *::before, .ui-code *::after { box-sizing: border-box; }
-
-/* Header on the tray: the name on the left, copy on the right – the button as far from the right edge as from the top */
-.ui-code__head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 3px 0 13px;
-}
-.ui-code__label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12.5px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--ui-code-muted);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.ui-code__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-
-/* Copy: a ghost button on the tray; the copy glyph blurs into a check */
-.ui-code__copy {
-  all: unset;
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: calc(var(--ui-code-r) - 5px);
-  color: var(--ui-code-icon);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 160ms ease, color 160ms ease;
-}
-.ui-code__copy svg {
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: opacity 200ms ease, transform 320ms var(--ui-code-ease), filter 200ms ease;
-}
-.ui-code__copy-icon rect { fill: none; stroke: currentColor; }
-.ui-code__copy .ui-code__copy-done { opacity: 0; transform: scale(0.6); filter: blur(2px); stroke-width: 1.7; }
-.ui-code__copy[data-copied] { color: var(--ui-code-ink); }
-.ui-code__copy[data-copied] .ui-code__copy-icon { opacity: 0; transform: scale(0.6); filter: blur(2px); }
-.ui-code__copy[data-copied] .ui-code__copy-done { opacity: 1; transform: none; filter: none; }
-.ui-code__copy:focus-visible { outline: 2px solid var(--ui-code-focus); outline-offset: 2px; }
-@media (hover: hover) {
-  .ui-code__copy:hover { background: var(--ui-code-wash); color: var(--ui-code-ink); }
-}
-
-/* The white card with the code: scrolls sideways (or wraps) and, past maxHeight, down – never wider than its container */
-.ui-code__scroll {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior-x: contain;
-  border-radius: calc(var(--ui-code-r) - var(--ui-code-pad));
-  background: var(--ui-code-bg);
-  box-shadow: 0 0 0 1px var(--ui-code-line), 0 1px 2px rgba(0, 0, 0, 0.04);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
-}
-.ui-code__scroll:focus-visible { outline: 2px solid var(--ui-code-focus); outline-offset: -2px; }
-.ui-code__pre {
-  margin: 0;
-  padding: 12px 0;
-  font-family: var(--ui-code-mono);
-  font-size: 12.5px;
-  line-height: 20px;
-  color: var(--ui-code-ink);
-  tab-size: 2;
-  text-align: left;
-}
-.ui-code__code { display: block; width: max-content; min-width: 100%; font: inherit; }
-.ui-code[data-wrap] .ui-code__code { width: auto; }
-
-.ui-code__line { display: flex; min-height: 20px; padding: 0 16px; }
-.ui-code__text { flex: 1 0 auto; white-space: pre; }
-.ui-code[data-wrap] .ui-code__text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ui-code__line[data-marked] { background: var(--ui-code-mark); box-shadow: inset 2px 0 0 var(--ui-code-mark-edge); }
-
-/* Line numbers stay in place while long lines scroll sideways */
-.ui-code[data-numbers] .ui-code__line { padding-left: 0; }
-.ui-code__ln {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  flex: none;
-  min-width: calc(var(--ui-code-digits, 2) * 1ch + 32px);
-  padding: 0 14px 0 18px;
-  background: var(--ui-code-bg);
-  color: var(--ui-code-faint);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.ui-code__line[data-marked] .ui-code__ln {
-  background: linear-gradient(var(--ui-code-mark), var(--ui-code-mark)), var(--ui-code-bg);
-  box-shadow: inset 2px 0 0 var(--ui-code-mark-edge);
-  color: var(--ui-code-muted);
-}
-
-.ui-code__t-com { color: var(--ui-code-com); }
-.ui-code__t-str { color: var(--ui-code-str); }
-.ui-code__t-kw { color: var(--ui-code-kw); }
-.ui-code__t-num { color: var(--ui-code-num); }
-.ui-code__t-lit { color: var(--ui-code-lit); }
-.ui-code__t-fn { color: var(--ui-code-fn); }
-.ui-code__t-key { color: var(--ui-code-key); }
-.ui-code__t-var { color: var(--ui-code-var); }
-
-/* Touch screens: a bigger hit area around the copy button, the look stays */
-@media (pointer: coarse) {
-  .ui-code__copy::after { content: ""; position: absolute; inset: -5px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-code__copy, .ui-code__copy svg { transition: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-code {
-  --ui-code-tray: var(--aui-subtle, #1d1d20);
-  --ui-code-bg: var(--aui-surface, #161618);
-  --ui-code-line: var(--aui-border, rgba(255, 255, 255, 0.1));
-  --ui-code-ink: var(--aui-ink, #ededed);
-  --ui-code-muted: var(--aui-muted, #8b8b92);
-  --ui-code-faint: #55555b;
-  --ui-code-icon: var(--aui-muted, #8b8b92);
-  --ui-code-wash: rgba(255, 255, 255, 0.07);
-  --ui-code-mark: rgba(77, 141, 255, 0.1);
-  --ui-code-mark-edge: rgba(77, 141, 255, 0.6);
-  --ui-code-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-code-com: #6e6e75;
-  --ui-code-str: var(--aui-teal, #4fc3b4);
-  --ui-code-kw: #cfaef5;
-  --ui-code-num: var(--aui-orange, #f2a15c);
-  --ui-code-lit: var(--aui-orange, #f2a15c);
-  --ui-code-fn: #7cb4ff;
-  --ui-code-key: #ededed;
-  --ui-code-var: #7cb4ff;
-}
-:where(.dark, [data-theme="dark"]) .ui-code__scroll { box-shadow: 0 0 0 1px var(--ui-code-line); scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+const css = `
+.ami-code { width: 100%; min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-code > figcaption { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 6px 4px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.ami-code__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-code__failed { margin-inline-start: auto; color: var(--bad); }
+.ami-code button { position: relative; display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin-inline-start: auto; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.ami-code__failed + button { margin-inline-start: 0; }
+.ami-code button:hover { background: var(--fill); color: var(--ink); }
+.ami-code button:active { background: var(--line); }
+.ami-code button:focus-visible { outline-offset: -2px; }
+.ami-code button::after { content: ""; position: absolute; inset: 0; }
+@media (pointer: coarse) { .ami-code button::after { inset: -5px -6px; } }
+.ami-code button > svg { grid-area: 1 / 1; transition: opacity 200ms, filter 200ms, transform 200ms var(--ease); }
+.ami-code button:not([data-copied]) > svg:last-child, .ami-code button[data-copied] > svg:first-child { opacity: 0; filter: blur(4px); transform: scale(0.6); }
+.ami-code button[data-copied] { color: var(--ink); }
+.ami-code pre { padding: 12px 0; overflow: auto; font-size: 13px; line-height: 20px; tab-size: 2; white-space: pre; color: var(--body); }
+.ami-code pre:focus-visible { outline-offset: -2px; border-radius: 0 0 11px 11px; }
+.ami-code code { display: block; width: max-content; min-width: 100%; }
+.ami-code__line { --paper: var(--surface); display: block; min-height: 20px; padding: 0 16px; background: var(--paper); }
+.ami-code__line[data-marked] { --paper: color-mix(in srgb, var(--accent) 8%, var(--surface)); box-shadow: inset 2px 0 var(--accent); }
+.ami-code [data-numbers] .ami-code__line { padding-left: calc(var(--digits) * 1ch + 32px); }
+/* Opaque, so long lines pass underneath; drawn in CSS, so never selected or copied */
+.ami-code__no { position: sticky; left: 0; display: inline-block; width: calc(var(--digits) * 1ch + 32px); margin-left: calc(var(--digits) * -1ch - 32px); padding-right: 16px; background: var(--paper); box-shadow: inherit; color: var(--muted); text-align: right; user-select: none; }
+.ami-code__no::before { content: attr(data-n); }
+.ami-code [data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ami-code [data-wrap] code { width: auto; }
+.ami-code [data-kind="key"] { color: var(--ami-code-key, var(--ink)); font-weight: 600; }
+.ami-code [data-kind="text"] { color: var(--ami-code-text, var(--ink)); }
+.ami-code :is([data-kind="note"], [data-kind="sign"]) { color: var(--ami-code-note, var(--muted)); }
+@media (forced-colors: active) { .ami-code__line[data-marked] { border-left: 2px solid Highlight; } }
 `;

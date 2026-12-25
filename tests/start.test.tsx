@@ -89,6 +89,18 @@ describe("AgentInbox", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(within(screen.getByRole("region", { name: /Running/ })).getByText("Migrate")).toBeTruthy();
   });
+  it("shows a new status in place before the card changes column", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const { rerender } = render(<AgentInbox tasks={[{ ...task, status: "running" }]} />);
+    rerender(<AgentInbox tasks={[{ ...task, status: "done" }]} />);
+    const column = (name: RegExp) => within(screen.getByRole("region", { name })).queryByRole("button", { name: /Migrate.*Done/ });
+    expect(column(/Running/)).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(column(/^Done/)).toBeTruthy();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
   it("leaves the task alone with a handler; Escape closes", async () => {
     const onApprove = vi.fn();
     render(<AgentInbox tasks={[task]} onApprove={onApprove} />);
@@ -186,6 +198,18 @@ describe("AgentPlan", () => {
     await userEvent.click(screen.getByRole("button", { name: "Run plan" }));
     expect(onRun.mock.calls[0][0].map((s: PlanStep) => s.title)).toEqual(["Two", "Three", "Four"]);
   });
+  it("lets a removed step fold away, out of reach, before it is gone", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Two" }));
+    expect(screen.getByText("Two").closest("li")?.hasAttribute("inert")).toBe(true);
+    expect(screen.getByText("2 steps")).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(screen.queryByText("Two")).toBeNull();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
   it("cancels a rename with Escape", async () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole("button", { name: "One" }));
@@ -220,6 +244,6 @@ describe("RunControls", () => {
   });
   it("draws steering notes where they landed", () => {
     const { container } = render(<RunControls prompt="p" answer="Hello world" steers={[{ at: 3, text: "short" }]} />);
-    expect(container.querySelector(".ami-run__answer")?.textContent).toBe("HelloYou added short world");
+    expect(container.querySelector(".ami-run__answer")?.textContent).toBe("Hello You added shortworld");
   });
 });

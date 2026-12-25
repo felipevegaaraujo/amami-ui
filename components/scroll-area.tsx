@@ -1,374 +1,261 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type Ref, type UIEventHandler } from "react";
+import * as React from "react";
 
 /*
- * Scroll Area – a single self-contained file, classic style.
- * A box that scrolls the browser's own way – wheel, trackpad, touch, keyboard, find-in-page – with a slim scrollbar
- * of its own drawn over the content: it shows while you hover or scroll and fades out after, its thumb can be dragged
- * and a press on the track pages. Soft fades at the edges can hint that there is more. The box is a Tab stop only
- * while it actually scrolls, so the arrow keys and Page Up / Down reach it.
- * The styles are injected below, so no extra files are needed.
+ * Scroll Area: a box that scrolls the browser's own way, with a slim bar that shows when it is
+ * wanted and soft fades at the edges. Self-contained; MIT, amami-ui.
  */
 
-export type ScrollAreaProps = Omit<ComponentPropsWithRef<"div">, "onScroll"> & {
-  /** Which way it scrolls – vertical, horizontal or both */
+export type ScrollAreaProps = Omit<React.ComponentProps<"div">, "onScroll"> & {
+  /** Which way it scrolls; the other way is clipped */
   orientation?: "vertical" | "horizontal" | "both";
-  /** When the scrollbar shows: on hover and while scrolling · only while scrolling · always (when there is more) */
+  /** When the bar shows: under the pointer or while scrolling, only while scrolling, or always */
   type?: "hover" | "scroll" | "always";
-  /** Soft fades at the edges where there is more to scroll */
+  /** Soft fades at the edges where there is more */
   fade?: boolean;
-  /** The most it grows before it scrolls – or give it a height with className / style */
+  /** How tall it grows before it scrolls */
   maxHeight?: number | string;
-  /** The element that scrolls – for scrollTo, scrollTop or an observer */
-  viewportRef?: Ref<HTMLDivElement>;
-  /** Fires on the element that scrolls */
-  onScroll?: UIEventHandler<HTMLDivElement>;
+  /** The element that scrolls */
+  viewportRef?: React.Ref<HTMLDivElement>;
+  onScroll?: React.UIEventHandler<HTMLDivElement>;
 };
 
-type Axis = "y" | "x";
+/* amami:shared core refs */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+/* amami:end */
+
+/** Length and place of the thumb in px, at least 24px long. Both 0 when nothing scrolls. */
+export function thumbAt(view: number, content: number, scrolled: number, track: number) {
+  if (content <= view + 1 || track <= 0) return { size: 0, at: 0 };
+  const size = Math.min(track, Math.max(24, (view / content) * track));
+  return { size, at: Math.max(0, Math.min(1, scrolled / (content - view))) * (track - size) };
+}
 
 export function ScrollArea({
-  orientation = "vertical",
-  type = "hover",
-  fade = false,
-  maxHeight,
-  viewportRef,
-  onScroll,
-  className,
-  style,
-  children,
-  "aria-label": ariaLabel,
-  "aria-labelledby": ariaLabelledby,
-  ref,
-  ...rest
+  orientation = "vertical", type = "hover", fade = false, maxHeight, viewportRef, onScroll, className, style, children, "aria-label": label, "aria-labelledby": labelledBy, ...props
 }: ScrollAreaProps) {
-  const root = useRef<HTMLDivElement | null>(null);
-  const view = useRef<HTMLDivElement | null>(null);
-  const content = useRef<HTMLDivElement | null>(null);
-  const thumbs = useRef<Record<Axis, HTMLDivElement | null>>({ y: null, x: null });
-  const idle = useRef(0);
-  const drag = useRef<{ axis: Axis; from: number; start: number; per: number } | null>(null);
-  // Whether it overflows – the only thing that re-renders: the box becomes a Tab stop only then
-  const [scrolls, setScrolls] = useState(false);
-  const wantY = orientation !== "horizontal";
-  const wantX = orientation !== "vertical";
+  const root = React.useRef<HTMLDivElement>(null);
+  const view = React.useRef<HTMLElement>(null);
+  const viewRef = useBothRefs(view, viewportRef as React.Ref<HTMLElement>);
+  const ref = useBothRefs(root as React.RefObject<HTMLElement | null>, props.ref as React.Ref<HTMLElement>);
+  const inner = React.useRef<HTMLDivElement>(null);
+  const bars = { y: React.useRef<HTMLDivElement>(null), x: React.useRef<HTMLDivElement>(null) };
+  const drag = React.useRef<{ from: number; scroll: number; per: number } | null>(null);
+  const idle = React.useRef(0);
+  const [over, setOver] = React.useState({ y: false, x: false });
+  const [both, axes] = [orientation === "both", orientation === "both" ? (["y", "x"] as const) : orientation === "vertical" ? (["y"] as const) : (["x"] as const)];
 
-  /** Sizes and moves the thumbs, sets the fades – straight on the elements, no re-render */
-  const update = useCallback(() => {
-    const v = view.current;
-    const r = root.current;
-    if (!v || !r) return;
-    const cs = getComputedStyle(r);
-    const rtl = cs.direction === "rtl";
-    const cap = parseFloat(cs.getPropertyValue("--ui-sa-fade")) || 28;
-    const has = { y: wantY && v.scrollHeight - v.clientHeight > 1, x: wantX && v.scrollWidth - v.clientWidth > 1 };
-    for (const axis of ["y", "x"] as const) {
-      r.toggleAttribute(`data-scroll-${axis}`, has[axis]);
-      const t = thumbs.current[axis];
-      const bar = t?.parentElement;
-      if (!has[axis] || !t || !bar) continue;
-      const size = axis === "y" ? v.clientHeight : v.clientWidth;
-      const full = axis === "y" ? v.scrollHeight : v.scrollWidth;
-      const pos = Math.abs(axis === "y" ? v.scrollTop : v.scrollLeft);
-      const track = axis === "y" ? bar.clientHeight : bar.clientWidth;
-      const len = Math.max(Math.min(24, track), Math.round((track * size) / full));
-      const at = full - size > 0 ? ((track - len) * Math.min(pos, full - size)) / (full - size) : 0;
-      if (axis === "y") {
-        t.style.height = `${len}px`;
-        t.style.transform = `translate3d(0, ${at}px, 0)`;
-      } else {
-        t.style.width = `${len}px`;
-        t.style.transform = `translate3d(${rtl ? -at : at}px, 0, 0)`;
+  const draw = React.useRef(() => {});
+  React.useLayoutEffect(() => {
+    draw.current = () => {
+      const el = view.current;
+      if (!el) return;
+      const now = { y: false, x: false };
+      for (const axis of axes) {
+        const [size, content, scrolled] = axis === "y" ? [el.clientHeight, el.scrollHeight, el.scrollTop] : [el.clientWidth, el.scrollWidth, el.scrollLeft];
+        const more = content - size;
+        now[axis] = more > 1;
+        const past = Math.abs(scrolled);
+        // Mask lengths: a fade shrinks away as its end comes near
+        el.style.setProperty(`--${axis}0`, `${Math.min(24, past)}px`);
+        el.style.setProperty(`--${axis}1`, `${Math.max(0, Math.min(24, more - past))}px`);
+        const bar = bars[axis].current;
+        const thumb = bar?.firstElementChild as HTMLElement | null | undefined;
+        if (!bar || !thumb) continue;
+        bar.toggleAttribute("data-none", !now[axis]);
+        const t = thumbAt(size, content, past, axis === "y" ? bar.clientHeight : bar.clientWidth);
+        const at = axis === "x" && scrolled < 0 ? -t.at : t.at;
+        thumb.style[axis === "y" ? "height" : "width"] = `${t.size}px`;
+        thumb.style.transform = axis === "y" ? `translateY(${at}px)` : `translateX(${at}px)`;
       }
-      // How far from each end, capped – the fades shrink as you reach an end
-      const end = full - size - pos;
-      r.style.setProperty(`--ui-sa-${axis}-start`, `${Math.min(pos, cap)}px`);
-      r.style.setProperty(`--ui-sa-${axis}-end`, `${Math.min(Math.max(end, 0), cap)}px`);
-    }
-    if (!has.y) r.style.setProperty("--ui-sa-y-start", "0px"), r.style.setProperty("--ui-sa-y-end", "0px");
-    if (!has.x) r.style.setProperty("--ui-sa-x-start", "0px"), r.style.setProperty("--ui-sa-x-end", "0px");
-    setScrolls(has.x || has.y);
-  }, [wantX, wantY]);
-
-  // Follows the box and its content as either changes size – new rows, a wider window, fonts loading
-  useLayoutEffect(() => {
-    update();
+      setOver((o) => (o.x === now.x && o.y === now.y ? o : now));
+    };
+    draw.current();
+  });
+  React.useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => update());
-    if (view.current) ro.observe(view.current);
-    if (content.current) ro.observe(content.current);
-    return () => ro.disconnect();
-  }, [update]);
+    const watch = new ResizeObserver(() => draw.current());
+    if (view.current) watch.observe(view.current);
+    if (inner.current) watch.observe(inner.current);
+    return () => { watch.disconnect(); clearTimeout(idle.current); };
+  }, []);
 
-  useEffect(() => () => window.clearTimeout(idle.current), []);
-
-  const scrolled: UIEventHandler<HTMLDivElement> = (e) => {
-    update();
-    // Shown while it moves, then it fades out a moment after the last scroll
-    const r = root.current;
-    if (r) {
-      r.setAttribute("data-scrolling", "");
-      window.clearTimeout(idle.current);
-      idle.current = window.setTimeout(() => r.removeAttribute("data-scrolling"), 800);
-    }
+  const scrolled = (e: React.UIEvent<HTMLDivElement>) => {
+    draw.current();
+    root.current?.setAttribute("data-scrolling", "");
+    clearTimeout(idle.current);
+    idle.current = window.setTimeout(() => root.current?.removeAttribute("data-scrolling"), 900);
     onScroll?.(e);
   };
-
-  // Dragging the thumb: the pointer's way along the track, turned into the content's way
-  const grab = (axis: Axis) => (e: ReactPointerEvent<HTMLDivElement>) => {
-    const v = view.current;
-    const t = thumbs.current[axis];
-    const bar = t?.parentElement;
-    if (e.button !== 0 || !v || !t || !bar) return;
-    e.preventDefault();
-    e.stopPropagation();
-    // A zoomed or scaled card: pointer pixels vs. layout pixels
-    const rect = bar.getBoundingClientRect();
-    const scale = axis === "y" ? rect.height / (bar.offsetHeight || 1) : rect.width / (bar.offsetWidth || 1);
-    const track = axis === "y" ? bar.clientHeight : bar.clientWidth;
-    const len = axis === "y" ? t.offsetHeight : t.offsetWidth;
-    const room = axis === "y" ? v.scrollHeight - v.clientHeight : v.scrollWidth - v.clientWidth;
-    drag.current = { axis, from: axis === "y" ? e.clientY : e.clientX, start: axis === "y" ? v.scrollTop : v.scrollLeft, per: room / Math.max(1, track - len) / (scale || 1) };
-    t.setPointerCapture(e.pointerId);
-    root.current?.setAttribute("data-dragging", "");
-  };
-  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    const v = view.current;
-    if (!d || !v) return;
-    const by = ((d.axis === "y" ? e.clientY : e.clientX) - d.from) * d.per;
-    if (d.axis === "y") v.scrollTop = d.start + by;
-    else v.scrollLeft = d.start + by;
-  };
-  const drop = () => {
-    drag.current = null;
-    root.current?.removeAttribute("data-dragging");
-  };
-
-  // A press on the track pages towards it, like the browser's own bar
-  const page = (axis: Axis) => (e: ReactPointerEvent<HTMLDivElement>) => {
-    const v = view.current;
-    const t = thumbs.current[axis];
-    if (e.button !== 0 || !v || !t || e.target === t) return;
-    e.preventDefault();
-    const tr = t.getBoundingClientRect();
-    const before = axis === "y" ? e.clientY < tr.top : getComputedStyle(v).direction === "rtl" ? e.clientX > tr.right : e.clientX < tr.left;
-    const step = (axis === "y" ? v.clientHeight : v.clientWidth) * 0.9 * (before ? -1 : 1);
-    const rtl = axis === "x" && getComputedStyle(v).direction === "rtl" ? -1 : 1;
-    const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    v.scrollBy({ [axis === "y" ? "top" : "left"]: step * rtl, behavior: smooth ? "smooth" : "auto" });
-  };
-
-  // Stable, so your ref functions run once per element and not on every render
-  const setView = useCallback((el: HTMLDivElement | null) => {
-    view.current = el;
-    assign(viewportRef, el);
-  }, [viewportRef]);
-  const setRoot = useCallback((el: HTMLDivElement | null) => {
-    root.current = el;
-    assign(ref, el);
-  }, [ref]);
-
-  const bar = (axis: Axis) => (
-    <div className="ui-sa__bar" data-axis={axis} aria-hidden="true" onPointerDown={page(axis)}>
+  const bar = (axis: "x" | "y") => {
+    const point = (e: React.PointerEvent) => (axis === "y" ? e.clientY : e.clientX);
+    const down = (e: React.PointerEvent<HTMLDivElement>) => {
+      const el = view.current;
+      const thumb = e.currentTarget.firstElementChild!;
+      if (!el || e.button !== 0) return;
+      e.preventDefault();
+      const [size, content] = axis === "y" ? [el.clientHeight, el.scrollHeight] : [el.clientWidth, el.scrollWidth];
+      if (e.target !== thumb) {
+        const box = thumb.getBoundingClientRect();
+        const back = point(e) < (axis === "y" ? box.top : box.left);
+        const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        el.scrollBy({ [axis === "y" ? "top" : "left"]: (back ? -1 : 1) * size * 0.9, behavior: still ? "instant" : "smooth" });
+        return;
+      }
+      const track = axis === "y" ? e.currentTarget.clientHeight : e.currentTarget.clientWidth;
+      const length = thumbAt(size, content, 0, track).size;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      drag.current = { from: point(e), scroll: axis === "y" ? el.scrollTop : el.scrollLeft, per: (content - size) / Math.max(1, track - length) };
+      e.currentTarget.setAttribute("data-held", "");
+    };
+    const drop = (e: React.PointerEvent<HTMLDivElement>) => { drag.current = null; e.currentTarget.removeAttribute("data-held"); };
+    return (
       <div
-        className="ui-sa__thumb"
-        ref={(el) => {
-          thumbs.current[axis] = el;
-        }}
-        onPointerDown={grab(axis)}
-        onPointerMove={move}
-        onPointerUp={drop}
-        onPointerCancel={drop}
-        onLostPointerCapture={drop}
-      />
-    </div>
-  );
+        key={axis} ref={bars[axis]} className="ami-scroll__bar" data-axis={axis} aria-hidden="true" onPointerDown={down} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
+        onPointerMove={(e) => { if (drag.current && view.current) view.current[axis === "y" ? "scrollTop" : "scrollLeft"] = drag.current.scroll + (point(e) - drag.current.from) * drag.current.per; }}
+      ><i /></div>
+    );
+  };
 
+  const scrolls = over.x || over.y;
+  const named = label !== undefined || labelledBy !== undefined;
   return (
-    <div
-      ref={setRoot}
-      className={["ui-sa", className].filter(Boolean).join(" ")}
-      data-orientation={orientation}
-      data-type={type}
-      data-fade={fade ? "" : undefined}
-      style={maxHeight != null ? ({ maxHeight, ...style } as CSSProperties) : style}
-      {...rest}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many scroll areas render */}
-      <style href="ui-scroll-area" precedence="default">
-        {css}
-      </style>
+    <div {...props} ref={ref} className={cx("ami ami-scroll", className)} style={{ maxHeight, ...style }} data-type={type} data-both={(both && over.x && over.y) || undefined}>
+      <Base />
+      <style href="ami-scroll-1" precedence="ami">{css}</style>
       <div
-        ref={setView}
-        className="ui-sa__viewport"
-        // A Tab stop only while there is something to scroll – the arrow keys and Page Up / Down then move it
-        tabIndex={scrolls ? 0 : undefined}
-        role={ariaLabel || ariaLabelledby ? "region" : undefined}
-        aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledby}
-        onScroll={scrolled}
+        ref={viewRef} className="ami-scroll__view" data-dir={orientation} data-fade={fade || undefined} tabIndex={scrolls ? 0 : undefined}
+        role={named ? (scrolls ? "region" : "group") : undefined} aria-label={label} aria-labelledby={labelledBy} onScroll={scrolled}
       >
-        <div ref={content} className="ui-sa__content">
-          {children}
-        </div>
+        <div ref={inner}>{children}</div>
       </div>
-      {wantY && bar("y")}
-      {wantX && bar("x")}
+      {axes.map(bar)}
     </div>
   );
 }
 
-/* ---------- Helpers ---------- */
-
-/** Hands an element to a ref of yours, a function or an object */
-function assign<T>(ref: Ref<T> | undefined, el: T | null) {
-  if (typeof ref === "function") ref(el);
-  else if (ref) (ref as { current: T | null }).current = el;
+const css = `
+@property --y0 { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --y1 { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --x0 { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --x1 { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.ami-scroll { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.ami-scroll__view { flex: 0 1 auto; min-width: 0; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; border-radius: inherit; }
+.ami-scroll__view::-webkit-scrollbar { display: none; }
+.ami-scroll__view[data-dir="horizontal"] { overflow: auto hidden; }
+.ami-scroll__view[data-dir="both"] { overflow: auto; }
+.ami-scroll__view:not([data-dir="vertical"]) > div { width: max-content; min-width: 100%; }
+.ami-scroll .ami-scroll__view:focus-visible { outline-offset: -2px; }
+.ami-scroll__view[data-fade] {
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--y0, 0px), #000 calc(100% - var(--y1, 0px)), transparent), linear-gradient(to right, transparent, #000 var(--x0, 0px), #000 calc(100% - var(--x1, 0px)), transparent);
+  mask-composite: intersect; transition: --y0 160ms, --y1 160ms, --x0 160ms, --x1 160ms;
 }
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* The fades' lengths animate as you near an end */
-@property --ui-sa-y-start { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --ui-sa-y-end { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --ui-sa-x-start { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --ui-sa-x-end { syntax: "<length>"; inherits: true; initial-value: 0px; }
-
-/* Colors and sizes as variables – override them on .ui-sa (see Theming in the docs) */
-.ui-sa {
-  --ui-sa-thumb: rgba(0, 0, 0, 0.22);
-  --ui-sa-thumb-hover: rgba(0, 0, 0, 0.36);
-  --ui-sa-thumb-active: rgba(0, 0, 0, 0.48);
-  --ui-sa-size: 6px;
-  --ui-sa-size-hover: 8px;
-  --ui-sa-inset: 2px;
-  --ui-sa-fade: 28px;
-  --ui-sa-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-sa-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* A column, so a height or max-height on the box is what the viewport fills */
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.ui-sa *, .ui-sa *::before, .ui-sa *::after { box-sizing: border-box; }
-
-/* The element that scrolls: the browser's own scrolling, its bar hidden – ours is drawn on top */
-.ui-sa__viewport {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.ui-sa__viewport::-webkit-scrollbar { display: none; }
-.ui-sa[data-orientation="vertical"] > .ui-sa__viewport { overflow-y: auto; }
-.ui-sa[data-orientation="horizontal"] > .ui-sa__viewport { overflow-x: auto; }
-.ui-sa[data-orientation="both"] > .ui-sa__viewport { overflow: auto; }
-.ui-sa__viewport:focus { outline: none; }
-/* Inside the box, so no card edge or overflow cuts it */
-.ui-sa__viewport:focus-visible { outline: 2px solid var(--ui-sa-focus); outline-offset: -2px; }
-
-/* Sideways the content keeps its natural width, so a wide row really overflows; text still wraps at the box */
-.ui-sa:not([data-orientation="vertical"]) .ui-sa__content { min-width: fit-content; }
-
-/* Soft fades where there is more – a mask, so it works on any background */
-.ui-sa[data-fade][data-scroll-y] > .ui-sa__viewport {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--ui-sa-y-start), #000 calc(100% - var(--ui-sa-y-end)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--ui-sa-y-start), #000 calc(100% - var(--ui-sa-y-end)), transparent);
-}
-.ui-sa[data-fade][data-scroll-x]:not([data-scroll-y]) > .ui-sa__viewport {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--ui-sa-x-start), #000 calc(100% - var(--ui-sa-x-end)), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 var(--ui-sa-x-start), #000 calc(100% - var(--ui-sa-x-end)), transparent);
-}
-.ui-sa[data-fade][dir="rtl"][data-scroll-x]:not([data-scroll-y]) > .ui-sa__viewport,
-[dir="rtl"] .ui-sa[data-fade][data-scroll-x]:not([data-scroll-y]) > .ui-sa__viewport {
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--ui-sa-x-start), #000 calc(100% - var(--ui-sa-x-end)), transparent);
-  mask-image: linear-gradient(to left, transparent, #000 var(--ui-sa-x-start), #000 calc(100% - var(--ui-sa-x-end)), transparent);
-}
-.ui-sa[data-fade] {
-  transition: --ui-sa-y-start 160ms ease, --ui-sa-y-end 160ms ease, --ui-sa-x-start 160ms ease, --ui-sa-x-end 160ms ease;
-}
-
-/* The bar: a 10px strip over the content's edge, the thumb in it – hidden until there is something to scroll */
-.ui-sa__bar {
-  position: absolute;
-  z-index: 1;
-  display: none;
-  opacity: 0;
-  touch-action: none;
-  user-select: none;
-  transition: opacity 280ms var(--ui-sa-ease);
-}
-.ui-sa__bar[data-axis="y"] { top: var(--ui-sa-inset); bottom: var(--ui-sa-inset); inset-inline-end: 0; width: 10px; }
-.ui-sa__bar[data-axis="x"] { left: var(--ui-sa-inset); right: var(--ui-sa-inset); bottom: 0; height: 10px; }
-/* Both bars: each stops short of the corner the other one runs into */
-.ui-sa[data-scroll-y][data-scroll-x] > .ui-sa__bar[data-axis="y"] { bottom: 10px; }
-.ui-sa[data-scroll-y][data-scroll-x] > .ui-sa__bar[data-axis="x"] { inset-inline-end: 10px; }
-.ui-sa[data-scroll-y] > .ui-sa__bar[data-axis="y"], .ui-sa[data-scroll-x] > .ui-sa__bar[data-axis="x"] { display: block; }
-
-.ui-sa__thumb {
-  position: absolute;
-  border-radius: 999px;
-  background: var(--ui-sa-thumb);
-  cursor: default;
-  transition: background-color 150ms ease, width 150ms var(--ui-sa-ease), height 150ms var(--ui-sa-ease);
-  will-change: transform;
-}
-/* A wider, invisible grab area around the thin thumb */
-.ui-sa__thumb::before { content: ""; position: absolute; inset: -4px; }
-.ui-sa__bar[data-axis="y"] > .ui-sa__thumb { top: 0; inset-inline-end: var(--ui-sa-inset); width: var(--ui-sa-size); }
-.ui-sa__bar[data-axis="x"] > .ui-sa__thumb { inset-inline-start: 0; bottom: var(--ui-sa-inset); height: var(--ui-sa-size); }
-.ui-sa__bar[data-axis="y"]:hover > .ui-sa__thumb, .ui-sa[data-dragging] > .ui-sa__bar[data-axis="y"] > .ui-sa__thumb { width: var(--ui-sa-size-hover); }
-.ui-sa__bar[data-axis="x"]:hover > .ui-sa__thumb, .ui-sa[data-dragging] > .ui-sa__bar[data-axis="x"] > .ui-sa__thumb { height: var(--ui-sa-size-hover); }
-.ui-sa__bar:hover > .ui-sa__thumb { background: var(--ui-sa-thumb-hover); }
-.ui-sa[data-dragging] .ui-sa__thumb { background: var(--ui-sa-thumb-active); }
-.ui-sa[data-dragging] { user-select: none; }
-
-/* When it shows: hover – while the pointer is over the box or it scrolls · scroll – only while it scrolls · always */
-.ui-sa[data-type="always"] > .ui-sa__bar,
-.ui-sa[data-scrolling] > .ui-sa__bar,
-.ui-sa[data-dragging] > .ui-sa__bar { opacity: 1; transition-duration: 120ms; }
-@media (hover: hover) {
-  .ui-sa[data-type="hover"]:hover > .ui-sa__bar { opacity: 1; transition-duration: 120ms; }
-}
-/* Faded out it lets the pointer through to the content under it */
-.ui-sa > .ui-sa__bar { pointer-events: none; }
-.ui-sa:is([data-type="always"], [data-scrolling], [data-dragging]) > .ui-sa__bar { pointer-events: auto; }
-@media (hover: hover) {
-  .ui-sa[data-type="hover"]:hover > .ui-sa__bar { pointer-events: auto; }
-}
-
-/* Touch screens: the finger scrolls the content – the bar only shows where you are, a little thicker */
-@media (pointer: coarse) {
-  .ui-sa { --ui-sa-size: 4px; --ui-sa-size-hover: 4px; }
-  .ui-sa > .ui-sa__bar { pointer-events: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-sa__bar, .ui-sa__thumb, .ui-sa[data-fade] { transition-duration: 1ms !important; }
-}
-
-/* Windows high contrast: the thumb keeps a system color */
-@media (forced-colors: active) {
-  .ui-sa__thumb { background: CanvasText; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-sa {
-  --ui-sa-thumb: rgba(255, 255, 255, 0.22);
-  --ui-sa-thumb-hover: rgba(255, 255, 255, 0.36);
-  --ui-sa-thumb-active: rgba(255, 255, 255, 0.5);
-  --ui-sa-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
+.ami-scroll__view[data-fade]:dir(rtl) { mask-image: linear-gradient(to bottom, transparent, #000 var(--y0, 0px), #000 calc(100% - var(--y1, 0px)), transparent), linear-gradient(to left, transparent, #000 var(--x0, 0px), #000 calc(100% - var(--x1, 0px)), transparent); }
+.ami-scroll__view[data-fade]:focus-visible { mask-image: none; }
+.ami-scroll__bar { position: absolute; z-index: 1; opacity: 0; transition: opacity 240ms 120ms; touch-action: none; user-select: none; }
+.ami-scroll__bar[data-axis="y"] { inset-block: 3px; inset-inline-end: 0; width: 12px; }
+.ami-scroll__bar[data-axis="x"] { inset-inline: 3px; bottom: 0; height: 12px; }
+.ami-scroll[data-both] .ami-scroll__bar[data-axis="y"] { bottom: 12px; }
+.ami-scroll[data-both] .ami-scroll__bar[data-axis="x"] { inset-inline-end: 12px; }
+.ami-scroll__bar[data-none] { display: none; }
+.ami-scroll:is([data-type="always"], [data-type="hover"]:hover, [data-scrolling]) > .ami-scroll__bar, .ami-scroll__bar[data-held] { opacity: 1; transition: opacity 120ms; }
+.ami-scroll:not([data-type="always"], [data-type="hover"]:hover, [data-scrolling]) > .ami-scroll__bar:not([data-held]) { pointer-events: none; }
+.ami-scroll__bar > i { position: absolute; }
+.ami-scroll__bar[data-axis="y"] > i { inset-inline: 0; top: 0; }
+.ami-scroll__bar[data-axis="x"] > i { inset-block: 0; inset-inline-start: 0; }
+.ami-scroll__bar > i::before { content: ""; position: absolute; border-radius: 4px; background: var(--strong); transition: inset 140ms var(--ease), background-color 140ms; }
+.ami-scroll__bar[data-axis="y"] > i::before { inset-block: 0; inset-inline: 6px 2px; }
+.ami-scroll__bar[data-axis="x"] > i::before { inset-inline: 0; inset-block: 6px 2px; }
+.ami-scroll__bar[data-axis="y"]:is(:hover, [data-held]) > i::before { inset-inline-start: 3px; background: var(--muted); }
+.ami-scroll__bar[data-axis="x"]:is(:hover, [data-held]) > i::before { inset-block-start: 3px; background: var(--muted); }
+@media (pointer: coarse) { .ami-scroll__bar { pointer-events: none; } }
+@media (forced-colors: active) { .ami-scroll__bar > i::before { background: CanvasText; } }
 `;

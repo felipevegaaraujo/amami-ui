@@ -1,530 +1,412 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import * as React from "react";
 
 /*
- * Filter Menu – grouped filters with chips, in a single self-contained file.
- * Active filters sit on top as removable chips; below, collapsible groups list their options as checkboxes
- * with a count of what's picked. Arrow keys move through groups and options, Enter or Space picks,
- * ← and → fold a group. Heights glide when groups open or chips come and go.
- * The styles are injected below, so no extra files are needed.
+ * Filter Menu: a few groups of checkboxes, with everything that is on shown as chips on top.
+ * Self-contained; MIT, amami-ui.
  */
 
-export type FilterOption = {
-  id: string;
-  label: string;
-  /** A colour dot in front of the label – a calendar's or a tag's colour */
-  color?: string;
-};
-
-export type FilterGroup = {
-  id: string;
-  label: string;
-  options: FilterOption[];
-  /** Put in front of the option on its chip, e.g. "Score: " → "Score: 80–90" */
-  chipPrefix?: string;
-};
-
-/** Picked option ids per group id */
+export type FilterOption = { id: string; label: string; /** Puts a dot in front, any CSS colour */ color?: string };
+export type FilterGroup = { id: string; label: string; options: FilterOption[]; /** Before the option's name on its chip, e.g. "Deal: " */ chipPrefix?: string };
 export type FilterValue = Record<string, string[]>;
 
 export type FilterMenuProps = {
   groups: FilterGroup[];
-  /** Controlled value */
+  /** Picked option ids per group */
   value?: FilterValue;
-  /** Starting value when uncontrolled */
   defaultValue?: FilterValue;
   onChange?: (value: FilterValue) => void;
-  /** Groups that start open – by default the first one */
+  /** Groups that start open; the first one by default */
   defaultOpen?: string[];
   title?: string;
-  /** Show the keyboard hints at the bottom */
+  /** The line about the keys at the bottom */
   hints?: boolean;
   className?: string;
 };
 
-type Row = { kind: "group"; group: FilterGroup; gi: number } | { kind: "option"; group: FilterGroup; option: FilterOption; gi: number; oi: number };
+/* amami:shared core controlled keep motion morph roll panel icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-export function FilterMenu({
-  groups: rawGroups,
-  value,
-  defaultValue = {},
-  onChange,
-  defaultOpen,
-  title = "Filters",
-  hints = true,
-  className,
-}: FilterMenuProps) {
-  // Gaps, groups without an options list and options without a label are skipped; ids stay as given
-  const groups = (Array.isArray(rawGroups) ? rawGroups : [])
-    .filter((g): g is FilterGroup => !!g && typeof g === "object")
-    .map((g) => ({
-      ...g,
-      label: String(g.label ?? ""),
-      options: (Array.isArray(g.options) ? g.options : []).filter((o): o is FilterOption => !!o && typeof o === "object").map((o) => ({ ...o, label: String(o.label ?? "") })),
-    }));
-  const uid = useId();
-  const [inner, setInner] = useState<FilterValue>(defaultValue);
-  const picked = value ?? inner;
-  const [open, setOpen] = useState<Set<string>>(() => new Set(defaultOpen ?? groups.slice(0, 1).map((g) => g.id)));
-  const [focus, setFocus] = useState<string | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const chipsInner = useRef<HTMLDivElement>(null);
-  const chipsOuter = useSmoothHeight(chipsInner);
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-  const commit = (next: FilterValue) => {
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
     if (value === undefined) setInner(next);
     onChange?.(next);
   };
-  // Only lists count – a string or a stray value in `value` picks nothing
-  const pickedIn = (g: string) => (Array.isArray(picked[g]) ? picked[g] : []);
-  const isOn = (g: string, o: string) => pickedIn(g).includes(o);
-  const toggle = (g: string, o: string) => {
-    const cur = pickedIn(g);
-    commit({ ...picked, [g]: cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o] });
+  return [value === undefined ? inner : value, set] as const;
+}
+
+/** When the focused element is removed, focus goes to `next()` instead of back to the page. */
+function useKeepFocus(next: () => HTMLElement | null | undefined) {
+  const held = React.useRef<Element | null>(null);
+  React.useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    next()?.focus();
+  });
+  return {
+    onFocus: (e: React.FocusEvent) => { held.current = e.target; },
+    onBlur: () => { held.current = null; },
   };
-  const toggleGroup = (g: string) =>
-    setOpen((s) => {
-      const next = new Set(s);
-      if (next.has(g)) next.delete(g);
-      else next.add(g);
-      return next;
-    });
+}
 
-  // Chips in the order of the groups and their options – one per picked id, even if an id repeats
-  const seen = new Set<string>();
-  const chips = groups.flatMap((g) =>
-    g.options
-      .filter((o) => isOn(g.id, o.id) && !seen.has(`${g.id}\u0000${o.id}`) && !!seen.add(`${g.id}\u0000${o.id}`))
-      .map((o) => ({ group: g, option: o, label: `${g.chipPrefix ?? ""}${o.label}` })),
-  );
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
 
-  // Everything the arrow keys can reach, top to bottom
-  // Keys come from positions, so groups or options that share an id stay reachable
-  const rows: Row[] = groups.flatMap((g, gi) => [
-    { kind: "group", group: g, gi } as Row,
-    ...(open.has(g.id) ? g.options.map((o, oi) => ({ kind: "option", group: g, option: o, gi, oi }) as Row) : []),
-  ]);
-  const keyOf = (r: Row) => (r.kind === "group" ? `g:${r.gi}` : `o:${r.gi}:${r.oi}`);
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
 
-  const moveTo = (key: string) => {
-    setFocus(key);
-    listRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const i = rows.findIndex((r) => keyOf(r) === focus);
-    const row = rows[i];
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))] ?? rows[0];
-      moveTo(keyOf(next));
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      moveTo(keyOf(rows[e.key === "Home" ? 0 : rows.length - 1]));
-    } else if (row && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
-      e.preventDefault();
-      const g = row.group.id;
-      if (e.key === "ArrowRight" && !open.has(g)) toggleGroup(g);
-      if (e.key === "ArrowLeft") {
-        if (open.has(g)) toggleGroup(g);
-        moveTo(`g:${row.gi}`);
-      }
-    } else if (row && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      if (row.kind === "group") toggleGroup(row.group.id);
-      else toggle(row.group.id, row.option.id);
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
     }
+    last.current = next;
+  });
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+/* amami:end */
+
+export function FilterMenu({ groups, value, defaultValue = {}, onChange, defaultOpen, title = "Filters", hints = true, className }: FilterMenuProps) {
+  const id = React.useId();
+  const chips = React.useRef<HTMLDivElement>(null);
+  const list = React.useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useControlled(value, defaultValue, onChange);
+  const [open, setOpen] = React.useState<string[]>(defaultOpen ?? groups.slice(0, 1).map((g) => g.id));
+  const [stop, setStop] = React.useState<string | null>(null);
+  const [said, setSaid] = React.useState("");
+  useMorph(chips, 240);
+
+  const on = groups.flatMap((g) => g.options.filter((o) => picked[g.id]?.includes(o.id)).map((o) => ({ group: g, option: o, key: `${g.id}/${o.id}`, name: `${g.chipPrefix ?? ""}${o.label}` })));
+  // Everything the arrows walk through
+  const rows = groups.flatMap((g) => [`${g.id}/`, ...(open.includes(g.id) ? g.options.map((o) => `${g.id}/${o.id}`) : [])]);
+  const tabStop = stop && rows.includes(stop) ? stop : rows[0];
+  const row = (key: string | undefined) => [...(list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find((n) => n.dataset.row === key);
+  const go = (key: string | undefined) => { if (key) { setStop(key); row(key)?.focus(); } };
+
+  const toggle = (group: FilterGroup, option: FilterOption) => {
+    const now = picked[group.id] ?? [];
+    const off = now.includes(option.id);
+    setPicked({ ...picked, [group.id]: off ? now.filter((x) => x !== option.id) : [...now, option.id] });
+    const count = on.length + (off ? -1 : 1);
+    setSaid(`${group.label}, ${option.label} ${off ? "removed" : "added"}. ${count} ${count === 1 ? "filter" : "filters"} on.`);
+  };
+  const fold = (g: string, show: boolean) => setOpen((o) => (show ? [...o.filter((x) => x !== g), g] : o.filter((x) => x !== g)));
+  const removing = React.useRef(0);
+  const keep = useKeepFocus(() => {
+    const left = chips.current?.querySelectorAll<HTMLElement>("button");
+    return left?.[Math.min(removing.current, left.length - 1)] ?? row(tabStop);
+  });
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const key = (e.target as HTMLElement).dataset.row;
+    if (key === undefined || e.metaKey || e.ctrlKey || e.altKey) return;
+    const at = rows.indexOf(key);
+    const group = groups.find((g) => key.startsWith(`${g.id}/`) && rows.includes(key));
+    const header = key === `${group?.id}/`;
+    if (e.key === "ArrowDown") go(rows[Math.min(at + 1, rows.length - 1)]);
+    else if (e.key === "ArrowUp") go(rows[Math.max(at - 1, 0)]);
+    else if (e.key === "Home") go(rows[0]);
+    else if (e.key === "End") go(rows[rows.length - 1]);
+    else if (e.key === "ArrowRight" && group && header) { if (open.includes(group.id)) go(rows[at + 1]); else fold(group.id, true); }
+    else if (e.key === "ArrowLeft" && group) { fold(group.id, false); go(`${group.id}/`); }
+    else return;
+    e.preventDefault();
   };
 
   return (
-    <div className={["ui-fm", className].filter(Boolean).join(" ")}>
-      <style href="ui-filter-menu" precedence="default">
-        {css}
-      </style>
-
-      <div className="ui-fm__card">
-        <div className="ui-fm__head">
-          <span className="ui-fm__title" dir="auto" title={title}>
-          {title}
-        </span>
-          <button type="button" className="ui-fm__clear" disabled={chips.length === 0} onClick={() => commit({})}>
-            Clear all
-          </button>
-        </div>
-
-        {/* Active filters – the box glides to its new height as chips come and go */}
-        <div className="ui-fm__chips-outer" ref={chipsOuter}>
-          <div className="ui-fm__chips" ref={chipsInner} aria-live="polite">
-            {chips.map((c, i) => (
-              <span key={i} className="ui-fm__chip">
-                <span className="ui-fm__chip-label" dir="auto" title={c.label}>
-                  {c.label}
-                </span>
-                <button type="button" aria-label={`Remove ${c.label}`} onClick={() => toggle(c.group.id, c.option.id)}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
-                  </svg>
-                </button>
-              </span>
+    <section className={cx("ami ami-panel ami-filters", className)} aria-labelledby={`${id}-title`}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-filters-1" precedence="ami">{css}</style>
+      <header className="ami-head">
+        <h3 id={`${id}-title`}>{title}</h3>
+        {on.length > 0 && (
+          <span className="ami-head__end">
+            <span className="ami-filters__count"><Roll text={`${on.length}`} /> on</span>
+            <button type="button" className="ami-btn" data-kind="quiet" onClick={() => { setPicked({}); setSaid("All filters cleared."); row(tabStop)?.focus(); }}>Clear all</button>
+          </span>
+        )}
+      </header>
+      <div ref={chips} className="ami-filters__chips" data-any={on.length > 0 || undefined} {...keep}>
+        {on.length > 0 && (
+          <ul aria-label="Filters that are on">
+            {on.map((c, i) => (
+              <li key={c.key} className="ami-pop-in">
+                <span title={c.name}>{c.name}</span>
+                <button type="button" aria-label={`Remove ${c.name}`} onClick={() => { removing.current = i; toggle(c.group, c.option); }}><Icon name="x" size={12} /></button>
+              </li>
             ))}
-          </div>
-        </div>
-
-        <div className="ui-fm__groups" ref={listRef} onKeyDown={onKeyDown}>
-          {groups.map((g, gi) => {
-            const isOpen = open.has(g.id);
-            const count = new Set(pickedIn(g.id).filter((id) => g.options.some((o) => o.id === id))).size;
-            const gKey = `g:${gi}`;
-            return (
-              <section key={`${g.id}#${gi}`} className="ui-fm__group" data-open={isOpen ? "" : undefined}>
-                <button
-                  type="button"
-                  className="ui-fm__group-head"
-                  data-key={gKey}
-                  tabIndex={focus === gKey || (focus === null && gi === 0) ? 0 : -1}
-                  aria-expanded={isOpen}
-                  aria-controls={`${uid}-${gi}`}
-                  onFocus={() => setFocus(gKey)}
-                  onClick={() => toggleGroup(g.id)}
-                >
-                  <svg className="ui-fm__chevron" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M6.5 9.5 12 15l5.5-5.5" />
-                  </svg>
-                  <span className="ui-fm__group-label" dir="auto" title={g.label}>
-                  {g.label}
-                </span>
-                  <span className="ui-fm__group-count">{g.options.length.toLocaleString("en-US")}</span>
-                  <span className="ui-fm__group-picked" aria-live="polite">
-                    {count > 0 ? `${count} filter${count === 1 ? "" : "s"}` : ""}
-                  </span>
-                </button>
-                {/* Opens and closes by animating its grid row from 0 to the content height */}
-                <div className="ui-fm__panel" id={`${uid}-${gi}`} role="group" aria-label={g.label}>
-                  <div className="ui-fm__panel-inner">
-                    {g.options.map((o, oi) => {
-                      const key = `o:${gi}:${oi}`;
-                      const on = isOn(g.id, o.id);
-                      return (
-                        <button
-                          key={`${o.id}#${oi}`}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={on}
-                          className="ui-fm__option"
-                          data-key={key}
-                          tabIndex={isOpen && focus === key ? 0 : -1}
-                          onFocus={() => setFocus(key)}
-                          onClick={() => toggle(g.id, o.id)}
-                        >
-                          <span className="ui-fm__box" aria-hidden="true">
-                            <svg viewBox="0 0 24 24">
-                              <path d="m6 12.5 4 4 8-9" />
-                            </svg>
-                          </span>
-                          {o.color && <i className="ui-fm__option-dot" style={{ background: o.color }} aria-hidden="true" />}
-                        <span className="ui-fm__option-label" dir="auto" title={o.label}>
-                            {o.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+          </ul>
+        )}
       </div>
-
-      {hints && (
-        <div className="ui-fm__hints" aria-hidden="true">
-          <span className="ui-fm__hint">
-            <kbd>
-              <svg viewBox="0 0 24 24">
-                <path d="M12 5v14m0 0-5-5m5 5 5-5" />
-              </svg>
-            </kbd>
-            <kbd>
-              <svg viewBox="0 0 24 24">
-                <path d="M12 19V5m0 0-5 5m5-5 5 5" />
-              </svg>
-            </kbd>
-            To navigate
-          </span>
-          <span className="ui-fm__hint">
-            <kbd>
-              <svg viewBox="0 0 24 24">
-                <path d="M18 6v6.5a2 2 0 0 1-2 2H7m0 0 3.5-3.5M7 14.5 10.5 18" />
-              </svg>
-            </kbd>
-            To select
-          </span>
-        </div>
-      )}
-    </div>
+      <div ref={list} className="ami-filters__list" onKeyDown={onKeyDown}>
+        {!groups.length && <p className="ami-filters__empty">There is nothing to filter by yet.</p>}
+        {groups.map((g, n) => {
+          const shown = open.includes(g.id);
+          const count = g.options.filter((o) => picked[g.id]?.includes(o.id)).length;
+          const props = (key: string) => ({ "data-row": key, tabIndex: key === tabStop ? 0 : -1, onFocus: () => setStop(key) });
+          return (
+            <div key={g.id} role="group" aria-labelledby={`${id}-${n}`}>
+              <button type="button" id={`${id}-${n}`} className="ami-filters__group" aria-expanded={shown} aria-controls={`${id}-${n}-list`} {...props(`${g.id}/`)} onClick={() => fold(g.id, !shown)}>
+                <Icon name="right" size={14} />{g.label}{count > 0 && <small className="ami-swap" key={count}>{count}<span className="ami-sr"> on</span></small>}
+              </button>
+              <div id={`${id}-${n}-list`} className="ami-fold" data-open={shown || undefined}>
+                <div>
+                  {g.options.map((o) => {
+                    const checked = !!picked[g.id]?.includes(o.id);
+                    return (
+                      <div
+                        key={o.id} role="checkbox" aria-checked={checked} className="ami-filters__option" {...props(`${g.id}/${o.id}`)} onClick={() => toggle(g, o)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) toggle(g, o); } }}
+                      >
+                        <span className="ami-filters__box" aria-hidden="true">{checked && <svg viewBox="0 0 16 16"><path className="ami-draw" pathLength={1} d="M4 8.4 6.8 11.2 12 5.2" /></svg>}</span>
+                        {o.color && <i style={{ background: o.color }} aria-hidden="true" />}
+                        <span>{o.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {hints && groups.length > 0 && <p className="ami-filters__hints"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Space</kbd> pick</span><span><kbd>←</kbd> <kbd>→</kbd> fold</span></p>}
+      <span className="ami-sr" aria-live="polite">{said}</span>
+    </section>
   );
 }
 
-/** The outer box follows the inner box's height, with a transition after the first frame */
-function useSmoothHeight(inner: RefObject<HTMLElement | null>) {
-  const outer = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const o = outer.current;
-    const i = inner.current;
-    if (!o || !i) return;
-    const sync = () => {
-      o.style.height = `${i.offsetHeight}px`;
-    };
-    sync();
-    const ro = new ResizeObserver(sync);
-    ro.observe(i);
-    const frame = requestAnimationFrame(() => o.setAttribute("data-smooth", ""));
-    return () => {
-      ro.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [inner]);
-  return outer;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-fm {
-  --ui-fm-tray: var(--aui-subtle, #f0f0f0);
-  --ui-fm-card: var(--aui-surface, #ffffff);
-  --ui-fm-card-line: var(--aui-border, #e5e5e5);
-  --ui-fm-ink: var(--aui-ink, #171717);
-  --ui-fm-text: var(--aui-ink, #404040);
-  --ui-fm-muted: var(--aui-muted, #8f8f8f);
-  --ui-fm-chip: var(--aui-subtle, #f3f3f3);
-  --ui-fm-chip-hover: #ebebeb;
-  --ui-fm-box: #f0f0f0;
-  --ui-fm-box-line: var(--aui-border-strong, #e3e3e3);
-  --ui-fm-check: var(--aui-on-primary, #ffffff);
-  --ui-fm-row-hover: var(--aui-subtle, #f7f7f7);
-  --ui-fm-kbd: #ffffff;
-  --ui-fm-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-fm-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --ui-fm-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  width: 100%;
-  max-width: 420px;
-  padding: 6px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 8px);
-  background: var(--ui-fm-tray);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  color: var(--ui-fm-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-fm *, .ui-fm *::before, .ui-fm *::after { box-sizing: border-box; }
-.ui-fm button { font: inherit; color: inherit; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.ui-fm button:focus-visible { outline: 2px solid var(--ui-fm-focus); outline-offset: 2px; }
-
-.ui-fm__card {
-  padding: 16px 16px 10px;
-  border: 1px solid var(--ui-fm-card-line);
-  border-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  background: var(--ui-fm-card);
-  box-shadow: var(--ui-fm-shadow);
-}
-
-/* ---------- Header ---------- */
-
-.ui-fm__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px; }
-.ui-fm__title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.ui-fm__clear {
-  flex: none;
-  padding: 4px 6px;
-  margin-right: -6px !important;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 1px);
-  background: none;
-  font-size: 13px;
-  color: var(--ui-fm-muted) !important;
-  transition: color 160ms ease, background-color 160ms ease, opacity 200ms ease;
-}
-.ui-fm__clear:hover:not(:disabled) { color: var(--ui-fm-ink) !important; background: var(--ui-fm-row-hover); }
-.ui-fm__clear:disabled { opacity: 0.45; cursor: default; }
-
-/* ---------- Chips ---------- */
-
-.ui-fm__chips-outer { overflow: hidden; }
-.ui-fm__chips-outer[data-smooth] { transition: height 320ms var(--ui-fm-ease); }
-.ui-fm__chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 12px; }
-.ui-fm__chips:empty { padding-top: 0; }
-.ui-fm__chip {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 0 4px 0 11px;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 3px);
-  background: var(--ui-fm-chip);
-  font-size: 13px;
-  color: var(--ui-fm-text);
-  white-space: nowrap;
-  animation: ui-fm-chip-in 260ms var(--ui-fm-ease) both;
-}
-.ui-fm__chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ui-fm__chip button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) - 1px);
-  background: none;
-  color: var(--ui-fm-muted);
-  transition: background-color 160ms ease, color 160ms ease;
-}
-.ui-fm__chip button:hover { background: var(--ui-fm-chip-hover); color: var(--ui-fm-ink); }
-.ui-fm__chip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-
-/* ---------- Groups ---------- */
-
-.ui-fm__groups { display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 6px; }
-.ui-fm__group-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: calc(100% + 12px);
-  height: 36px;
-  margin: 2px -6px 0 !important;
-  padding: 0 8px 0 6px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 3px);
-  background: none;
-  text-align: left;
-  transition: background-color 160ms ease;
-}
-.ui-fm__group-head:hover { background: var(--ui-fm-row-hover); }
-.ui-fm__chevron {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  fill: none;
-  stroke: var(--ui-fm-text);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform: rotate(-90deg);
-  transition: transform 260ms var(--ui-fm-ease);
-}
-.ui-fm__group[data-open] .ui-fm__chevron { transform: none; }
-.ui-fm__group-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font-size: 14px; font-weight: 500; }
-.ui-fm__group-count { flex: none; font-size: 12.5px; color: var(--ui-fm-muted); font-variant-numeric: tabular-nums; }
-.ui-fm__group-picked { flex: none; margin-left: auto; white-space: nowrap; font-size: 12.5px; color: var(--ui-fm-muted); }
-
-.ui-fm__panel {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 320ms var(--ui-fm-ease);
-}
-.ui-fm__group[data-open] .ui-fm__panel { grid-template-rows: 1fr; }
-.ui-fm__panel-inner {
-  min-height: 0;
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
-  padding: 0 0 0;
-  opacity: 0;
-  transition: opacity 220ms ease, padding 320ms var(--ui-fm-ease);
-}
-.ui-fm__group[data-open] .ui-fm__panel-inner { opacity: 1; padding: 2px 0 6px; }
-/* A long list scrolls inside the open group, so the card keeps a sane height */
-.ui-fm__group[data-open] .ui-fm__panel-inner { max-height: 340px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-
-.ui-fm__option {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: calc(100% + 12px);
-  height: 34px;
-  margin: 0 -6px !important;
-  padding: 0 6px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 3px);
-  background: none;
-  font-size: 14px;
-  color: var(--ui-fm-text) !important;
-  text-align: left;
-  transition: background-color 160ms ease;
-}
-.ui-fm__option-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; }
-.ui-fm__option-dot { flex: none; width: 8px; height: 8px; border-radius: 3px; }
-.ui-fm__option:hover { background: var(--ui-fm-row-hover); }
-.ui-fm__option:focus-visible { outline-offset: -2px; }
-.ui-fm__box {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  border-radius: 6px;
-  background: var(--ui-fm-box);
-  box-shadow: inset 0 0 0 1px var(--ui-fm-box-line);
-  transition: background-color 180ms ease, box-shadow 180ms ease;
-}
-.ui-fm__box svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: var(--ui-fm-check);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 20;
-  stroke-dashoffset: 20;
-  transition: stroke-dashoffset 260ms var(--ui-fm-ease);
-}
-.ui-fm__option[aria-checked="true"] .ui-fm__box { background: var(--aui-primary, var(--ui-fm-ink)); box-shadow: inset 0 0 0 1px var(--aui-primary, var(--ui-fm-ink)); }
-.ui-fm__option[aria-checked="true"] .ui-fm__box svg { stroke-dashoffset: 0; }
-
-/* ---------- Keyboard hints on the tray ---------- */
-
-.ui-fm__hints { display: flex; justify-content: space-between; gap: 12px; padding: 10px 8px 4px; }
-.ui-fm__hint { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ui-fm-text); }
-.ui-fm__hint kbd {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: calc(var(--aui-radius-sm, 7px) - 1px);
-  background: var(--ui-fm-kbd);
-  box-shadow: 0 0 0 1px var(--ui-fm-card-line), 0 1px 1px rgba(0, 0, 0, 0.04);
-}
-.ui-fm__hint kbd:last-of-type { margin-right: 4px; }
-.ui-fm__hint svg { width: 13px; height: 13px; fill: none; stroke: var(--ui-fm-text); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-
-@keyframes ui-fm-chip-in { from { opacity: 0; transform: scale(0.9); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-fm__chips-outer[data-smooth], .ui-fm__panel, .ui-fm__panel-inner, .ui-fm__chevron, .ui-fm__box svg { transition: none; }
-  .ui-fm__chip { animation: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-fm {
-  --ui-fm-tray: var(--aui-subtle, #161618);
-  --ui-fm-card: var(--aui-surface, #232326);
-  --ui-fm-card-line: var(--aui-border, rgba(255, 255, 255, 0.08));
-  --ui-fm-ink: var(--aui-ink, #ededed);
-  --ui-fm-text: var(--aui-ink, #c4c4c4);
-  --ui-fm-muted: var(--aui-muted, #8f8f8f);
-  --ui-fm-chip: var(--aui-subtle, #2a2a2d);
-  --ui-fm-chip-hover: #313135;
-  --ui-fm-box: #2a2a2d;
-  --ui-fm-box-line: var(--aui-border-strong, rgba(255, 255, 255, 0.1));
-  --ui-fm-check: var(--aui-on-primary, #121213);
-  --ui-fm-row-hover: var(--aui-subtle, rgba(255, 255, 255, 0.05));
-  --ui-fm-kbd: #232326;
-  --ui-fm-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-fm-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+const css = `
+.ami-filters { max-width: 420px; }
+.ami-filters__count { color: var(--muted); font-size: 12px; }
+.ami-filters__chips[data-any] { border-bottom: 1px solid var(--line); }
+.ami-filters__chips > ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+.ami-filters__chips li { display: flex; align-items: center; max-width: 100%; height: 26px; padding-left: 9px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.ami-filters__chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-filters__chips button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.ami-filters__chips button:hover { background: var(--fill); color: var(--ink); }
+.ami-filters__chips button:focus-visible { outline-offset: -2px; }
+.ami-filters__list { padding: 6px; }
+.ami-filters__empty { padding: 10px; color: var(--muted); }
+.ami-filters__group { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 8px; background: none; font-weight: 500; text-align: start; cursor: pointer; transition: background-color 120ms; }
+.ami-filters__group > svg { color: var(--muted); transition: transform 260ms var(--ease); }
+.ami-filters__group[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.ami-filters__group > small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.ami-filters__option { display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 4px 10px 4px 32px; border-radius: 8px; color: var(--body); cursor: pointer; user-select: none; transition: background-color 120ms, color 120ms; }
+.ami-filters__option > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ami-filters__option[aria-checked="true"] { color: var(--ink); }
+.ami-filters :is(.ami-filters__group, .ami-filters__option):hover { background: var(--fill); }
+.ami-filters :is(.ami-filters__group, .ami-filters__option):focus-visible { outline-offset: -2px; }
+.ami-filters__option > i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.ami-filters__box { flex: none; width: 16px; height: 16px; border: 1px solid var(--muted); border-radius: 4px; background: var(--surface); transition: background-color 160ms, border-color 160ms; }
+[aria-checked="true"] > .ami-filters__box { border-color: var(--ink); background: var(--ink); }
+.ami-filters__box > svg { display: block; width: 14px; height: 14px; fill: none; stroke: var(--surface); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ami-filters__box .ami-draw { animation-duration: 260ms; }
+.ami-filters__hints { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 9px 16px; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; }
+.ami-filters__hints kbd { font-family: inherit; font-size: 12px; }
+@media (pointer: coarse) {
+  .ami-filters__hints { display: none; }
+  .ami-filters :is(.ami-filters__group, .ami-filters__option) { min-height: 40px; }
+  .ami-filters__chips li { height: 34px; }
+  .ami-filters__chips button { width: 32px; height: 32px; }
 }
 `;

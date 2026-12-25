@@ -1,499 +1,341 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentPropsWithRef,
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type Ref,
-} from "react";
+import * as React from "react";
 
 /*
- * Resizable – a single self-contained file, classic style.
- * Panes side by side or stacked, with a hairline between them you can drag: a sidebar and a work area, a list and its
- * detail, an editor over its output. Sizes are in percent, so the layout fits any width; each pane can have a
- * smallest and a largest size, and a collapsible one snaps shut when dragged past half its minimum. The handle is a
- * real separator: arrow keys move it, Home and End go to the limits, Enter folds a pane away and back, a double-click
- * puts it back where it started.
- * The styles are injected below, so no extra files are needed.
+ * Resizable: panes side by side or stacked, with a line between them to drag or to move with the
+ * keyboard. Panes can fold away. Self-contained; MIT, amami-ui.
  */
 
-export type ResizablePanelGroupProps = ComponentPropsWithRef<"div"> & {
-  /** horizontal: panes side by side · vertical: stacked */
+type Div = React.ComponentProps<"div">;
+
+export type ResizablePanelGroupProps = Div & {
   direction?: "horizontal" | "vertical";
-  /** Called with every pane's size in % (in order) after the user resizes – store it to bring the layout back */
+  /** Every pane's size in %, in order, after the user resizes */
   onLayout?: (sizes: number[]) => void;
-  /** How far an arrow key moves a handle, in % (Shift: 2 ×) */
+  /** How far an arrow key moves a handle, in %; Shift doubles it */
   keyboardStep?: number;
 };
-
-export type ResizablePanelProps = ComponentPropsWithRef<"div"> & {
-  /** The size it starts at, in % of the group; panes without one share what is left */
+export type ResizablePanelProps = Div & {
+  /** In %; panes without one share what is left */
   defaultSize?: number;
-  /** The smallest it gets, in % */
   minSize?: number;
-  /** The largest it gets, in % */
   maxSize?: number;
-  /** Snaps to collapsedSize when dragged past half its minimum – Enter on its handle folds it and brings it back */
+  /** Folds to collapsedSize when dragged past half its minimum, or with Enter on its handle */
   collapsible?: boolean;
-  /** Its size when folded, in % – 0 hides it; a little more keeps an icon rail */
   collapsedSize?: number;
 };
+export type ResizableHandleProps = Div & { /** A small grip on the line */ withHandle?: boolean };
 
-export type ResizableHandleProps = ComponentPropsWithRef<"div"> & {
-  /** A small grip on the line, so it reads as draggable */
-  withHandle?: boolean;
-};
+/* amami:shared core refs */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-type Config = { min: number; max: number; collapsible: boolean; collapsed: number; initial?: number };
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+/* amami:end */
+
+export type PaneRule = { min: number; max: number; fold?: number };
+
+/** Sizes that add up to 100 and keep to the rules as far as those allow. */
+export function fitPanes(wanted: Array<number | undefined>, rules: PaneRule[]) {
+  const given = wanted.reduce<number>((n, w) => n + (w ?? 0), 0);
+  const open = wanted.filter((w) => w === undefined).length;
+  const raw = wanted.map((w) => w ?? Math.max(0, 100 - given) / open);
+  const sum = raw.reduce((a, b) => a + b, 0);
+  const sizes = raw.map((w, i) => (rules[i].fold !== undefined && w === rules[i].fold ? w : Math.max(rules[i].min, Math.min(rules[i].max, sum > 0 ? (w / sum) * 100 : 100 / raw.length))));
+  for (let pass = 0; pass < sizes.length + 1; pass++) {
+    const off = 100 - sizes.reduce((a, b) => a + b, 0);
+    if (Math.abs(off) < 0.01) break;
+    const free = sizes.flatMap((s, i) => (rules[i].fold === s && s < rules[i].min ? [] : off > 0 ? (s < rules[i].max ? [i] : []) : s > rules[i].min ? [i] : []));
+    if (!free.length) break;
+    for (const i of free) sizes[i] = Math.max(rules[i].min, Math.min(rules[i].max, sizes[i] + off / free.length));
+  }
+  return sizes;
+}
+
+/** Moves the line after pane `h` by `delta` percent. Neighbours give way in turn; past half its minimum a pane folds, unless `keys`. */
+export function movePanes(start: number[], rules: PaneRule[], h: number, delta: number, keys = false) {
+  const grow = delta > 0 ? h : h + 1;
+  const rule = rules[grow];
+  if (!rule || !rules[h] || !rules[h + 1] || !delta) return start;
+  const next = [...start];
+  const room = rule.max - start[grow];
+  let want = Math.min(Math.abs(delta), room);
+  if (start[grow] < rule.min) {
+    if (!keys && start[grow] + want < rule.min / 2) return start;
+    want = Math.max(want, rule.min - start[grow]);
+  }
+  let got = 0;
+  for (let j = delta > 0 ? h + 1 : h; j >= 0 && j < start.length && want - got > 0.001; j += delta > 0 ? 1 : -1) {
+    const { min, fold } = rules[j];
+    if (start[j] < min) continue;
+    let to = start[j] - (want - got);
+    if (to < min) to = !keys && fold !== undefined && to < min / 2 && got + start[j] - fold <= room ? fold : min;
+    got += start[j] - to;
+    next[j] = to;
+  }
+  if (start[grow] + got < rule.min - 0.001) return start;
+  next[grow] = start[grow] + got;
+  return next;
+}
+
+type Pane = { el: HTMLElement; size?: number; rule: PaneRule };
 type Group = {
-  direction: "horizontal" | "vertical";
-  sizes: Record<string, number>;
-  configs: Map<string, Config>;
-  register: () => () => void;
-  /** The panes' sizes in order, right now */
-  read: () => number[];
-  /** Changes the sizes around a handle – change gets them in order, the panes' limits and the index of the pane before it */
-  resize: (handle: HTMLElement, change: (sizes: number[], cfg: Config[], at: number) => number[] | null, animate?: boolean) => void;
-  dragging: (on: boolean) => void;
-  step: number;
+  across: boolean; step: number; ids: string[]; sizes: Record<string, number>; glide: boolean;
+  join: (id: string, pane: Pane) => () => void;
+  rules: () => PaneRule[]; list: () => number[]; apply: (next: number[], glide: boolean, done: boolean) => void; fold: (h: number) => void;
 };
+const GroupContext = React.createContext<Group | null>(null);
 
-const Ctx = createContext<Group | null>(null);
-const EPS = 0.01;
-const PANEL = "data-rsz-panel";
+export function ResizablePanelGroup({ direction = "horizontal", onLayout, keyboardStep = 5, className, children, ...props }: ResizablePanelGroupProps) {
+  const panes = React.useRef(new Map<string, Pane>());
+  const before = React.useRef(new Map<string, number>());
+  const [count, changed] = React.useReducer((n: number) => n + 1, 0);
+  const [layout, setLayout] = React.useState<{ ids: string[]; sizes: Record<string, number>; glide: boolean }>({ ids: [], sizes: {}, glide: false });
+  const now = React.useRef(layout);
+  const show = (next: typeof layout) => { now.current = next; setLayout(next); };
 
-/* ---------- Group ---------- */
+  // Panes come and go: put them in the order of the page and share out the room
+  React.useLayoutEffect(() => {
+    const order = [...panes.current].sort(([, a], [, b]) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    const sizes = fitPanes(order.map(([id, p]) => now.current.sizes[id] ?? p.size), order.map(([, p]) => p.rule));
+    show({ ids: order.map(([id]) => id), sizes: Object.fromEntries(order.map(([id], i) => [id, sizes[i]])), glide: false });
+  }, [count]);
 
-export function ResizablePanelGroup({ direction = "horizontal", onLayout, keyboardStep = 5, className, style, children, ref, ...rest }: ResizablePanelGroupProps) {
-  const el = useRef<HTMLDivElement | null>(null);
-  const configs = useRef(new Map<string, Config>()).current;
-  const [sizes, setSizes] = useState<Record<string, number>>({});
-  const sizesRef = useRef(sizes);
-  sizesRef.current = sizes;
-  const [panes, setPanes] = useState(0);
-  const layout = useRef(onLayout);
-  layout.current = onLayout;
-  const snap = useRef(0);
-
-  /** The panes in the order they are on screen – only the group's own, not those of a group inside */
-  const order = useCallback(() => (el.current ? [...el.current.children].filter((c) => c.hasAttribute(PANEL)).map((c) => c.getAttribute(PANEL)!) : []), []);
-
-  // Every pane gets a size before paint: its defaultSize, or a share of what is left; then all of them add up to 100
-  useLayoutEffect(() => {
-    const ids = order();
-    const cur = sizesRef.current;
-    if (!ids.length) return;
-    // Limits of panes that are gone
-    for (const id of [...configs.keys()]) if (!ids.includes(id)) configs.delete(id);
-    const known = ids.filter((id) => cur[id] != null || configs.get(id)?.initial != null);
-    const given = known.reduce((s, id) => s + (cur[id] ?? configs.get(id)!.initial!), 0);
-    const share = ids.length > known.length ? Math.max(0, 100 - given) / (ids.length - known.length) : 0;
-    let next = ids.map((id) => cur[id] ?? configs.get(id)?.initial ?? share);
-    const total = next.reduce((a, b) => a + b, 0) || 1;
-    next = next.map((s) => (s * 100) / total);
-    const same = ids.length === Object.keys(cur).length && ids.every((id, i) => Math.abs((cur[id] ?? -1) - next[i]) < EPS);
-    if (!same) setSizes(Object.fromEntries(ids.map((id, i) => [id, next[i]])));
-  }, [panes, order, configs]);
-
-  // A pane coming or going: the sizes are worked out again (one that's gone hands its share to the others)
-  const register = useCallback(() => {
-    setPanes((n) => n + 1);
-    return () => setPanes((n) => n + 1);
+  const join = React.useCallback((id: string, pane: Pane) => {
+    const fresh = !panes.current.has(id);
+    panes.current.set(id, pane);
+    if (fresh) changed();
+    return () => { panes.current.delete(id); changed(); };
   }, []);
-
-  const group = useMemo<Group>(
-    () => ({
-      direction,
-      sizes,
-      configs,
-      step: keyboardStep,
-      register,
-      read: () => order().map((id) => sizesRef.current[id] ?? 0),
-      dragging: (on) => el.current?.toggleAttribute("data-resizing", on),
-      resize: (handle, change, animate) => {
-        const ids = order();
-        const before = prevPanel(handle);
-        const at = before ? ids.indexOf(before) : -1;
-        if (at < 0 || at >= ids.length - 1) return;
-        const cur = ids.map((id) => sizesRef.current[id] ?? 0);
-        const next = change(cur, ids.map((id) => configs.get(id) ?? { min: 0, max: 100, collapsible: false, collapsed: 0 }), at);
-        if (!next || next.every((s, i) => Math.abs(s - cur[i]) < EPS)) return;
-        // Keys, Enter and double-click glide; a drag follows the pointer exactly
-        const g = el.current;
-        if (g && animate) {
-          g.setAttribute("data-snap", "");
-          window.clearTimeout(snap.current);
-          snap.current = window.setTimeout(() => g.removeAttribute("data-snap"), 240);
-        }
-        const out = Object.fromEntries(ids.map((id, i) => [id, next[i]]));
-        sizesRef.current = out;
-        setSizes(out);
-        layout.current?.(next.map((s) => Math.round(s * 100) / 100));
-      },
-    }),
-    [direction, sizes, configs, keyboardStep, register, order],
-  );
-
-  const setRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      el.current = node;
-      assign(ref, node);
-    },
-    [ref],
-  );
+  const rules = () => now.current.ids.map((id) => panes.current.get(id)?.rule ?? { min: 0, max: 100 });
+  const list = () => now.current.ids.map((id) => now.current.sizes[id]);
+  const apply = (next: number[], glide: boolean, done: boolean) => {
+    const { ids } = now.current;
+    show({ ids, sizes: Object.fromEntries(ids.map((id, i) => [id, next[i]])), glide });
+    if (done) onLayout?.(next.map((n) => +n.toFixed(2)));
+  };
+  const fold = (h: number) => {
+    const [all, sizes] = [rules(), list()];
+    const j = [h, h + 1].find((i) => all[i]?.fold !== undefined);
+    if (j === undefined) return;
+    const id = now.current.ids[j];
+    const other = j === h ? h + 1 : h;
+    const folded = sizes[j] < all[j].min || sizes[j] === all[j].fold;
+    if (!folded) before.current.set(id, sizes[j]);
+    const to = folded ? before.current.get(id) ?? Math.max(all[j].min, panes.current.get(id)?.size ?? 0, 10) : all[j].fold!;
+    // The neighbour takes or gives the difference; what it can't, the others do
+    const wanted = sizes.map((s, i) => (i === j ? to : i === other ? s + sizes[j] - to : s));
+    apply(fitPanes(wanted, all.map((r, i) => (i === j ? { min: to, max: to } : sizes[i] < r.min ? { min: sizes[i], max: sizes[i] } : r))), true, true);
+  };
 
   return (
-    <Ctx.Provider value={group}>
-      {/* React 19 hoists this into <head> once, no matter how many groups render */}
-      <style href="ui-resizable" precedence="default">
-        {css}
-      </style>
-      <div ref={setRef} className={["ui-rsz", className].filter(Boolean).join(" ")} data-direction={direction} style={style} {...rest}>
+    <GroupContext value={{ across: direction === "horizontal", step: keyboardStep, ...layout, join, rules, list, apply, fold }}>
+      <div {...props} className={cx("ami ami-panes", className)} data-direction={direction}>
+        <Base />
+        <style href="ami-panes-1" precedence="ami">{css}</style>
         {children}
       </div>
-    </Ctx.Provider>
+    </GroupContext>
   );
 }
 
-/* ---------- Panel ---------- */
-
-export function ResizablePanel({ defaultSize, minSize = 0, maxSize = 100, collapsible = false, collapsedSize = 0, id, className, style, children, ...rest }: ResizablePanelProps) {
-  const group = useContext(Ctx);
-  const auto = useId();
-  const key = id ?? auto;
-  const min = clamp(minSize, 0, 100);
-  // Written during render, so the group reads this render's limits on the next drag
-  group?.configs.set(key, { min, max: clamp(maxSize, min, 100), collapsible, collapsed: clamp(collapsedSize, 0, min), initial: defaultSize });
-
-  useLayoutEffect(() => {
-    if (!group) return;
-    return group.register();
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const size = group?.sizes[key] ?? defaultSize;
-  const cfg = group?.configs.get(key);
-  const folded = !!cfg?.collapsible && size != null && size <= cfg.collapsed + EPS;
-  // Folded all the way: out of the Tab order and away from screen readers too
-  const hidden = folded && size! <= EPS;
-
+export function ResizablePanel({ defaultSize, minSize = 0, maxSize = 100, collapsible = false, collapsedSize = 0, className, style, children, ref, id, ...props }: ResizablePanelProps) {
+  const own = React.useId();
+  const group = React.useContext(GroupContext);
+  const el = React.useRef<HTMLElement>(null);
+  const both = useBothRefs(el, ref as React.Ref<HTMLElement>);
+  const join = group?.join;
+  const key = id ?? own;
+  const min = Math.max(0, Math.min(100, minSize));
+  const max = Math.max(min, Math.min(100, maxSize));
+  const pane = React.useRef<Pane | null>(null);
+  React.useLayoutEffect(() => {
+    if (!join || !el.current) return;
+    pane.current = { el: el.current, size: defaultSize, rule: { min, max, fold: collapsible ? Math.min(collapsedSize, min) : undefined } };
+    return join(key, pane.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- its rules follow below
+  }, [join, key]);
+  React.useLayoutEffect(() => {
+    if (pane.current) pane.current.rule = { min, max, fold: collapsible ? Math.min(collapsedSize, min) : undefined };
+  }, [min, max, collapsible, collapsedSize]);
+  const size = group?.sizes[key];
+  const gone = collapsible && size === 0;
   return (
-    <div
-      id={key}
-      className={["ui-rsz__panel", className].filter(Boolean).join(" ")}
-      {...{ [PANEL]: key }}
-      data-collapsed={folded ? "" : undefined}
-      inert={hidden || undefined}
-      style={{ flex: `${size ?? 1} 1 0px`, ...style } as CSSProperties}
-      {...rest}
-    >
+    <div {...props} ref={both} id={key} className={cx("ami-panes__pane", className)} style={{ ...style, flexGrow: size ?? defaultSize ?? 1 }} data-glide={group?.glide || undefined} data-gone={gone || undefined} inert={gone}>
       {children}
     </div>
   );
 }
 
-/* ---------- Handle ---------- */
+export function ResizableHandle({ withHandle = false, className, "aria-label": label = "Resize", onKeyDown, onDoubleClick, onPointerDown, ref, ...props }: ResizableHandleProps) {
+  const group = React.useContext(GroupContext);
+  const el = React.useRef<HTMLElement>(null);
+  const both = useBothRefs(el, ref as React.Ref<HTMLElement>);
+  const drag = React.useRef<{ at: number; start: number[]; room: number; way: number } | null>(null);
+  const [h, setH] = React.useState(-1);
+  const ids = group?.ids.join("\n") ?? "";
+  // The pane before this line is the last one that comes earlier in the page
+  React.useLayoutEffect(() => {
+    const line = el.current;
+    if (line) setH(ids.split("\n").filter((id) => { const p = document.getElementById(id); return p && p.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING; }).length - 1);
+  }, [ids]);
 
-export function ResizableHandle({ withHandle = false, className, "aria-label": ariaLabel, ...rest }: ResizableHandleProps) {
-  const group = useContext(Ctx);
-  const self = useRef<HTMLDivElement | null>(null);
-  const start = useRef<{ pos: number; px: number; sizes: number[]; sign: number } | null>(null);
-  // Sizes to come back to after Enter folded a pane, by pane id
-  const restore = useRef<Record<string, number>>({});
-  const [near, setNear] = useState<{ before?: string; after?: string }>({});
-  const [active, setActive] = useState(false);
-  const horizontal = (group?.direction ?? "horizontal") === "horizontal";
+  const across = group?.across ?? true;
+  const ready = !!group && h >= 0 && h < group.ids.length - 1;
+  const sizes = ready ? group.ids.map((id) => group.sizes[id]) : [];
+  const rtl = () => across && !!el.current && getComputedStyle(el.current).direction === "rtl";
+  const span = ready ? { now: sizes[h], min: movePanes(sizes, group.rules(), h, -100, true)[h], max: movePanes(sizes, group.rules(), h, 100, true)[h] } : { now: 50, min: 0, max: 100 };
 
-  // Which panes it sits between – read from the page, so conditional panes are fine
-  useLayoutEffect(() => {
-    const el = self.current;
-    if (!el) return;
-    const before = prevPanel(el) ?? undefined;
-    const after = nextPanel(el) ?? undefined;
-    if (before !== near.before || after !== near.after) setNear({ before, after });
-  });
-
-  if (!group) return null;
-  const cfg = near.before ? group.configs.get(near.before) : undefined;
-  const now = near.before ? group.sizes[near.before] : undefined;
-
-  const rtl = () => horizontal && !!self.current && getComputedStyle(self.current).direction === "rtl";
-
-  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const el = self.current;
-    const g = el?.parentElement;
-    if (e.button !== 0 || !el || !g) return;
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    onPointerDown?.(e);
+    const box = el.current?.parentElement;
+    if (!ready || !box || e.button !== 0 || e.defaultPrevented) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { at: across ? e.clientX : e.clientY, start: group.list(), room: (across ? box.clientWidth : box.clientHeight) || 1, way: rtl() ? -1 : 1 };
+    e.currentTarget.setAttribute("data-held", "");
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (d && group) group.apply(movePanes(d.start, group.rules(), h, (((across ? e.clientX : e.clientY) - d.at) / d.room) * 100 * d.way), false, false);
+  };
+  const drop = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    drag.current = null;
+    e.currentTarget.removeAttribute("data-held");
+    if (d && group && group.list().some((s, i) => s !== d.start[i])) group.apply(group.list(), false, true);
+  };
+  const key = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(e);
+    if (!ready || e.defaultPrevented || e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+    const step = group.step * (e.shiftKey ? 2 : 1) * (rtl() ? -1 : 1);
+    const by = (across ? { ArrowLeft: -step, ArrowRight: step } : { ArrowUp: -step, ArrowDown: step } as Record<string, number>)[e.key as "ArrowLeft"] ?? { Home: -100, End: 100 }[e.key];
+    if (by === undefined && e.key !== "Enter") return;
     e.preventDefault();
-    el.focus({ preventScroll: true });
-    // The panes' own pixels (without the handles), corrected for a zoomed or scaled card
-    const rect = g.getBoundingClientRect();
-    const scale = horizontal ? rect.width / (g.offsetWidth || 1) : rect.height / (g.offsetHeight || 1);
-    const px = [...g.children].filter((c) => c.hasAttribute(PANEL)).reduce((s, c) => s + (horizontal ? (c as HTMLElement).offsetWidth : (c as HTMLElement).offsetHeight), 0) * (scale || 1);
-    start.current = { pos: horizontal ? e.clientX : e.clientY, px: Math.max(1, px), sizes: group.read(), sign: rtl() ? -1 : 1 };
-    el.setPointerCapture(e.pointerId);
-    setActive(true);
-    group.dragging(true);
-  };
-  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const s = start.current;
-    if (!s || !self.current || !s.sizes.length) return;
-    const delta = (((horizontal ? e.clientX : e.clientY) - s.pos) / s.px) * 100 * s.sign;
-    group.resize(self.current, (_, cfg, at) => shift(s.sizes, cfg, at, delta));
-  };
-  const up = () => {
-    if (!start.current) return;
-    start.current = null;
-    setActive(false);
-    group.dragging(false);
-  };
-
-  /** Folds the collapsible pane next to it, or brings it back to where it was */
-  const toggle = () => {
-    const el = self.current;
-    if (!el) return;
-    group.resize(
-      el,
-      (sizes, cfg, at) => {
-        // The pane before the handle first, else the one after it
-        const side = cfg[at].collapsible ? at : cfg[at + 1].collapsible ? at + 1 : -1;
-        if (side < 0) return null;
-        const c = cfg[side];
-        const id = side === at ? near.before : near.after;
-        const sign = side === at ? 1 : -1;
-        if (sizes[side] <= c.collapsed + EPS) {
-          const back = clamp(restore.current[id ?? ""] ?? c.initial ?? c.min, c.min, c.max);
-          return shift(sizes, cfg, at, (back - sizes[side]) * sign, true);
-        }
-        if (id) restore.current[id] = sizes[side];
-        return shift(sizes, cfg, at, (c.collapsed - sizes[side]) * sign);
-      },
-      true,
-    );
-  };
-
-  const key = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const el = self.current;
-    if (!el) return;
-    const step = group.step * (e.shiftKey ? 2 : 1);
-    const back = horizontal ? (rtl() ? "ArrowRight" : "ArrowLeft") : "ArrowUp";
-    const fwd = horizontal ? (rtl() ? "ArrowLeft" : "ArrowRight") : "ArrowDown";
-    if (e.key === back || e.key === fwd) {
-      e.preventDefault();
-      group.resize(el, (sizes, cfg, at) => shift(sizes, cfg, at, e.key === fwd ? step : -step, true), true);
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      group.resize(el, (sizes, cfg, at) => shift(sizes, cfg, at, (e.key === "Home" ? cfg[at].min : cfg[at].max) - sizes[at], true), true);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      toggle();
-    }
-  };
-
-  // Back to where it started: the pane before it at its defaultSize
-  const reset = () => {
-    const el = self.current;
-    if (!el) return;
-    group.resize(el, (sizes, cfg, at) => (cfg[at].initial == null ? null : shift(sizes, cfg, at, cfg[at].initial - sizes[at], true)), true);
+    if (by === undefined) { if (!e.repeat) group.fold(h); return; }
+    const now = group.list();
+    const next = movePanes(now, group.rules(), h, by, true);
+    if (next !== now) group.apply(next, true, true);
   };
 
   return (
     <div
-      ref={self}
-      className={["ui-rsz__handle", className].filter(Boolean).join(" ")}
-      role="separator"
-      tabIndex={0}
-      // Panes side by side are split by an upright line
-      aria-orientation={horizontal ? "vertical" : "horizontal"}
-      aria-label={ariaLabel ?? "Resize"}
-      aria-controls={near.before}
-      aria-valuenow={now != null ? Math.round(now) : undefined}
-      aria-valuemin={cfg ? Math.round(cfg.collapsible ? cfg.collapsed : cfg.min) : 0}
-      aria-valuemax={cfg ? Math.round(cfg.max) : 100}
-      data-dragging={active || undefined}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
-      onLostPointerCapture={up}
-      onDoubleClick={reset}
-      onKeyDown={key}
-      {...rest}
+      {...props} ref={both} role="separator" tabIndex={0} aria-label={label} aria-orientation={across ? "vertical" : "horizontal"} aria-controls={ready ? group.ids[h] : undefined}
+      aria-valuenow={Math.round(span.now)} aria-valuemin={Math.round(Math.min(span.min, span.now))} aria-valuemax={Math.round(Math.max(span.max, span.now))} className={cx("ami-panes__line", className)}
+      onPointerDown={down} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onKeyDown={key} onDoubleClick={(e) => { onDoubleClick?.(e); if (ready) group.fold(h); }}
     >
-      {withHandle && <span className="ui-rsz__grip" aria-hidden="true" />}
+      {withHandle && <i aria-hidden="true" />}
     </div>
   );
 }
 
-/* ---------- Helpers ---------- */
-
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
-/** The pane right before / after a handle, by its id */
-function prevPanel(el: Element) {
-  let n = el.previousElementSibling;
-  while (n && !n.hasAttribute(PANEL)) n = n.previousElementSibling;
-  return n?.getAttribute(PANEL) ?? null;
-}
-function nextPanel(el: Element) {
-  let n = el.nextElementSibling;
-  while (n && !n.hasAttribute(PANEL)) n = n.nextElementSibling;
-  return n?.getAttribute(PANEL) ?? null;
-}
-
-/**
- * Moves the handle after pane `at` by `delta` % (positive: toward the end). The pane on the side it moves away from
- * grows up to its max; the panes on the other side give way in turn, each down to its min – the one next to the
- * handle snaps shut when it is collapsible and pushed past half its min. A folded pane opens straight to its min once
- * it is pulled past half of it (by the keyboard at once).
- */
-function shift(start: number[], cfg: Config[], at: number, delta: number, keyboard = false): number[] {
-  const next = start.slice();
-  if (Math.abs(delta) < EPS) return next;
-  const grow = delta > 0 ? at : at + 1;
-  const order: number[] = [];
-  if (delta > 0) for (let i = at + 1; i < start.length; i++) order.push(i);
-  else for (let i = at; i >= 0; i--) order.push(i);
-  const g = cfg[grow];
-  let want = Math.abs(delta);
-  const opening = g.collapsible && start[grow] <= g.collapsed + EPS && g.min > g.collapsed;
-  if (opening) {
-    if (!keyboard && want < (g.min - g.collapsed) / 2) return next;
-    want = Math.max(want, g.min - g.collapsed);
-  }
-  want = Math.min(want, g.max - start[grow]);
-  if (want <= EPS) return next;
-  let taken = 0;
-  for (const i of order) {
-    const c = cfg[i];
-    const need = want - taken;
-    if (need <= EPS) break;
-    const room = Math.max(0, start[i] - c.min);
-    const open = !(c.collapsible && start[i] <= c.collapsed + EPS);
-    // Next to the handle and pushed well past its min: it folds and hands over all of its room at once
-    if (i === order[0] && c.collapsible && open && need > room + (c.min - c.collapsed) / 2 && start[grow] + (start[i] - c.collapsed) <= g.max + EPS) {
-      taken += start[i] - c.collapsed;
-      next[i] = c.collapsed;
-      break;
-    }
-    if (!open) continue;
-    const take = Math.min(room, need);
-    next[i] = start[i] - take;
-    taken += take;
-  }
-  // A folded pane opens to at least its min, or not at all
-  if (opening && taken < g.min - g.collapsed - EPS) return start.slice();
-  next[grow] = start[grow] + taken;
-  return next;
-}
-
-/** Hands an element to a ref of yours, a function or an object */
-function assign<T>(ref: Ref<T> | undefined, el: T | null) {
-  if (typeof ref === "function") ref(el);
-  else if (ref) (ref as { current: T | null }).current = el;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-rsz (see Theming in the docs) */
-.ui-rsz {
-  --ui-rsz-line: var(--aui-border, #ececec);
-  --ui-rsz-line-active: #c4c4c8;
-  --ui-rsz-grip: var(--aui-surface, #ffffff);
-  --ui-rsz-grip-edge: #e1e1e4;
-  --ui-rsz-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-rsz-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* Fills what it is put in; the panes share it by their sizes */
-  display: flex;
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.ui-rsz[data-direction="vertical"] { flex-direction: column; }
-.ui-rsz *, .ui-rsz *::before, .ui-rsz *::after { box-sizing: border-box; }
-.ui-rsz[data-resizing] { user-select: none; -webkit-user-select: none; }
-.ui-rsz[data-direction="horizontal"][data-resizing] { cursor: col-resize; }
-.ui-rsz[data-direction="vertical"][data-resizing] { cursor: row-resize; }
-/* While dragging, iframes and text under the pointer don't catch it */
-.ui-rsz[data-resizing] > .ui-rsz__panel { pointer-events: none; }
-
-/* A pane: its share of the room, never pushed wider by its content; it scrolls when the content doesn't fit */
-.ui-rsz__panel { position: relative; min-width: 0; min-height: 0; overflow: auto; }
-.ui-rsz[data-snap] > .ui-rsz__panel { transition: flex-grow 220ms var(--ui-rsz-ease); }
-
-/* The handle: a 1px line in the layout, a 12px grab strip over it */
-.ui-rsz__handle {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  outline: none;
-  touch-action: none;
-  user-select: none;
-  border: 0 solid var(--ui-rsz-line);
-  transition: border-color 150ms ease;
-}
-.ui-rsz[data-direction="horizontal"] > .ui-rsz__handle { width: 0; border-inline-start-width: 1px; cursor: col-resize; }
-.ui-rsz[data-direction="vertical"] > .ui-rsz__handle { height: 0; border-top-width: 1px; cursor: row-resize; }
-.ui-rsz__handle::after { content: ""; position: absolute; border-radius: 4px; }
-.ui-rsz[data-direction="horizontal"] > .ui-rsz__handle::after { top: 0; bottom: 0; left: -6px; right: -6px; }
-.ui-rsz[data-direction="vertical"] > .ui-rsz__handle::after { left: 0; right: 0; top: -6px; bottom: -6px; }
-/* The line firms up under the pointer (after a short rest, so passing over it stays calm) and while dragging */
-.ui-rsz__handle:hover { border-color: var(--ui-rsz-line-active); transition-delay: 120ms; }
-.ui-rsz__handle[data-dragging], .ui-rsz__handle:focus-visible { border-color: var(--ui-rsz-line-active); transition-delay: 0ms; }
-/* Keyboard focus: the ring around the grab strip, inside it, so the panes' edges never cut it */
-.ui-rsz__handle:focus-visible::after { outline: 2px solid var(--ui-rsz-focus); outline-offset: -2px; }
-
-/* The grip: a small white pill on the line, a 1px edge */
-.ui-rsz__grip {
-  position: absolute;
-  z-index: 1;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  border-radius: 999px;
-  background: var(--ui-rsz-grip);
-  box-shadow: 0 0 0 1px var(--ui-rsz-grip-edge), 0 1px 2px rgba(0, 0, 0, 0.06);
-  pointer-events: none;
-}
-.ui-rsz[data-direction="horizontal"] .ui-rsz__grip { width: 8px; height: 28px; }
-.ui-rsz[data-direction="vertical"] .ui-rsz__grip { width: 28px; height: 8px; }
-
-/* Touch screens: a wider strip for the finger and a bigger grip */
+const css = `
+.ami-panes { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.ami-panes[data-direction="vertical"] { flex-direction: column; }
+.ami-panes__pane { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
+.ami-panes__pane[data-glide] { transition: flex-grow 240ms var(--ease); }
+.ami-panes__pane[data-gone] { visibility: hidden; overflow: hidden; }
+.ami-panes__pane[data-gone][data-glide] { transition: flex-grow 240ms var(--ease), visibility 0s 240ms; }
+.ami-panes__line { position: relative; z-index: 1; flex: 0 0 1px; background: var(--line); touch-action: none; user-select: none; transition: background-color 160ms; }
+.ami-panes__line::before { content: ""; position: absolute; inset: 0 -6px; cursor: col-resize; }
+[data-direction="vertical"] > .ami-panes__line::before { inset: -6px 0; cursor: row-resize; }
+.ami-panes__line::after { content: ""; position: absolute; inset: 0 -1px; background: var(--strong); opacity: 0; pointer-events: none; transition: opacity 160ms; }
+[data-direction="vertical"] > .ami-panes__line::after { inset: -1px 0; }
+.ami-panes__line:hover::after { opacity: 1; transition-delay: 140ms; }
+.ami-panes__line[data-held]::after { background: var(--ink); opacity: 1; transition-delay: 0ms; }
+.ami-panes .ami-panes__line:focus-visible { outline: none; }
+.ami-panes__line:focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.ami-panes__line > i { position: absolute; z-index: 1; top: 50%; left: 50%; width: 7px; height: 24px; border: 1px solid var(--strong); border-radius: 4px; background: var(--surface); transform: translate(-50%, -50%); pointer-events: none; transition: border-color 160ms; }
+[data-direction="vertical"] > .ami-panes__line > i { width: 24px; height: 7px; }
+.ami-panes__line:is(:hover, [data-held]) > i { border-color: var(--muted); }
 @media (pointer: coarse) {
-  .ui-rsz[data-direction="horizontal"] > .ui-rsz__handle::after { left: -12px; right: -12px; }
-  .ui-rsz[data-direction="vertical"] > .ui-rsz__handle::after { top: -12px; bottom: -12px; }
-  .ui-rsz[data-direction="horizontal"] .ui-rsz__grip { width: 10px; height: 36px; }
-  .ui-rsz[data-direction="vertical"] .ui-rsz__grip { width: 36px; height: 10px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-rsz[data-snap] > .ui-rsz__panel { transition: none; }
-  .ui-rsz__handle { transition: none; }
-}
-
-/* Windows high contrast: the line keeps a system color */
-@media (forced-colors: active) {
-  .ui-rsz__handle { border-color: CanvasText; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-rsz {
-  --ui-rsz-line: var(--aui-border, #26262a);
-  --ui-rsz-line-active: #4a4a50;
-  --ui-rsz-grip: var(--aui-surface, #1c1c1e);
-  --ui-rsz-grip-edge: #34343a;
-  --ui-rsz-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
+  .ami-panes__line::before { inset: 0 -12px; }
+  [data-direction="vertical"] > .ami-panes__line::before { inset: -12px 0; }
+  .ami-panes__line > i { width: 9px; height: 32px; }
+  [data-direction="vertical"] > .ami-panes__line > i { width: 32px; height: 9px; }
 }
 `;
