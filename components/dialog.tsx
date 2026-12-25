@@ -1,816 +1,484 @@
 "use client";
 
-import {
-  cloneElement,
-  isValidElement,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentPropsWithoutRef,
-  type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import * as React from "react";
 
 /*
- * Dialog – a single self-contained file.
- * A modal window on a dimmed backdrop: a white card with a title, a quiet line, any content and a close ×, its actions
- * on the gray tray below.
- * It is a native <dialog> opened with showModal(), so it sits in the top layer, the page behind it is inert and the
- * browser keeps the focus inside. Escape and a press on the backdrop close it, the focus goes to the first control
- * (or one you pick) and back to what opened it, and the page under it stops scrolling. Long content scrolls inside
- * while the title and the actions stay put. On phones it becomes a sheet from the bottom.
- * AlertDialog, exported from the same file, asks to confirm one thing: no backdrop close, the focus on the safe
- * action, a red confirm button for things that can't be undone.
- * The styles are injected below, so no extra files are needed.
+ * Dialog: a modal window whose content scrolls between a fixed title and footer, a sheet on
+ * phones, and AlertDialog to confirm something first. Self-contained; MIT, amami-ui.
  */
 
-type TriggerProps = {
-  onClick?: (e: ReactMouseEvent<HTMLElement>) => void;
-  "aria-haspopup"?: "dialog";
-  "aria-expanded"?: boolean;
-};
-
-type Shared = Omit<ComponentPropsWithoutRef<"dialog">, "title" | "open" | "children" | "onCancel" | "onClose"> & {
-  /** Shows it – pass it with onOpenChange to control it, or leave it out and use trigger */
+export type DialogProps = Omit<React.ComponentProps<"dialog">, "title" | "open" | "onClose" | "onCancel"> & {
   open?: boolean;
-  /** Open from the start when it isn't controlled */
   defaultOpen?: boolean;
-  /** Called with false on Escape, a backdrop press, the × or an action – and with true from the trigger */
   onOpenChange?: (open: boolean) => void;
-  /** A button that opens it – it gets the click, aria-haspopup and aria-expanded, and the focus back on close */
-  trigger?: ReactElement<TriggerProps>;
-  /** The heading – it also names the dialog */
-  title: ReactNode;
-  /** A quiet line under the title – read out with it */
-  description?: ReactNode;
-  /** sm: 400px · md: 480px · lg: 720px – never wider than the window */
+  /** A button that opens it; it keeps its own onClick and gets the focus back */
+  trigger?: React.ReactElement;
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  /** The actions; they stay in view while the content scrolls */
+  footer?: React.ReactNode;
+  /** 400, 480 or 720px, never wider than the window */
   size?: "sm" | "md" | "lg";
-  /** Any width instead of a size, e.g. 560 or "40rem" */
   width?: number | string;
-  /** The control that gets the focus on open – by default the first one in the content, then in the footer */
-  initialFocus?: RefObject<HTMLElement | null>;
-  /** Stays inside its nearest positioned parent (an app frame, a preview) instead of covering the window */
+  /** Off, the card gives a small nudge instead */
+  closeOnBackdrop?: boolean;
+  closeButton?: boolean;
+  closeLabel?: string;
+  /** By default an element with data-autofocus, else the first control in the content, then in the footer */
+  initialFocus?: React.RefObject<HTMLElement | null>;
+  /** Stays inside its nearest positioned parent instead of covering the window */
   contained?: boolean;
 };
 
-export type DialogProps = Shared & {
-  /** The content – it scrolls when it is taller than the window */
-  children?: ReactNode;
-  /** The actions, aligned to the end – they stay in view while the content scrolls */
-  footer?: ReactNode;
-  /** A press on the backdrop closes it */
-  closeOnBackdrop?: boolean;
-  /** Shows the close × in the corner */
-  closeButton?: boolean;
-  /** The ×'s accessible name and tooltip */
-  closeLabel?: string;
+export type AlertDialogProps = Omit<DialogProps, "footer" | "closeOnBackdrop" | "closeButton" | "closeLabel"> & {
+  confirmLabel?: string;
+  cancelLabel?: string;
+  /** A red confirm button; turn it off for something harmless */
+  danger?: boolean;
+  /** Return a promise and it stays open and busy until that is done; if it rejects, it says so and stays */
+  onConfirm: () => unknown;
 };
+
+/* amami:shared core panel icon act firm */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+/** One action at a time. A handler that throws or rejects changes nothing, and `failed` keeps its key. */
+function useAct() {
+  const lock = React.useRef(false);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState<string | null>(null);
+  const run = async (key: string, work: () => unknown, done?: () => void) => {
+    if (lock.current) return;
+    lock.current = true;
+    setFailed(null);
+    try {
+      const result = work();
+      if (result instanceof Promise) {
+        setBusy(key);
+        await result;
+      }
+      done?.();
+    } catch {
+      setFailed(key);
+    } finally {
+      lock.current = false;
+      setBusy(null);
+    }
+  };
+  return { busy, failed, run };
+}
+
+/** For buttons that decide: the second click of a double click and a held Enter don't count. */
+const firm = (act: () => void) => ({
+  onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
+});
+/* amami:end */
+
+/* overlays:shared stay layer refs child */
+/** True while open and for `ms` after, so an overlay can leave with motion. */
+function useStay(open: boolean, ms = 130) {
+  const [held, setHeld] = React.useState(open);
+  React.useLayoutEffect(() => {
+    if (open) return setHeld(true);
+    if (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return setHeld(false);
+    const timer = setTimeout(() => setHeld(false), ms);
+    return () => clearTimeout(timer);
+  }, [open, ms]);
+  return open || held;
+}
+
+/**
+ * Closing for anything that opens on top. Every open layer carries a rising number in the page, so
+ * Escape reaches the newest one only, across components. Focus inside goes back to where it came from.
+ */
+function useLayer({ open, panel, trigger, back = trigger, onClose, modal = false }: {
+  open: boolean; panel: React.RefObject<HTMLElement | null>; trigger: () => HTMLElement | null | undefined;
+  /** Gets the focus back, when that isn't the trigger */ back?: () => HTMLElement | null | undefined;
+  onClose: (why: "escape" | "press" | "focus") => void; /** Only Escape closes it */ modal?: boolean;
+}) {
+  const now = React.useRef({ trigger, back, onClose });
+  React.useLayoutEffect(() => { now.current = { trigger, back, onClose }; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const layers = () => [...document.querySelectorAll<HTMLElement>("[data-ami-layer]")];
+    const level = 1 + Math.max(0, ...layers().map((n) => Number(n.dataset.amiLayer)));
+    el.dataset.amiLayer = `${level}`;
+    const above = () => layers().filter((n) => n !== el && !n.contains(el) && (el.contains(n) || Number(n.dataset.amiLayer) > level));
+    const ours = (t: EventTarget | null) => t instanceof Node && [el, now.current.trigger(), ...above()].some((n) => n?.contains(t));
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || above().length) return;
+      e.preventDefault();
+      now.current.onClose("escape");
+    };
+    const press = (e: Event) => { if (!ours(e.target)) now.current.onClose("press"); };
+    const focus = (e: Event) => { if (!ours(e.target)) now.current.onClose("focus"); };
+    document.addEventListener("keydown", key);
+    if (!modal) document.addEventListener("pointerdown", press, true);
+    if (!modal) document.addEventListener("focusin", focus);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("focusin", focus);
+      delete el.dataset.amiLayer;
+      if (!el.contains(document.activeElement)) return;
+      const to = now.current.back();
+      const home = () => { if (to?.isConnected) to.focus({ preventScroll: true }); };
+      home();
+      // A press outside, or React putting the focus back, may still leave it on the bare page
+      setTimeout(() => { if (document.activeElement === document.body) home(); });
+    };
+  }, [open, panel, modal]);
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+
+type ChildProps = React.HTMLAttributes<HTMLElement> & { ref?: React.Ref<HTMLElement> };
+
+/** The child's own handler first; if it calls preventDefault, ours stays out of it. */
+const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefined, ours: (e: E) => void) => (e: E) => {
+  theirs?.(e);
+  if (!e.defaultPrevented) ours(e);
+};
+/* overlays:end */
+
+const INSIDE = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/** The page stops scrolling and keeps the scrollbar's room. Counts, so dialogs can stack. */
+function lockPage() {
+  const page = document.documentElement;
+  const count = Number(page.dataset.amiLock ?? 0);
+  if (!count) page.toggleAttribute("data-ami-gutter", window.innerWidth > page.clientWidth);
+  page.dataset.amiLock = `${count + 1}`;
+  return () => {
+    const left = Number(page.dataset.amiLock) - 1;
+    if (left > 0) page.dataset.amiLock = `${left}`;
+    else { delete page.dataset.amiLock; page.removeAttribute("data-ami-gutter"); }
+  };
+}
 
 export function Dialog({
-  open,
-  defaultOpen,
-  onOpenChange,
-  trigger,
-  title,
-  description,
-  size = "md",
-  width,
-  initialFocus,
-  contained,
-  children,
-  footer,
-  closeOnBackdrop = true,
-  closeButton = true,
-  closeLabel = "Close",
-  ...rest
+  open, defaultOpen = false, onOpenChange, trigger, title, description, footer, size = "md", width, closeOnBackdrop = true, closeButton = true, closeLabel = "Close",
+  initialFocus, contained = false, className, children, ref, onMouseDown, onClick, onKeyDown, ...props
 }: DialogProps) {
-  const [isOpen, setOpen, opener] = useOpenState(open, defaultOpen, onOpenChange);
+  const id = React.useId();
+  const layer = React.useRef<HTMLElement>(null);
+  const layerRef = useBothRefs(layer, ref as React.Ref<HTMLElement>);
+  const button = React.useRef<HTMLElement>(null);
+  const child = trigger as React.ReactElement<ChildProps> | undefined;
+  const buttonRef = useBothRefs(button, child?.props.ref);
+  const card = React.useRef<HTMLDivElement>(null);
+  const body = React.useRef<HTMLDivElement>(null);
+  const pressed = React.useRef(false);
+  const [inner, setInner] = React.useState(defaultOpen);
+  const [scrolls, setScrolls] = React.useState(false);
+  const shown = open ?? inner;
+  const mounted = useStay(shown, 180);
+  const set = (next: boolean) => { if (next === shown) return; if (open === undefined) setInner(next); onOpenChange?.(next); };
+  useLayer({ open: shown, panel: layer, trigger: () => null, onClose: () => set(false), modal: true });
+
+  React.useLayoutEffect(() => {
+    const el = layer.current as HTMLDialogElement | null;
+    if (!shown || !el) return;
+    const from = document.activeElement as HTMLElement | null;
+    if (el.open) el.close();
+    if (contained) { if (el.show) el.show(); else el.setAttribute("open", ""); }
+    else if (el.showModal) el.showModal();
+    else el.setAttribute("open", "");
+    const first = [body.current, el.querySelector("footer"), card.current].flatMap((n) => [...(n?.querySelectorAll<HTMLElement>(INSIDE) ?? [])])[0];
+    (initialFocus?.current ?? el.querySelector<HTMLElement>("[data-autofocus]") ?? first ?? card.current)?.focus({ preventScroll: true });
+    const unlock = contained ? undefined : lockPage();
+    return () => {
+      // Closed at once, so the page can take the focus; the stylesheet keeps it in view while it leaves
+      if (el.close) el.close(); else el.removeAttribute("open");
+      unlock?.();
+      const back = button.current ?? from;
+      const home = () => { if (back?.isConnected) back.focus({ preventScroll: true }); };
+      home();
+      setTimeout(() => { if (document.activeElement === document.body) home(); });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when it opens or closes
+  }, [shown, contained]);
+
+  // Hairlines where the content has more to scroll to
+  React.useLayoutEffect(() => {
+    const el = body.current;
+    if (!mounted || !el) return;
+    const look = () => {
+      el.toggleAttribute("data-above", el.scrollTop > 0);
+      el.toggleAttribute("data-below", el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+      setScrolls(el.scrollHeight > el.clientHeight + 1);
+    };
+    look();
+    el.addEventListener("scroll", look, { passive: true });
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(look);
+    watch?.observe(el);
+    if (el.firstElementChild) watch?.observe(el.firstElementChild);
+    return () => { el.removeEventListener("scroll", look); watch?.disconnect(); };
+  }, [mounted]);
+
+  const backdrop = () => {
+    if (closeOnBackdrop) return set(false);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    card.current?.animate?.([{ transform: "none" }, { transform: "scale(1.012)" }, { transform: "none" }], { duration: 220, easing: "ease-out" });
+  };
+  // Around a contained dialog the page is still there, so Tab is kept inside by hand
+  const loop = (e: React.KeyboardEvent) => {
+    if (!contained || e.key !== "Tab" || e.defaultPrevented) return;
+    const all = [...(card.current?.querySelectorAll<HTMLElement>(INSIDE) ?? [])].filter((n) => n.getClientRects().length);
+    const [to, edge] = e.shiftKey ? [all[all.length - 1], all[0]] : [all[0], all[all.length - 1]];
+    if (!to || document.activeElement === edge || document.activeElement === card.current) { e.preventDefault(); to?.focus(); }
+  };
+
   return (
     <>
-      {withTrigger(trigger, isOpen, setOpen, opener)}
-      <Layer
-        {...rest}
-        open={isOpen}
-        onDismiss={() => setOpen(false)}
-        title={title}
-        description={description}
-        size={size}
-        width={width}
-        initialFocus={initialFocus}
-        contained={contained}
-        closeOnBackdrop={closeOnBackdrop}
-        opener={opener}
-        close={closeButton ? { label: closeLabel, onClick: () => setOpen(false) } : undefined}
-        footer={footer}
-      >
-        {children}
-      </Layer>
+      <Base />
+      <PanelStyle />
+      <style href="ami-dialog-1" precedence="ami">{css}</style>
+      {child && React.cloneElement(child, {
+        ref: buttonRef, "aria-haspopup": "dialog", "aria-expanded": shown, onClick: after(child.props.onClick, () => set(true)),
+      })}
+      {mounted && (
+        <dialog
+          aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-about` : undefined} aria-modal="true" {...props}
+          ref={layerRef} className={cx("ami ami-dialog", className)} data-contained={contained || undefined} data-leaving={!shown || undefined} inert={!shown}
+          onMouseDown={(e) => { onMouseDown?.(e); pressed.current = e.target === e.currentTarget; }}
+          onClick={(e) => { onClick?.(e); if (pressed.current && e.target === e.currentTarget && !e.defaultPrevented) backdrop(); pressed.current = false; }}
+          onKeyDown={(e) => { onKeyDown?.(e); loop(e); }}
+          // The back gesture, or a form with method="dialog"
+          onCancel={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); set(false); } }}
+          onClose={(e) => { if (e.target === e.currentTarget && shown && !(e.currentTarget as HTMLDialogElement).open) set(false); }}
+        >
+          <div ref={card} tabIndex={-1} className="ami-dialog__card" style={{ maxWidth: width ?? { sm: 400, md: 480, lg: 720 }[size] }}>
+            <header>
+              <h3 id={`${id}-title`}>{title}</h3>
+              {closeButton && <button type="button" className="ami-dialog__x" aria-label={closeLabel} title={closeLabel} onClick={() => set(false)}><Icon name="x" /></button>}
+              {description && <p id={`${id}-about`}>{description}</p>}
+            </header>
+            <div ref={body} className="ami-dialog__body" tabIndex={scrolls ? 0 : undefined} role={scrolls ? "group" : undefined} aria-labelledby={scrolls ? `${id}-title` : undefined}>
+              {children !== undefined && children !== null && children !== false && <div>{children}</div>}
+            </div>
+            {footer && <footer>{footer}</footer>}
+          </div>
+        </dialog>
+      )}
     </>
   );
 }
-
-export type AlertDialogProps = Shared & {
-  /** More than the description – a list of what goes, a checkbox */
-  children?: ReactNode;
-  /** The confirm button's label – say what happens, e.g. "Delete agent" */
-  confirmLabel?: ReactNode;
-  /** The safe button's label – it gets the focus */
-  cancelLabel?: ReactNode;
-  /** Confirmed – return a promise to keep it open with a busy button until it settles (it stays open if it fails) */
-  onConfirm?: () => void | Promise<unknown>;
-  /** Cancelled – by the button, Escape or the trigger again */
-  onCancel?: () => void;
-  /** A red confirm button – for things that can't be undone */
-  danger?: boolean;
-};
 
 export function AlertDialog({
-  open,
-  defaultOpen,
-  onOpenChange,
-  trigger,
-  title,
-  description,
-  size = "sm",
-  width,
-  initialFocus,
-  contained,
-  children,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
-  onConfirm,
-  onCancel,
-  danger,
-  ...rest
+  confirmLabel = "Confirm", cancelLabel = "Cancel", danger = true, onConfirm, open, defaultOpen = false, onOpenChange, size = "sm", className, children, ...props
 }: AlertDialogProps) {
-  const [isOpen, setOpen, opener] = useOpenState(open, defaultOpen, onOpenChange);
-  const [busy, setBusy] = useState(false);
-  const safe = useRef<HTMLButtonElement>(null);
-  const cancel = () => {
-    if (busy) return;
-    onCancel?.();
-    setOpen(false);
-  };
-  const confirm = async () => {
-    if (busy) return;
-    const result = onConfirm?.();
-    if (!result || typeof (result as Promise<unknown>).then !== "function") return setOpen(false);
-    setBusy(true);
-    try {
-      await result;
-      setOpen(false);
-    } catch {
-      // Stays open, so it can be tried again
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      {withTrigger(trigger, isOpen, setOpen, opener)}
-      <Layer
-        {...rest}
-        alert
-        open={isOpen}
-        onDismiss={cancel}
-        title={title}
-        description={description}
-        size={size}
-        width={width}
-        initialFocus={initialFocus ?? safe}
-        contained={contained}
-        closeOnBackdrop={false}
-        busy={busy}
-        opener={opener}
-        footer={
-          <>
-            <button ref={safe} type="button" className="ui-dlg__btn" disabled={busy} onClick={cancel}>
-              {cancelLabel}
-            </button>
-            <button
-              type="button"
-              className="ui-dlg__btn"
-              data-tone={danger ? "danger" : "primary"}
-              data-busy={busy || undefined}
-              aria-disabled={busy || undefined}
-              onClick={confirm}
-            >
-              <span className="ui-dlg__btn-label">{confirmLabel}</span>
-              {busy && <span className="ui-dlg__spin" aria-hidden="true" />}
-            </button>
-          </>
-        }
-      >
-        {children}
-      </Layer>
-    </>
-  );
-}
-
-/* ---------- The layer both build on ---------- */
-
-type LayerProps = Omit<Shared, "defaultOpen" | "onOpenChange" | "trigger"> & {
-  open: boolean;
-  onDismiss: () => void;
-  closeOnBackdrop: boolean;
-  opener: RefObject<HTMLElement | null>;
-  alert?: boolean;
-  busy?: boolean;
-  close?: { label: string; onClick: () => void };
-  footer?: ReactNode;
-  children?: ReactNode;
-};
-
-/** How long the way out takes – the backdrop and the card fade, a sheet slides down */
-const EXIT_MS = 200;
-
-function Layer({
-  open,
-  onDismiss,
-  title,
-  description,
-  size = "md",
-  width,
-  initialFocus,
-  contained,
-  closeOnBackdrop,
-  opener,
-  alert,
-  busy,
-  close,
-  footer,
-  children,
-  className,
-  style,
-  ...rest
-}: LayerProps) {
-  const uid = useId();
-  const titleId = `${uid}-title`;
-  const descId = `${uid}-desc`;
-  const layer = useRef<HTMLDialogElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const dismiss = useRef(onDismiss);
-  dismiss.current = onDismiss;
-  const blocked = useRef(busy);
-  blocked.current = busy;
-  // Contained and open from the first render (a demo, a restored view) leaves the focus where it is
-  const firstOpen = useRef(open);
-
-  // Shown while open and through the way out; a new open during the way out picks it up again
-  const [shown, setShown] = useState(open);
-  const [leaving, setLeaving] = useState(false);
-  const [was, setWas] = useState(open);
-  if (open !== was) {
-    setWas(open);
-    if (open) {
-      setShown(true);
-      setLeaving(false);
-    } else if (shown) setLeaving(true);
-  }
-  useEffect(() => {
-    if (!leaving) return;
-    const t = window.setTimeout(() => {
-      setShown(false);
-      setLeaving(false);
-    }, reduced() ? 0 : EXIT_MS);
-    return () => window.clearTimeout(t);
-  }, [leaving]);
-
-  // Open: into the top layer (or in place when contained), the page locked, the focus inside; closed: all undone
-  useLayoutEffect(() => {
-    const el = layer.current;
-    if (!shown || !el) return;
-    const back = opener.current ?? (document.activeElement as HTMLElement | null);
-    opener.current = null;
-    const modal = !contained;
-    if (!el.open) {
-      if (modal) el.showModal();
-      else el.show();
-    }
-    if (modal) lockScroll();
-    if (modal || !firstOpen.current) {
-      const target =
-        initialFocus?.current ??
-        el.querySelector<HTMLElement>("[data-autofocus]") ??
-        firstControl(el.querySelector(".ui-dlg__body")) ??
-        firstControl(el.querySelector(".ui-dlg__foot")) ??
-        firstControl(el) ??
-        panel.current;
-      target?.focus({ preventScroll: true });
-    }
-    firstOpen.current = false;
-
-    // Escape inside an open list (a combobox, select or menu in the dialog) closes only that list: the key goes on to
-    // the control, and the browser's close request it sets off is ignored – the next Escape closes the dialog
-    let listEscape = false;
-    let listTimer = 0;
-    const inOpenList = (t: EventTarget | null) => {
-      const hit = t instanceof Element ? t.closest('[aria-expanded="true"], :popover-open') : null;
-      return !!hit && hit !== el && el.contains(hit);
-    };
-    // Escape: the native cancel when modal, a key listener when contained
-    const cancel = (e: Event) => {
-      e.preventDefault();
-      if (listEscape) {
-        listEscape = false;
-        return;
-      }
-      if (!blocked.current) dismiss.current();
-    };
-    // Closed by the browser itself (a second Escape) – tell the owner; while busy it opens again
-    const closed = () => {
-      // A close from an earlier run of this effect (React re-runs it, e.g. in Strict Mode) lands while it's open again
-      if (el.open) return;
-      if (!blocked.current) return dismiss.current();
-      if (modal) el.showModal();
-      else el.show();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (inOpenList(e.target)) {
-          listEscape = true;
-          window.clearTimeout(listTimer);
-          listTimer = window.setTimeout(() => (listEscape = false));
-          return;
-        }
-        // Keeps a page's own Escape (closing a detail view) from firing as well
-        e.stopPropagation();
-        if (!modal && !e.defaultPrevented) cancel(e);
-      }
-      if (e.key === "Tab" && !modal) trapTab(e, el);
-    };
-    el.addEventListener("cancel", cancel);
-    el.addEventListener("close", closed);
-    el.addEventListener("keydown", key);
-    return () => {
-      window.clearTimeout(listTimer);
-      el.removeEventListener("cancel", cancel);
-      el.removeEventListener("close", closed);
-      el.removeEventListener("keydown", key);
-      const inside = el.contains(document.activeElement);
-      if (el.open) el.close();
-      if (modal) unlockScroll();
-      const at = document.activeElement;
-      if (back?.isConnected && (inside || !at || at === document.body)) back.focus({ preventScroll: true });
-    };
-  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // A press that starts and ends on the backdrop closes it; when it can't, the card gives a small nudge instead
-  const downOnBackdrop = useRef(false);
-  const onBackdrop = (e: ReactMouseEvent<HTMLDialogElement>) => {
-    const hit = downOnBackdrop.current && e.target === e.currentTarget;
-    downOnBackdrop.current = false;
-    if (!hit || leaving) return;
-    if (closeOnBackdrop && !busy) return dismiss.current();
-    if (!reduced()) panel.current?.animate([{ transform: "scale(1)" }, { transform: "scale(1.012)" }, { transform: "scale(1)" }], { duration: 240, easing: "ease-out" });
-  };
-
-  if (!shown) return null;
-  const panelStyle = width != null ? ({ "--ui-dlg-w": typeof width === "number" ? `${width}px` : width } as CSSProperties) : undefined;
-
-  return (
-    <dialog
-      {...rest}
-      ref={layer}
-      className={["ui-dlg", className].filter(Boolean).join(" ")}
-      style={style}
-      role={alert ? "alertdialog" : rest.role}
-      aria-modal={contained ? true : undefined}
-      aria-labelledby={titleId}
-      aria-describedby={shows(description) ? descId : rest["aria-describedby"]}
-      aria-busy={busy || undefined}
-      data-contained={contained || undefined}
-      data-leaving={leaving || undefined}
-      onPointerDown={(e) => (downOnBackdrop.current = e.target === e.currentTarget)}
-      onClick={onBackdrop}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many dialogs render */}
-      <style href="ui-dialog" precedence="default">
-        {css}
-      </style>
-      <div ref={panel} className="ui-dlg__panel" data-size={size} data-alert={alert || undefined} tabIndex={-1} style={panelStyle}>
-        <div className="ui-dlg__card">
-          <div className="ui-dlg__head">
-            <div className="ui-dlg__heading">
-              <h2 className="ui-dlg__title" id={titleId}>
-                {title}
-              </h2>
-              {shows(description) && (
-                <p className="ui-dlg__desc" id={descId}>
-                  {description}
-                </p>
-              )}
-            </div>
-            {close && (
-              <button type="button" className="ui-dlg__close" aria-label={close.label} title={close.label} onClick={close.onClick}>
-                {/* Cancel01 – Hugeicons Free (MIT, © Hugeicons, hugeicons.com) */}
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-                  <path d="M18 6L6.00081 17.9992M17.9992 18L6 6.00085" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            )}
-          </div>
-          {shows(children) && <div className="ui-dlg__body">{children}</div>}
-        </div>
-        {shows(footer) && <div className="ui-dlg__foot">{footer}</div>}
-      </div>
-    </dialog>
-  );
-}
-
-/* ---------- Helpers ---------- */
-
-/** Controlled when open is passed, its own state otherwise; the third value remembers the trigger for the way back */
-function useOpenState(open: boolean | undefined, defaultOpen: boolean | undefined, onOpenChange: ((open: boolean) => void) | undefined) {
-  const [own, setOwn] = useState(defaultOpen ?? false);
-  const opener = useRef<HTMLElement | null>(null);
-  const controlled = open !== undefined;
-  const value = controlled ? open : own;
+  const { busy, failed, run } = useAct();
+  const [inner, setInner] = React.useState(defaultOpen);
+  const [tries, setTries] = React.useState(0);
+  const shown = open ?? inner;
   const set = (next: boolean) => {
-    if (next === value) return;
-    if (!controlled) setOwn(next);
+    if (busy && !next) return;
+    if (next) setTries(0);
+    if (open === undefined) setInner(next);
     onOpenChange?.(next);
   };
-  return [value, set, opener] as const;
+  const done = () => { if (open === undefined) setInner(false); onOpenChange?.(false); };
+  return (
+    <Dialog
+      role="alertdialog" {...props} open={shown} onOpenChange={set} size={size} closeOnBackdrop={false} closeButton={false} className={cx("ami-dialog--alert", className)}
+      footer={
+        <>
+          {failed && tries > 0 && <p role="alert">That didn't work. Try again.</p>}
+          <button type="button" className="ami-btn" data-autofocus="" aria-disabled={!!busy || undefined} onClick={() => set(false)}>{cancelLabel}</button>
+          <button type="button" className="ami-btn" data-kind="primary" data-danger={danger || undefined} aria-busy={!!busy} aria-disabled={!!busy || undefined} {...firm(() => { setTries((n) => n + 1); void run("confirm", onConfirm, done); })}>
+            {busy && <i className="ami-dialog__wait" aria-hidden="true" />}{confirmLabel}
+          </button>
+        </>
+      }
+    >
+      {children}
+    </Dialog>
+  );
 }
 
-/** The trigger with the click that opens it – it is remembered, so the focus comes back to it even in Safari */
-function withTrigger(trigger: ReactElement<TriggerProps> | undefined, open: boolean, setOpen: (open: boolean) => void, opener: RefObject<HTMLElement | null>) {
-  if (!isValidElement(trigger)) return null;
-  return cloneElement(trigger, {
-    "aria-haspopup": "dialog",
-    "aria-expanded": open,
-    onClick: (e: ReactMouseEvent<HTMLElement>) => {
-      trigger.props.onClick?.(e);
-      if (e.defaultPrevented) return;
-      opener.current = e.currentTarget;
-      setOpen(true);
-    },
-  });
+const css = `
+html[data-ami-lock] { overflow: hidden !important; }
+html[data-ami-gutter] { scrollbar-gutter: stable; }
+.ami-dialog { position: fixed; z-index: 1000; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.4); color: var(--ink); overflow: clip; container-type: size; text-align: start; white-space: normal; font-weight: 400; letter-spacing: normal; cursor: default; animation: ami-dialog-fade 200ms ease-out; transition: overlay 200ms allow-discrete; }
+:is(.dark, [data-theme="dark"]) .ami-dialog { background: rgb(0 0 0 / 0.65); }
+.ami-dialog:is([open], [data-leaving]) { display: grid; grid-template: 100% / 100%; place-items: center; }
+.ami-dialog::backdrop { background: none; }
+.ami-dialog[data-contained] { position: absolute; z-index: 20; border-radius: inherit; }
+.ami-dialog__card { display: flex; flex-direction: column; width: calc(100% - 48px); max-height: calc(100% - 48px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--float); overflow: clip; animation: ami-dialog-in 260ms var(--ease); }
+.ami-dialog .ami-dialog__card:focus-visible { outline: none; }
+.ami-dialog__card > * { flex: none; }
+.ami-dialog__card > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 16px 20px 12px; }
+.ami-dialog__card h3 { font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-dialog__card > header > p { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.ami-dialog__x { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -8px -4px 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; transition: background-color 120ms, color 120ms; }
+.ami-dialog__x:hover { background: var(--fill); color: var(--ink); }
+.ami-dialog__card > .ami-dialog__body { flex: 0 1 auto; min-height: 0; border-block: 1px solid transparent; overflow: hidden auto; overscroll-behavior: contain; overflow-wrap: anywhere; transition: border-color 160ms; }
+.ami-dialog__body[data-above] { border-top-color: var(--line); }
+.ami-dialog__body[data-below] { border-bottom-color: var(--line); }
+.ami-dialog__body:focus-visible { outline-offset: -2px; }
+.ami-dialog__body > div { padding: 4px 20px 20px; }
+.ami-dialog__card > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: -1px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--bg); }
+.ami-dialog__card > footer > p { flex: 1 1 100%; color: var(--bad); }
+.ami-dialog [data-danger].ami-btn { border-color: var(--bad); background: var(--bad); }
+.ami-dialog [data-danger].ami-btn:hover { background: color-mix(in srgb, var(--bad) 88%, var(--ink)); }
+.ami-dialog__wait { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ami-dialog-turn 800ms linear infinite; }
+.ami-dialog[data-leaving] { pointer-events: none; animation: ami-dialog-gone 160ms ease-in forwards; }
+.ami-dialog[data-leaving] .ami-dialog__card { animation: ami-dialog-out 160ms ease-in forwards; }
+@keyframes ami-dialog-turn { to { transform: rotate(360deg); } }
+@keyframes ami-dialog-fade { from { opacity: 0; } }
+@keyframes ami-dialog-gone { to { opacity: 0; } }
+@keyframes ami-dialog-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
+@keyframes ami-dialog-out { to { opacity: 0; transform: scale(0.985); } }
+@keyframes ami-dialog-up { from { transform: translateY(100%); } }
+@keyframes ami-dialog-down { to { transform: translateY(100%); } }
+@container (max-width: 520px) {
+  .ami-dialog__card { align-self: end; width: 100%; max-width: none !important; max-height: calc(100% - 32px); border-width: 1px 0 0; border-radius: 12px 12px 0 0; animation: ami-dialog-up 320ms var(--ease); }
+  .ami-dialog[data-leaving] .ami-dialog__card { animation: ami-dialog-down 160ms ease-in forwards; }
+  .ami-dialog__card > footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .ami-dialog__card > footer > .ami-btn { min-height: 40px; }
+  .ami-dialog--alert .ami-dialog__card > footer > .ami-btn { flex: 1 1 0; }
 }
-
-/** Text or an element – not true, false, null or an empty string */
-const shows = (v: ReactNode) => v != null && typeof v !== "boolean" && v !== "";
-
-const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-const FOCUSABLE = "input, textarea, select, button, [href], [tabindex], [contenteditable='true']";
-
-/** The controls inside that are shown and reachable by Tab */
-const controls = (root: Element | null) =>
-  root
-    ? [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0,
-      )
-    : [];
-const firstControl = (root: Element | null) => controls(root)[0] ?? null;
-
-/** Contained: Tab and Shift+Tab go round inside, like the browser does for a modal */
-function trapTab(e: KeyboardEvent, root: HTMLElement) {
-  const list = controls(root);
-  if (!list.length) return e.preventDefault();
-  const first = list[0];
-  const last = list[list.length - 1];
-  const at = document.activeElement;
-  const outside = !at || !list.includes(at as HTMLElement);
-  if (e.shiftKey && (at === first || outside)) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && (at === last || outside)) {
-    e.preventDefault();
-    first.focus();
-  }
-}
-
-/** The page stops scrolling while a dialog is open – counted, so stacked dialogs unlock only once the last closes */
-let locks = 0;
-let saved: { overflow: string; gutter: string } | null = null;
-function lockScroll() {
-  if (locks++ > 0) return;
-  const html = document.documentElement;
-  // The scrollbar's room is kept, so the page doesn't shift sideways
-  const bar = window.innerWidth - html.clientWidth;
-  saved = { overflow: html.style.overflow, gutter: html.style.scrollbarGutter };
-  html.style.overflow = "hidden";
-  if (bar > 0) html.style.scrollbarGutter = "stable";
-}
-function unlockScroll() {
-  if (--locks > 0 || !saved) return;
-  locks = 0;
-  const html = document.documentElement;
-  html.style.overflow = saved.overflow;
-  html.style.scrollbarGutter = saved.gutter;
-  saved = null;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-dlg (see Theming in the docs) */
-.ui-dlg {
-  --ui-dlg-scrim: rgba(0, 0, 0, 0.18);
-  --ui-dlg-tray: var(--aui-subtle, #f0f0f0);
-  --ui-dlg-surface: var(--aui-surface, #ffffff);
-  --ui-dlg-strong: var(--aui-ink, #171717);
-  --ui-dlg-ink: var(--aui-ink, #171717);
-  --ui-dlg-text: var(--aui-muted, #6b6b6b);
-  --ui-dlg-icon: var(--aui-muted, #737373);
-  --ui-dlg-line: var(--aui-border, #ececec);
-  --ui-dlg-wash: #f0f0f0;
-  --ui-dlg-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.04), 0 24px 56px -12px rgba(0, 0, 0, 0.28), 0 6px 16px -6px rgba(0, 0, 0, 0.08));
-  --ui-dlg-btn: var(--aui-surface, #ffffff);
-  --ui-dlg-btn-hover: #fafafa;
-  --ui-dlg-btn-line: var(--aui-border, #e5e5e5);
-  --ui-dlg-on-dark: #fafafa;
-  --ui-dlg-dark-top: #323137;
-  --ui-dlg-dark-bottom: #201e25;
-  --ui-dlg-dark-hover-top: #3c3b42;
-  --ui-dlg-dark-hover-bottom: #29272f;
-  --ui-dlg-edge-top: #4b4951;
-  --ui-dlg-edge-bottom: #18171b;
-  --ui-dlg-ring: #0d0d0d;
-  --ui-dlg-danger: var(--aui-danger, #c4320a);
-  --ui-dlg-danger-bg: #ffe9e6;
-  --ui-dlg-danger-bg-hover: #ffdcd6;
-  --ui-dlg-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-dlg-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* The layer: the whole window (or its frame when contained), dimmed, the card in the middle */
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 24px 16px;
-  border: 0;
-  background: var(--ui-dlg-scrim);
-  color: var(--ui-dlg-ink);
-  overflow: hidden;
-  overscroll-behavior: contain;
-  container: ui-dlg / size;
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 400;
-  letter-spacing: -0.006em;
-  text-align: start;
-  -webkit-font-smoothing: antialiased;
-  animation: ui-dlg-scrim 180ms ease both;
-}
-.ui-dlg:not([open]) { display: none; }
-.ui-dlg::backdrop { background: transparent; }
-.ui-dlg[data-contained] { position: absolute; z-index: 70; }
-.ui-dlg *, .ui-dlg *::before, .ui-dlg *::after { box-sizing: border-box; }
-
-/* The gray tray: the white card on top, the actions on the tray below it */
-.ui-dlg__panel {
-  --ui-dlg-w: 480px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: var(--ui-dlg-w);
-  max-width: 100%;
-  max-height: 100%;
-  min-height: 0;
-  padding: 4px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  background: var(--ui-dlg-tray);
-  box-shadow: var(--ui-dlg-shadow);
-  animation: ui-dlg-in 260ms var(--ui-dlg-ease) both;
-}
-.ui-dlg__panel[data-size="sm"] { --ui-dlg-w: 400px; }
-.ui-dlg__panel[data-size="lg"] { --ui-dlg-w: 720px; }
-.ui-dlg__panel:focus { outline: none; }
-
-/* The white card: header and content; the content scrolls, the header stays */
-.ui-dlg__card {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  border-radius: var(--aui-radius-lg, 16px);
-  background: var(--ui-dlg-surface);
-  box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--ui-dlg-line), 0 1px 2px rgba(0, 0, 0, 0.04));
-  /* Normally only the content scrolls; when even the title doesn't fit (a short frame, a phone on its side) the card
-     scrolls as a whole – the actions sit on the tray below it and stay in view */
-  overflow: hidden auto;
-}
-
-/* Title and quiet line; the × sits on the title's first line */
-.ui-dlg__head {
-  display: flex;
-  flex: none;
-  align-items: flex-start;
-  gap: 12px;
-  padding-block: 18px 0;
-  padding-inline: 20px 13px;
-}
-.ui-dlg__head:not(:has(.ui-dlg__close)) { padding-inline-end: 20px; }
-.ui-dlg__head:last-child { padding-bottom: 20px; }
-.ui-dlg__panel[data-alert] .ui-dlg__head { padding-top: 20px; }
-.ui-dlg__heading { display: grid; flex: 1; gap: 4px; min-width: 0; }
-.ui-dlg__title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: -0.01em; color: var(--ui-dlg-strong); overflow-wrap: anywhere; }
-.ui-dlg__desc { margin: 0; color: var(--ui-dlg-text); overflow-wrap: anywhere; }
-
-.ui-dlg__close {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin: -5px 0 0;
-  padding: 0;
-  border: 0;
-  border-radius: calc(var(--aui-radius, 12px) - 2px);
-  background: transparent;
-  color: var(--ui-dlg-icon);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ui-dlg-ease);
-}
-.ui-dlg__close svg { display: block; width: 16px; height: 16px; }
-.ui-dlg__close:hover { background: var(--ui-dlg-wash); color: var(--ui-dlg-ink); }
-.ui-dlg__close:active { transform: scale(0.94); }
-
-/*
- * The content scrolls under the fixed header. A hairline shows at the top once it is scrolled and at the bottom
- * while there is more – drawn by covers that scroll along with the content, so no script is needed
- */
-.ui-dlg__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 12px 20px 20px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-  background:
-    linear-gradient(var(--ui-dlg-surface) 0 0) top / 100% 2px no-repeat local,
-    linear-gradient(var(--ui-dlg-surface) 0 0) bottom / 100% 2px no-repeat local,
-    linear-gradient(var(--ui-dlg-line) 0 0) top / 100% 1px no-repeat scroll,
-    linear-gradient(var(--ui-dlg-line) 0 0) bottom / 100% 1px no-repeat scroll,
-    var(--ui-dlg-surface);
-}
-
-/* The actions on the tray, aligned to the end – as far from the card as from the tray's edge */
-.ui-dlg__foot {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 8px 4px 4px;
-}
-
-/* AlertDialog's own two buttons – the classic Button's secondary, dark gradient and red fill, at its small size */
-.ui-dlg__btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--ui-dlg-btn-line);
-  border-radius: calc(var(--aui-radius, 12px) - 2px);
-  background: var(--ui-dlg-btn);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  color: var(--ui-dlg-ink);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 160ms ease, box-shadow 160ms ease, color 160ms ease, transform 160ms var(--ui-dlg-ease), opacity 160ms ease;
-}
-.ui-dlg__btn:hover:not(:disabled) { background: var(--ui-dlg-btn-hover); }
-.ui-dlg__btn[data-tone="primary"] {
-  border-color: transparent;
-  background:
-    linear-gradient(var(--ui-dlg-dark-top), var(--ui-dlg-dark-bottom)) padding-box,
-    linear-gradient(var(--ui-dlg-edge-top), var(--ui-dlg-edge-bottom)) border-box;
-  box-shadow: 0 0 0 1px var(--ui-dlg-ring), 0 2px 4px rgba(0, 0, 0, 0.1);
-  color: var(--ui-dlg-on-dark);
-}
-.ui-dlg__btn[data-tone="primary"]:hover {
-  background:
-    linear-gradient(var(--ui-dlg-dark-hover-top), var(--ui-dlg-dark-hover-bottom)) padding-box,
-    linear-gradient(var(--ui-dlg-edge-top), var(--ui-dlg-edge-bottom)) border-box;
-}
-.ui-dlg__btn[data-tone="danger"] { border-color: transparent; background: var(--ui-dlg-danger-bg); box-shadow: none; color: var(--ui-dlg-danger); }
-.ui-dlg__btn[data-tone="danger"]:hover { background: var(--ui-dlg-danger-bg-hover); }
-.ui-dlg__btn:active:not(:disabled):not([data-busy]) { transform: scale(0.97); }
-.ui-dlg__btn:disabled { opacity: 0.4; cursor: default; }
-.ui-dlg__btn-label { overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
-/* Busy: the label keeps the width, a small arc turns in its place */
-.ui-dlg__btn[data-busy] { cursor: progress; }
-.ui-dlg__btn[data-busy] .ui-dlg__btn-label { visibility: hidden; }
-.ui-dlg__spin {
-  position: absolute;
-  inset: 0;
-  width: 14px;
-  height: 14px;
-  margin: auto;
-  border: 1.5px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
-  animation: ui-dlg-turn 700ms linear infinite;
-}
-
-.ui-dlg :is(.ui-dlg__close, .ui-dlg__btn):focus-visible {
-  outline: 2px solid var(--ui-dlg-focus);
-  outline-offset: 2px;
-}
-
-/* The way out: the backdrop fades, the card shrinks a little as it goes */
-.ui-dlg[data-leaving] { pointer-events: none; animation: ui-dlg-scrim-out ${EXIT_MS}ms ease both; }
-.ui-dlg[data-leaving] .ui-dlg__panel { animation: ui-dlg-out 150ms ease-in both; }
-
-@keyframes ui-dlg-scrim { from { background-color: transparent; } }
-@keyframes ui-dlg-scrim-out { to { background-color: transparent; } }
-@keyframes ui-dlg-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
-@keyframes ui-dlg-out { to { opacity: 0; transform: scale(0.98); } }
-@keyframes ui-dlg-sheet-in { from { transform: translateY(100%); } }
-@keyframes ui-dlg-sheet-out { to { transform: translateY(100%); } }
-@keyframes ui-dlg-turn { to { transform: rotate(1turn); } }
-
-/*
- * Phones (or a narrow frame): a sheet from the bottom – full width, the actions within the thumb's reach and above
- * the home bar, the content scrolling under the title
- */
-@container ui-dlg (max-width: 520px) {
-  .ui-dlg__panel {
-    /* Out over the layer's padding to the edges and the bottom; at least 40px of backdrop stay above it */
-    width: calc(100% + 32px);
-    max-width: none;
-    max-height: calc(100% + 8px);
-    margin: auto -16px -24px;
-    padding-bottom: max(4px, env(safe-area-inset-bottom));
-    border-end-start-radius: 0;
-    border-end-end-radius: 0;
-    animation: ui-dlg-sheet-in 320ms var(--ui-dlg-ease) both;
-  }
-  .ui-dlg__panel[data-alert] .ui-dlg__btn { flex: 1 1 0; }
-  .ui-dlg[data-leaving] .ui-dlg__panel { animation: ui-dlg-sheet-out ${EXIT_MS}ms cubic-bezier(0.4, 0, 1, 1) both; }
-}
-
-/* Touch screens: bigger targets – the look stays */
-@media (pointer: coarse) {
-  .ui-dlg__btn { height: 40px; padding: 0 16px; }
-  .ui-dlg__close { width: 36px; height: 36px; margin: -7px -2px 0 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-dlg, .ui-dlg__panel, .ui-dlg[data-leaving], .ui-dlg[data-leaving] .ui-dlg__panel { animation-duration: 1ms; }
-  .ui-dlg__spin { animation-duration: 1.6s; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-dlg {
-  --ui-dlg-scrim: rgba(0, 0, 0, 0.5);
-  --ui-dlg-tray: var(--aui-subtle, #111113);
-  --ui-dlg-surface: var(--aui-surface, #19191b);
-  --ui-dlg-strong: var(--aui-ink, #ededed);
-  --ui-dlg-ink: var(--aui-ink, #ededed);
-  --ui-dlg-text: var(--aui-muted, #a1a1a1);
-  --ui-dlg-icon: var(--aui-muted, #8b8b92);
-  --ui-dlg-line: var(--aui-border, #2a2a2e);
-  --ui-dlg-wash: rgba(255, 255, 255, 0.06);
-  --ui-dlg-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 24px 56px -12px rgba(0, 0, 0, 0.7));
-  --ui-dlg-btn: #232326;
-  --ui-dlg-btn-hover: #2a2a2d;
-  --ui-dlg-btn-line: var(--aui-border, rgba(255, 255, 255, 0.1));
-  /* The dark gradient turns light, like the Button's primary */
-  --ui-dlg-on-dark: #121213;
-  --ui-dlg-dark-top: #f4f4f5;
-  --ui-dlg-dark-bottom: #e4e4e7;
-  --ui-dlg-dark-hover-top: #ffffff;
-  --ui-dlg-dark-hover-bottom: #ececef;
-  --ui-dlg-edge-top: #ffffff;
-  --ui-dlg-edge-bottom: #d4d4d8;
-  --ui-dlg-ring: rgba(0, 0, 0, 0.6);
-  --ui-dlg-danger: var(--aui-danger, #ff8a7a);
-  --ui-dlg-danger-bg: rgba(255, 107, 95, 0.16);
-  --ui-dlg-danger-bg-hover: rgba(255, 107, 95, 0.22);
-  --ui-dlg-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+@media (pointer: coarse) { .ami-dialog__x { width: 40px; height: 40px; margin: -10px -12px -10px 0; } }
+@media (prefers-reduced-motion: reduce) { .ami-dialog { animation: none !important; transition: none !important; } }
 `;

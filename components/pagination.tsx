@@ -1,382 +1,302 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type CSSProperties } from "react";
+import * as React from "react";
 
 /*
- * Pagination – a single self-contained file.
- * Moves through pages of rows: the range you see ("1–20 of 1,284"), previous and next, page numbers with … between
- * them and, when you give it sizes, a rows-per-page choice. The numbers keep a fixed count of slots and one width,
- * so nothing jumps from page to page, 1 page or 10,000. When the row gets too narrow for the numbers, only the range
- * and the arrows stay. The styles are injected below, so no extra files are needed.
+ * Pagination: the range you see, previous and next, page numbers and rows per page. The row
+ * keeps its width from the first page to the last. Self-contained; MIT, amami-ui.
  */
 
-export type PaginationProps = Omit<ComponentPropsWithRef<"nav">, "children" | "onChange"> & {
-  /** The page shown, from 1 */
+export type PaginationProps = Omit<React.ComponentProps<"nav">, "children"> & {
+  /** From 1; kept between 1 and the last page */
   page: number;
   onPageChange: (page: number) => void;
-  /** All rows – shows the range ("1–20 of 1,284") and works out the pages */
+  /** All rows; shows the range and works out the pages */
   total?: number;
   /** Rows on a page */
   pageSize?: number;
-  /** The number of pages, when you don't know the total rows */
+  /** The number of pages when you don't know the rows */
   pageCount?: number;
-  /** Shows a rows-per-page choice with these sizes, e.g. [10, 20, 50] */
+  /** Shows Rows per page with these sizes */
   pageSizes?: number[];
-  /** A new size; the page that holds the first row you saw is passed to onPageChange as well */
+  /** onPageChange follows with the page that holds the first row you saw */
   onPageSizeChange?: (pageSize: number) => void;
   /** Page numbers on each side of the current one */
   siblings?: number;
-  /** Only the range and the arrows – no page numbers, e.g. under a small table */
+  /** Only the range and the arrows */
   compact?: boolean;
-  /** While rows load: shown, but nothing can be pressed */
+  /** While rows load: everything stays, nothing can be pressed */
   disabled?: boolean;
 };
 
-const fmt = new Intl.NumberFormat("en-US");
+/* amami:shared core width panel icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+/** The element's width in px; 0 until it is measured. */
+function useWidth(ref: React.RefObject<HTMLElement | null>) {
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+/* amami:end */
+
+/* overlays:shared refs */
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
+    return () => {
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
+    };
+  }, [own, theirs]);
+}
+/* overlays:end */
+
+/** Page numbers with null for a gap: always 2 × siblings + 5 slots once there are that many pages. */
+export function pageSlots(page: number, count: number, siblings: number): Array<number | null> {
+  const run = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+  const slots = siblings * 2 + 5;
+  if (count <= slots) return run(1, count);
+  const long = slots - 2;
+  if (page <= long - siblings) return [...run(1, long), null, count];
+  if (page > count - long + siblings) return [1, null, ...run(count - long + 1, count)];
+  return [1, null, ...run(page - siblings, page + siblings), null, count];
+}
+
+const whole = (n: number | undefined, least: number) => (Number.isFinite(n) ? Math.max(least, Math.floor(n!)) : least);
+const say = (n: number) => n.toLocaleString("en-US");
 
 export function Pagination({
-  page: pageProp,
-  onPageChange,
-  total,
-  pageSize = 20,
-  pageCount,
-  pageSizes,
-  onPageSizeChange,
-  siblings = 1,
-  compact = false,
-  disabled = false,
-  className,
-  "aria-label": ariaLabel = "Pagination",
-  ref,
-  ...rest
+  page, onPageChange, total, pageSize = 20, pageCount, pageSizes, onPageSizeChange, siblings = 1, compact = false, disabled = false, className, ref, "aria-label": label = "Pagination", ...props
 }: PaginationProps) {
-  const uid = useId();
-  const size = Math.max(1, Math.floor(pageSize) || 1);
-  const rows = total != null && Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null;
-  const count = Math.max(1, rows != null ? Math.ceil(rows / size) : Math.floor(pageCount ?? 1) || 1);
-  const page = Math.min(count, Math.max(1, Math.floor(pageProp) || 1));
-  const sib = Math.max(0, Math.floor(siblings) || 0);
+  const id = React.useId();
+  const nav = React.useRef<HTMLElement>(null);
+  const navRef = useBothRefs(nav, ref);
+  const width = useWidth(nav);
+  const size = whole(pageSize, 1);
+  const rows = total === undefined ? undefined : whole(total, 0);
+  const count = rows === undefined ? whole(pageCount, 1) : Math.max(1, Math.ceil(rows / size));
+  const at = Math.min(count, whole(page, 1));
+  const slots = pageSlots(at, count, whole(siblings, 0));
+  const first = (at - 1) * size + 1;
+  const range = rows === undefined ? `Page ${say(at)} of ${say(count)}` : rows === 0 ? "0 of 0" : `${say(first)}–${say(Math.min(rows, at * size))} of ${say(rows)}`;
+  const sizes = [...new Set([...(pageSizes ?? []).map((n) => whole(n, 1)), size])].sort((a, b) => a - b);
+  // Every number is as wide as the last one, so nothing shifts from page to page
+  const slot = Math.max(32, 16 + 8.5 * say(count).length);
+  const numbers = !compact && count > 1 && (!width || (slots.length + 2) * (slot + 2) + 8 <= width);
 
-  // Too narrow for the numbers: only the range and the arrows (checked before paint, again when it gets wider)
-  const nav = useRef<HTMLElement | null>(null);
-  const [tight, setTight] = useState(false);
-  const tightAt = useRef(0);
-  // More pages (wider numbers) or other slots: measure again
-  const sig = `${count}|${sib}|${compact}`;
-  const [seen, setSeen] = useState(sig);
-  if (seen !== sig) {
-    setSeen(sig);
-    setTight(false);
-  }
-  useLayoutEffect(() => {
-    const el = nav.current;
-    if (!el || tight || compact) return;
-    if (el.scrollWidth > el.clientWidth + 1) {
-      tightAt.current = el.clientWidth;
-      setTight(true);
-    }
-  });
-  useEffect(() => {
-    const el = nav.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      if (el.clientWidth > tightAt.current + 1) setTight(false);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // After a number is pressed, the focus follows the page to its new slot
-  const follow = useRef(false);
-  useLayoutEffect(() => {
-    if (!follow.current) return;
+  // The focus goes along to where the page's number is now
+  const follow = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (follow.current) nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus({ preventScroll: true });
     follow.current = false;
-    nav.current?.querySelector<HTMLElement>(`[data-page="${page}"]`)?.focus({ preventScroll: true });
-  }, [page]);
-
-  const go = (to: number, fromNumber = false) => {
-    if (disabled) return;
-    const next = Math.min(count, Math.max(1, to));
-    if (next === page) return;
-    follow.current = fromNumber && !!nav.current?.contains(document.activeElement);
-    onPageChange(next);
+  }, [at]);
+  const go = (to: number, byNumber = false) => {
+    if (disabled || to === at || to < 1 || to > count) return;
+    follow.current = byNumber;
+    onPageChange(to);
   };
-
-  const first = rows === 0 ? 0 : (page - 1) * size + 1;
-  const last = rows == null ? 0 : Math.min(page * size, rows);
-  const numbers = !compact && !tight;
-  const sizes = pageSizes?.length ? [...new Set([...pageSizes, size])].filter((s) => s > 0).sort((a, b) => a - b) : null;
+  const arrow = (to: number, name: string, icon: "left" | "right") => (
+    <li><button type="button" aria-label={name} title={name} aria-disabled={disabled || to < 1 || to > count || undefined} onClick={() => go(to)}><Icon name={icon} /></button></li>
+  );
 
   return (
-    <nav
-      {...rest}
-      ref={(el) => {
-        nav.current = el;
-        if (typeof ref === "function") ref(el);
-        else if (ref) ref.current = el;
-      }}
-      aria-label={ariaLabel}
-      className={["ui-pgn", className].filter(Boolean).join(" ")}
-      data-disabled={disabled || undefined}
-      style={{ ...rest.style, "--ui-pgn-digits": fmt.format(count).length } as CSSProperties}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many pagers render */}
-      <style href="ui-pagination" precedence="default">
-        {css}
-      </style>
-
-      <div className="ui-pgn__info">
-        {sizes && (
-          <label className="ui-pgn__size">
-            <span className="ui-pgn__size-label">Rows per page</span>
-            <span className="ui-pgn__select">
+    <nav {...props} ref={navRef} aria-label={label} className={cx("ami ami-pager", className)} aria-busy={disabled || undefined}>
+      <Base />
+      <PanelStyle />
+      <style href="ami-pager-1" precedence="ami">{css}</style>
+      <span className="ami-pager__range" role="status">{range}</span>
+      <div className="ami-pager__end">
+        {!!pageSizes?.length && (
+          <span className="ami-pager__size">
+            <label htmlFor={`${id}-size`}>Rows per page</label>
+            <span>
               <select
-                id={`${uid}-size`}
-                value={size}
-                disabled={disabled}
+                id={`${id}-size`} className="ami-input" value={size} disabled={disabled}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   onPageSizeChange?.(next);
-                  // Keep the first row you saw on screen
-                  const keep = Math.floor(((page - 1) * size) / next) + 1;
-                  if (keep !== page) onPageChange(keep);
+                  const to = Math.floor((first - 1) / next) + 1;
+                  if (to !== at) onPageChange(to);
                 }}
               >
-                {sizes.map((s) => (
-                  <option key={s} value={s}>
-                    {fmt.format(s)}
-                  </option>
-                ))}
+                {sizes.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
-              <ChevronDownIcon />
+              <Icon name="down" size={12} />
             </span>
-          </label>
+          </span>
         )}
-        <span className="ui-pgn__range" aria-live="polite" aria-atomic="true">
-          {rows != null ? (
-            rows === 0 ? (
-              "0 of 0"
-            ) : (
-              <>
-                {fmt.format(first)}–{fmt.format(last)} <span className="ui-pgn__of">of</span> {fmt.format(rows)}
-              </>
-            )
-          ) : (
-            <>
-              Page {fmt.format(page)} <span className="ui-pgn__of">of</span> {fmt.format(count)}
-            </>
-          )}
-        </span>
+        <ul style={{ "--slot": `${slot}px` } as React.CSSProperties}>
+          {arrow(at - 1, "Previous page", "left")}
+          {numbers && slots.map((n, i) => (
+            <li key={i}>
+              {n === null ? <span aria-hidden="true">…</span> : (
+                <button type="button" aria-label={`Page ${say(n)}`} aria-current={n === at ? "page" : undefined} aria-disabled={disabled || undefined} onClick={() => go(n, true)}>{say(n)}</button>
+              )}
+            </li>
+          ))}
+          {arrow(at + 1, "Next page", "right")}
+        </ul>
       </div>
-
-      <ul className="ui-pgn__pages">
-        <li>
-          <button
-            type="button"
-            className="ui-pgn__step"
-            aria-label="Previous page"
-            aria-disabled={disabled || page <= 1 || undefined}
-            onClick={() => go(page - 1)}
-          >
-            <ChevronIcon dir="left" />
-          </button>
-        </li>
-        {numbers &&
-          slots(page, count, sib).map((p, i) =>
-            p === 0 ? (
-              <li key={i} className="ui-pgn__gap" aria-hidden="true">
-                …
-              </li>
-            ) : (
-              <li key={i}>
-                <button
-                  type="button"
-                  className="ui-pgn__num"
-                  data-page={p}
-                  aria-label={`Page ${fmt.format(p)}`}
-                  aria-current={p === page ? "page" : undefined}
-                  aria-disabled={disabled || undefined}
-                  onClick={() => go(p, true)}
-                >
-                  {fmt.format(p)}
-                </button>
-              </li>
-            ),
-          )}
-        <li>
-          <button
-            type="button"
-            className="ui-pgn__step"
-            aria-label="Next page"
-            aria-disabled={disabled || page >= count || undefined}
-            onClick={() => go(page + 1)}
-          >
-            <ChevronIcon dir="right" />
-          </button>
-        </li>
-      </ul>
     </nav>
   );
 }
 
-/**
- * The page numbers – always the same number of slots once there are more pages than fit (first, last, the current
- * with its siblings and a … on either side), so the row never changes width. 0 stands for …
- */
-function slots(page: number, count: number, sib: number): number[] {
-  const n = 2 * sib + 5;
-  const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
-  if (count <= n) return run(1, count);
-  if (page - sib <= 3) return [...run(1, n - 2), 0, count];
-  if (page + sib >= count - 2) return [1, 0, ...run(count - (n - 3), count)];
-  return [1, 0, ...run(page - sib, page + sib), 0, count];
-}
-
-/* Icons: Hugeicons Free (MIT, © Hugeicons, hugeicons.com) */
-function ChevronIcon({ dir }: { dir: "left" | "right" }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false" aria-hidden="true">
-      <path d={dir === "left" ? "M15 6s-6 4.42-6 6 6 6 6 6" : "M9 6s6 4.42 6 6-6 6-6 6"} />
-    </svg>
-  );
-}
-function ChevronDownIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" focusable="false" aria-hidden="true">
-      <path d="M18 9s-4.42 6-6 6-6-6-6-6" />
-    </svg>
-  );
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-pgn (see Theming in the docs) */
-.ui-pgn {
-  --ui-pgn-ink: var(--aui-ink, #171717);
-  --ui-pgn-text: #404040;
-  --ui-pgn-muted: var(--aui-muted, #737373);
-  --ui-pgn-faint: var(--aui-placeholder, #a3a3a3);
-  --ui-pgn-wash: #f0f0f0;
-  --ui-pgn-active: var(--aui-subtle, #ebebeb);
-  --ui-pgn-surface: var(--aui-surface, #ffffff);
-  --ui-pgn-surface-hover: #fafafa;
-  --ui-pgn-line: var(--aui-border, #e5e5e5);
-  --ui-pgn-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --ui-pgn-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-pgn-radius: calc(var(--aui-radius, 12px) - 2px);
-  --ui-pgn-h: 32px;
-
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  min-width: 0;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-pgn-muted);
-  white-space: nowrap;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-pgn *, .ui-pgn *::before, .ui-pgn *::after { box-sizing: border-box; }
-.ui-pgn svg { display: block; flex: none; }
-
-.ui-pgn__info { display: flex; align-items: center; gap: 16px; min-width: 0; }
-.ui-pgn__range { color: var(--ui-pgn-text); }
-.ui-pgn__of { color: var(--ui-pgn-muted); }
-
-/* Rows per page: a quiet label and a small white field – the browser's own list opens from it */
-.ui-pgn__size { display: inline-flex; align-items: center; gap: 8px; cursor: default; }
-.ui-pgn__select { position: relative; display: inline-flex; align-items: center; }
-.ui-pgn__select > select {
-  appearance: none;
-  height: var(--ui-pgn-h);
-  margin: 0;
-  padding: 0 28px 0 11px;
-  border: 1px solid var(--ui-pgn-line);
-  border-radius: var(--ui-pgn-radius);
-  background: var(--ui-pgn-surface);
-  box-shadow: var(--ui-pgn-shadow);
-  font: inherit;
-  font-weight: 500;
-  color: var(--ui-pgn-ink);
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.ui-pgn__select > select:hover:not(:disabled) { background: var(--ui-pgn-surface-hover); }
-.ui-pgn__select > svg { position: absolute; right: 9px; width: 14px; height: 14px; color: var(--ui-pgn-muted); pointer-events: none; }
-.ui-pgn__select > select:dir(rtl) { padding: 0 11px 0 28px; }
-.ui-pgn__select > select:dir(rtl) + svg { right: auto; left: 9px; }
-
-/* The arrows and the numbers: one row, every number as wide as the longest */
-.ui-pgn__pages { display: flex; align-items: center; gap: 4px; margin: 0 0 0 auto; padding: 0; list-style: none; }
-.ui-pgn__pages > li { display: flex; }
-.ui-pgn__num,
-.ui-pgn__step {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  height: var(--ui-pgn-h);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-pgn-radius);
-  background: none;
-  font: inherit;
-  color: var(--ui-pgn-text);
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.ui-pgn__num { min-width: max(var(--ui-pgn-h), calc(var(--ui-pgn-digits, 1) * 1ch + 16px)); padding: 0 8px; }
-.ui-pgn__step { width: var(--ui-pgn-h); border: 1px solid var(--ui-pgn-line); background: var(--ui-pgn-surface); box-shadow: var(--ui-pgn-shadow); color: var(--ui-pgn-muted); }
-.ui-pgn__step > svg { width: 16px; height: 16px; }
-.ui-pgn__step > svg:dir(rtl) { transform: scaleX(-1); }
-.ui-pgn__num:hover:not([aria-disabled]) { background: var(--ui-pgn-wash); color: var(--ui-pgn-ink); }
-.ui-pgn__step:hover:not([aria-disabled]) { background: var(--ui-pgn-surface-hover); color: var(--ui-pgn-ink); }
-/* The page you're on: a gray fill, like an active tab */
-.ui-pgn__num[aria-current="page"],
-.ui-pgn__num[aria-current="page"]:hover { background: var(--ui-pgn-active); color: var(--ui-pgn-ink); font-weight: 500; cursor: default; }
-.ui-pgn__step[aria-disabled] { opacity: 0.45; box-shadow: none; cursor: default; }
-.ui-pgn__num:focus-visible,
-.ui-pgn__step:focus-visible,
-.ui-pgn__select > select:focus-visible { outline: 2px solid var(--ui-pgn-focus); outline-offset: 2px; }
-.ui-pgn__select > select:focus:not(:focus-visible) { outline: none; }
-.ui-pgn__gap { display: grid; place-items: center; min-width: 20px; height: var(--ui-pgn-h); color: var(--ui-pgn-faint); user-select: none; }
-
-/* While rows load: everything stays, nothing can be pressed */
-.ui-pgn[data-disabled] .ui-pgn__pages,
-.ui-pgn[data-disabled] .ui-pgn__size { opacity: 0.5; }
-.ui-pgn[data-disabled] button { cursor: default; }
-.ui-pgn[data-disabled] .ui-pgn__num[aria-current="page"] { background: var(--ui-pgn-active); }
-
-/* Touch screens: every number and arrow a finger can hit */
-@media (pointer: coarse) {
-  .ui-pgn { --ui-pgn-h: 40px; font-size: 15px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-pgn__num, .ui-pgn__step, .ui-pgn__select > select { transition-duration: 1ms; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-pgn {
-  --ui-pgn-ink: var(--aui-ink, #ededed);
-  --ui-pgn-text: #d4d4d8;
-  --ui-pgn-muted: var(--aui-muted, #8f8f8f);
-  --ui-pgn-faint: var(--aui-placeholder, #5c5c63);
-  --ui-pgn-wash: rgba(255, 255, 255, 0.06);
-  --ui-pgn-active: var(--aui-subtle, rgba(255, 255, 255, 0.1));
-  --ui-pgn-surface: var(--aui-surface, #232326);
-  --ui-pgn-surface-hover: #2a2a2d;
-  --ui-pgn-line: var(--aui-border, rgba(255, 255, 255, 0.1));
-  --ui-pgn-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-pgn-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+const css = `
+.ami-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; width: 100%; }
+.ami-pager__range { color: var(--muted); white-space: nowrap; }
+.ami-pager__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.ami-pager__size { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
+.ami-pager__size > span { position: relative; color: var(--ink); }
+.ami-pager__size select { min-height: 32px; padding: 0 26px 0 10px; appearance: none; cursor: pointer; }
+.ami-pager__size select:disabled { opacity: 0.55; cursor: default; }
+.ami-pager__size svg { position: absolute; top: 10px; right: 9px; pointer-events: none; }
+.ami-pager ul { display: flex; gap: 2px; }
+.ami-pager li > :is(button, span) { display: grid; place-items: center; width: var(--slot); height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--body); }
+.ami-pager li:is(:first-child, :last-child) > button { width: 32px; }
+.ami-pager li > span { color: var(--muted); }
+.ami-pager li > button { cursor: pointer; transition: background-color 120ms, border-color 120ms, color 120ms; }
+.ami-pager li > button:hover:not([aria-disabled]) { background: var(--fill); color: var(--ink); }
+.ami-pager li > button[aria-current] { border-color: var(--strong); background: var(--surface); color: var(--ink); font-weight: 500; }
+.ami-pager li > button[aria-disabled] { opacity: 0.45; cursor: default; }
+.ami-pager li svg:dir(rtl) { transform: scaleX(-1); }
+@media (pointer: coarse) { .ami-pager li > :is(button, span) { height: 40px; } .ami-pager li:is(:first-child, :last-child) > button { width: 40px; } .ami-pager__size select { min-height: 40px; } .ami-pager__size svg { top: 14px; } }
 `;

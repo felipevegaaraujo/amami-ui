@@ -1,391 +1,318 @@
 "use client";
 
-import {
-  cloneElement,
-  isValidElement,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-  type Ref,
-  type SyntheticEvent,
-  type PointerEvent as ReactPointerEvent,
-  type FocusEvent as ReactFocusEvent,
-} from "react";
+import * as React from "react";
 
 /*
- * Tooltip – a single self-contained file, classic style.
- * A small dark label for one control: it shows on hover after a short wait and at once under keyboard focus, and goes
- * on Escape, when the pointer leaves, on blur and on a click. Once one is open, its neighbours show at once (the
- * skip-delay window), so you can run along a toolbar and read every name. It lives in the top layer, so no card's
- * overflow cuts it, and flips to stay on screen. An optional shortcut sits inside it (⌘K). Never interactive content.
- * The styles are injected below, so no extra files are needed.
+ * Tooltip: a small label for one control, on hover after a short wait and at once under keyboard
+ * focus. Self-contained; MIT, amami-ui.
  */
 
 export type TooltipProps = {
-  /** The label – a few words; it wraps at about 240px. Empty or null: only the child is rendered */
-  content: ReactNode;
-  /** A keyboard shortcut shown after the label, e.g. "⌘K" */
+  /** A few words of text. Empty or null renders the child alone */
+  content: React.ReactNode;
+  /** A keyboard shortcut after the label, e.g. "⌘K" */
   shortcut?: string;
-  /** Exactly one element that takes a ref and focus – a button, a link, an Icon Button */
-  children: ReactElement;
-  /** Where it shows; it flips to the other side when there is no room */
+  /** One element that takes a ref and focus. Its own handlers run first; preventDefault in one stops ours */
+  children: React.ReactElement;
   side?: "top" | "bottom" | "left" | "right";
-  /** Which edges line up: start · center · end (start is the left, or the right in RTL) */
   align?: "start" | "center" | "end";
   /** Gap to the trigger in px */
   offset?: number;
-  /** How long the pointer rests on the trigger before it shows, in ms – keyboard focus shows it at once */
+  /** How long the pointer rests before it shows, in ms */
   delay?: number;
-  /** Never shows it, e.g. when a label is not cut off */
   disabled?: boolean;
-  /** Controls it from outside (with onOpenChange); leave it out and it opens on its own */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** A class for the label */
+  /** On the label */
   className?: string;
 };
 
-/** A neighbour that opens within this many ms of the last one closing shows at once */
-const SKIP = 300;
-/** The pointer may cross the gap onto the label without it closing (so it can be read under a magnifier) */
-const GRACE = 120;
+/* amami:shared core controlled */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-/** Only one label at a time on the page – and the skip-delay window that makes neighbours show at once */
-const group: { current: { close: () => void } | null; warmUntil: number } = { current: null, warmUntil: 0 };
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-export function Tooltip({
-  content,
-  shortcut,
-  children,
-  side = "top",
-  align = "center",
-  offset = 6,
-  delay = 500,
-  disabled,
-  open: openProp,
-  onOpenChange,
-  className,
-}: TooltipProps) {
-  const uid = useId();
-  const tipId = `${uid}-tip`;
-  const keysId = `${uid}-keys`;
-  const trigger = useRef<HTMLElement | null>(null);
-  const tip = useRef<HTMLSpanElement | null>(null);
-  const timer = useRef(0);
-  // After a click or Escape it stays closed until the pointer leaves or the focus goes
-  const blocked = useRef(false);
-  const [shown, setShown] = useState(false);
-  const [instant, setInstant] = useState(false);
-  const [quiet, setQuiet] = useState(false);
-  const empty = content == null || typeof content === "boolean" || content === "";
-  const open = !disabled && !empty && (openProp ?? shown);
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
 
-  const change = useRef<(v: boolean) => void>(() => {});
-  change.current = (v: boolean) => {
-    window.clearTimeout(timer.current);
-    if (openProp === undefined) setShown(v);
-    if (v !== open) onOpenChange?.(v);
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
   };
-  const me = useRef({ close: () => change.current(false) });
+  return [value === undefined ? inner : value, set] as const;
+}
+/* amami:end */
 
-  const show = (now: boolean) => {
-    window.clearTimeout(timer.current);
-    const el = trigger.current;
-    if (disabled || empty || blocked.current || !el || el.getAttribute("aria-expanded") === "true") return;
-    // A neighbour is open, or one just closed: no wait and no fade
-    const warm = (group.current && group.current !== me.current) || Date.now() < group.warmUntil;
-    if (now || warm) {
-      setInstant(!!warm);
-      change.current(true);
-    } else {
-      timer.current = window.setTimeout(() => {
-        setInstant(false);
-        change.current(true);
-      }, Math.max(0, delay));
-    }
-  };
-  const hide = (later = false) => {
-    window.clearTimeout(timer.current);
-    if (later) timer.current = window.setTimeout(() => change.current(false), GRACE);
-    else change.current(false);
-  };
+/* overlays:shared float refs child */
+type FloatSide = "top" | "bottom" | "left" | "right";
+type FloatAlign = "start" | "center" | "end";
+type FloatBox = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
-  // One at a time: opening this one closes the other; closing opens the skip-delay window
-  useEffect(() => {
-    if (!open) return;
-    const self = me.current;
-    if (group.current && group.current !== self) group.current.close();
-    group.current = self;
-    // When the label just repeats the trigger's own name, screen readers only get the shortcut from it
-    const el = trigger.current;
-    const name = (el?.getAttribute("aria-label") || el?.textContent || "").trim();
-    setQuiet(typeof content === "string" && content.trim() === name);
+/** Where a w by h panel goes: the wanted side, else the roomier one, always 8px inside the view. */
+function placeFloat(a: FloatBox, w: number, h: number, view: { w: number; h: number }, side: FloatSide, align: FloatAlign, gap: number) {
+  const edge = 8;
+  const room = { top: a.top - gap - edge, bottom: view.h - a.bottom - gap - edge, left: a.left - gap - edge, right: view.w - a.right - gap - edge };
+  const other = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
+  const beside = (s: FloatSide) => s === "left" || s === "right";
+  let at = side;
+  if (room[at] < (beside(at) ? w : h) && room[other[at]] > room[at]) at = other[at];
+  if (beside(at) && room[at] < w) at = room.bottom >= h || room.bottom >= room.top ? "bottom" : "top";
+  const inside = (n: number, size: number, limit: number) => Math.max(edge, Math.min(n, limit - edge - size));
+  const along = (from: number, to: number, size: number, limit: number) => {
+    const spots = { start: from, center: (from + to - size) / 2, end: to - size };
+    const fits = (n: number) => n >= edge && n + size <= limit - edge;
+    const turned = align === "start" ? spots.end : spots.start;
+    return inside(align !== "center" && !fits(spots[align]) && fits(turned) ? turned : spots[align], size, limit);
+  };
+  // Beside something, or at a bare point, it may slide along it and use the whole height
+  const free = beside(at) || (a.top === a.bottom && a.left === a.right);
+  const max = free ? view.h - 2 * edge : Math.max(room[at], Math.min(160, view.h - 2 * edge));
+  const tall = Math.min(h, max);
+  const x = at === "right" ? a.right + gap : at === "left" ? a.left - gap - w : along(a.left, a.right, w, view.w);
+  const y = at === "bottom" ? a.bottom + gap : at === "top" ? a.top - gap - tall : along(a.top, a.bottom, tall, view.h);
+  return { side: at, x: Math.round(inside(x, w, view.w)), y: Math.round(inside(y, tall, view.h)), max };
+}
+
+/** Lifts `panel` into the top layer and keeps it at its anchor while the page scrolls or either changes size. */
+function useFloat({ shown, panel, anchor, side, align, gap }: {
+  shown: boolean; panel: React.RefObject<HTMLElement | null>; anchor: () => Element | FloatBox | null | undefined; side: FloatSide; align: FloatAlign; gap: number;
+}) {
+  const find = React.useRef(anchor);
+  React.useLayoutEffect(() => { find.current = anchor; });
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!shown || !el) return;
+    // Without the popover API (old browsers, jsdom) it is a plain fixed box
+    if (!el.showPopover) el.style.display = "block";
+    else try { el.showPopover(); } catch { /* already up */ }
+    const place = () => {
+      const to = find.current();
+      if (!to) return;
+      const a = to instanceof Element ? to.getBoundingClientRect() : to;
+      const rtl = getComputedStyle(to instanceof Element ? to : el).direction === "rtl" && side !== "left" && side !== "right";
+      const line = rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      const at = placeFloat(a, el.offsetWidth, el.scrollHeight + el.offsetHeight - el.clientHeight, { w, h }, side, line, gap);
+      el.dataset.side = at.side;
+      Object.assign(el.style, {
+        left: `${at.x}px`, top: `${at.y}px`, maxHeight: `${at.max}px`,
+        // Grows out of the middle of what it belongs to
+        transformOrigin: `${Math.max(0, Math.min(el.offsetWidth, (a.left + a.right) / 2 - at.x))}px ${at.side === "top" ? "100%" : at.side === "bottom" ? "0" : `${Math.max(0, (a.top + a.bottom) / 2 - at.y)}px`}`,
+      });
+    };
+    place();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const to = find.current();
+    if (to instanceof Element) watch?.observe(to);
+    watch?.observe(el);
+    window.addEventListener("scroll", place, { capture: true, passive: true });
+    window.addEventListener("resize", place);
     return () => {
-      if (group.current === self) {
-        group.current = null;
-        group.warmUntil = Date.now() + SKIP;
-      }
+      watch?.disconnect();
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
     };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown, panel, side, align, gap]);
+}
 
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+const floatCss = `
+.ami-float { position: fixed; inset: auto; display: block; width: max-content; max-width: min(320px, calc(100vw - 16px)); height: auto; margin: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; font-weight: 400; letter-spacing: normal; text-align: start; white-space: normal; cursor: default; animation: ami-float-in 180ms var(--ease) backwards; }
+.ami-float[data-side="bottom"] { --dy: -4px; }
+.ami-float[data-side="top"] { --dy: 4px; }
+.ami-float[data-side="right"] { --dx: -4px; }
+.ami-float[data-side="left"] { --dx: 4px; }
+.ami-float[data-leaving] { pointer-events: none; animation: ami-float-out 120ms ease-in forwards; }
+@keyframes ami-float-in { from { opacity: 0; transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.96); } }
+@keyframes ami-float-out { to { opacity: 0; transform: scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .ami-float { animation: none !important; } }
+`;
+const FLOAT = "ami-float-1";
 
-  // Into the top layer next to the trigger before paint; it follows on scroll and resize
-  useLayoutEffect(() => {
-    const el = tip.current;
-    if (!open || !el) return;
-    showLayer(el);
-    const update = () => {
-      const a = trigger.current;
-      if (a) place(el, a, side, align, offset);
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    ro?.observe(el);
+function FloatStyle() {
+  return <style href={FLOAT} precedence="ami-base">{floatCss}</style>;
+}
+
+/** One ref for two owners. */
+function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
+  return React.useCallback((node: HTMLElement | null) => {
+    own.current = node;
+    const clean = typeof theirs === "function" ? theirs(node) : undefined;
+    if (theirs && typeof theirs === "object") theirs.current = node;
     return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      ro?.disconnect();
-      hideLayer(el);
+      own.current = null;
+      if (typeof clean === "function") clean();
+      else if (typeof theirs === "function") theirs(null);
+      else if (theirs) theirs.current = null;
     };
-  }, [open, side, align, offset]);
+  }, [own, theirs]);
+}
 
-  // Escape closes it first – caught early, so a dialog around it stays open
-  useEffect(() => {
-    if (!open) return;
+type ChildProps = React.HTMLAttributes<HTMLElement> & { ref?: React.Ref<HTMLElement> };
+
+/** The child's own handler first; if it calls preventDefault, ours stays out of it. */
+const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefined, ours: (e: E) => void) => (e: E) => {
+  theirs?.(e);
+  if (!e.defaultPrevented) ours(e);
+};
+/* overlays:end */
+
+/** Shared by all tooltips: which one shows, and when the last one went. */
+const showing: { close: (() => void) | null; until: number } = { close: null, until: 0 };
+
+export function Tooltip({ content, shortcut, children, side = "top", align = "center", offset = 6, delay = 500, disabled = false, open, onOpenChange, className }: TooltipProps) {
+  const id = React.useId();
+  const child = children as React.ReactElement<ChildProps>;
+  const trigger = React.useRef<HTMLElement>(null);
+  const tip = React.useRef<HTMLElement>(null);
+  const timer = React.useRef(0);
+  const pressed = React.useRef(false);
+  const [on, setOn] = useControlled(open, false, onOpenChange);
+  const [quick, setQuick] = React.useState(false);
+  const [repeats, setRepeats] = React.useState(false);
+  const nothing = content === null || content === undefined || content === false || content === "";
+  const shown = on && !disabled && !nothing;
+  const ref = useBothRefs(trigger, child.props.ref);
+  useFloat({ shown, panel: tip, anchor: () => trigger.current, side, align, gap: offset });
+
+  const set = (next: boolean) => {
+    clearTimeout(timer.current);
+    if (next === on) return;
+    // Right after a neighbour it comes without the wait and the fade
+    if (next) setQuick(showing.close !== null || Date.now() < showing.until);
+    setOn(next);
+  };
+  const now = React.useRef(set);
+  React.useLayoutEffect(() => { now.current = set; });
+  const wait = (next: boolean, ms: number) => {
+    clearTimeout(timer.current);
+    if (ms) timer.current = window.setTimeout(() => now.current(next), ms);
+    else set(next);
+  };
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  React.useLayoutEffect(() => {
+    if (!shown) return;
+    const el = trigger.current;
+    // A tooltip that only says the name again isn't read out twice
+    setRepeats(typeof content === "string" && content.trim() === (el?.getAttribute("aria-label") ?? el?.textContent ?? "").trim());
+    const close = () => now.current(false);
+    showing.close?.();
+    showing.close = close;
+    // Before a dialog or panel around it hears the key
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      blocked.current = true;
-      change.current(false);
+      close();
     };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [open]);
-
-  if (!isValidElement(children)) return <>{children}</>;
-  const own = children.props as Record<string, unknown> & { ref?: Ref<HTMLElement> };
-  const call = (name: string, e: SyntheticEvent) => (own[name] as ((e: SyntheticEvent) => void) | undefined)?.(e);
-  // The child's handler runs first; when it calls preventDefault, the tooltip leaves the event alone
-  const wrap =
-    <E extends SyntheticEvent>(name: string, mine: (e: E) => void) =>
-    (e: E) => {
-      call(name, e);
-      if (!e.defaultPrevented) mine(e);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      if (showing.close === close) showing.close = null;
+      showing.until = Date.now() + 300;
     };
+  }, [shown, content]);
 
-  const describedBy = [own["aria-describedby"], open && (quiet ? (shortcut ? keysId : null) : tipId)].filter(Boolean).join(" ") || undefined;
-
-  const trig = cloneElement(children as ReactElement<Record<string, unknown>>, {
-    ref: (el: HTMLElement | null) => {
-      trigger.current = el;
-      const r = own.ref;
-      if (typeof r === "function") r(el);
-      else if (r) (r as { current: HTMLElement | null }).current = el;
-    },
-    "aria-describedby": describedBy,
-    // Touch has no hover: a tap never opens it (the label must not live only in a tooltip)
-    onPointerEnter: wrap("onPointerEnter", (e: ReactPointerEvent) => {
-      if (e.pointerType !== "touch") show(false);
-    }),
-    onPointerLeave: wrap("onPointerLeave", (e: ReactPointerEvent) => {
-      blocked.current = false;
-      if (e.pointerType !== "touch") hide(true);
-    }),
-    onPointerDown: wrap("onPointerDown", () => {
-      blocked.current = true;
-      hide();
-    }),
-    onClick: wrap("onClick", () => {
-      blocked.current = true;
-      hide();
-    }),
-    // Keyboard focus shows it at once; a click's focus does not
-    onFocus: wrap("onFocus", (e: ReactFocusEvent) => {
-      let visible = true;
-      try {
-        visible = (e.currentTarget as HTMLElement).matches(":focus-visible");
-      } catch {}
-      if (visible) show(true);
-    }),
-    onBlur: wrap("onBlur", () => {
-      blocked.current = false;
-      hide();
-    }),
-  });
-
+  const p = child.props;
+  const says = !shown ? undefined : repeats ? (shortcut ? `${id}-key` : undefined) : id;
   return (
     <>
-      {trig}
-      {open && (
+      <Base />
+      <FloatStyle />
+      <style href="ami-tooltip-1" precedence="ami">{css}</style>
+      {nothing || disabled ? child : React.cloneElement(child, {
+        ref,
+        "aria-describedby": [p["aria-describedby"], says].filter(Boolean).join(" ") || undefined,
+        onPointerEnter: after(p.onPointerEnter, (e) => { if (e.pointerType !== "touch") wait(true, showing.close || Date.now() < showing.until ? 0 : delay); }),
+        onPointerLeave: after(p.onPointerLeave, (e) => { if (e.pointerType !== "touch") wait(false, on ? 100 : 1); }),
+        onPointerDown: after(p.onPointerDown, () => { pressed.current = true; }),
+        onFocus: after(p.onFocus, (e) => { if (!pressed.current && e.target.matches(":focus-visible")) wait(true, 0); pressed.current = false; }),
+        onBlur: after(p.onBlur, () => { pressed.current = false; wait(false, 0); }),
+        onClick: after(p.onClick, () => { pressed.current = false; wait(false, 0); }),
+      })}
+      {shown && (
         <span
-          ref={tip}
-          id={tipId}
-          role="tooltip"
-          className={["ui-tip", className].filter(Boolean).join(" ")}
-          popover="manual"
-          data-side={side}
-          data-instant={instant || undefined}
-          // The pointer can rest on the label itself; leaving it closes it
-          onPointerEnter={() => window.clearTimeout(timer.current)}
-          onPointerLeave={() => hide(true)}
+          ref={tip} id={id} role="tooltip" popover="manual" dir="auto" className={cx("ami ami-float ami-tooltip", className)} data-quick={quick || undefined}
+          onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={() => wait(false, 100)}
         >
-          {/* React 19 hoists this into <head> once, no matter how many tooltips render */}
-          <style href="ui-tooltip" precedence="default">
-            {css}
-          </style>
-          <span className="ui-tip__text" dir="auto">
-            {content}
-          </span>
-          {shortcut && (
-            <kbd className="ui-tip__keys" id={keysId}>
-              {shortcut}
-            </kbd>
-          )}
+          {content}{shortcut && <> <kbd id={`${id}-key`}>{shortcut}</kbd></>}
         </span>
       )}
     </>
   );
 }
 
-/* ---------- Helpers ---------- */
-
-/** The top layer, so no overflow cuts it and no z-index fights it */
-function showLayer(el: HTMLElement) {
-  if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-}
-function hideLayer(el: HTMLElement) {
-  if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
-}
-
-/**
- * Puts the fixed label next to the trigger: on the preferred side, or the other one when that has more room (beside it
- * with no room either way: above or under it); the edge it lines up with switches when it would stick out, and it is
- * pushed inside the window as a last resort
- */
-function place(el: HTMLElement, trigger: HTMLElement, side: "top" | "bottom" | "left" | "right", align: "start" | "center" | "end", gap: number) {
-  const pad = 8;
-  const r = trigger.getBoundingClientRect();
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  const room = { bottom: vh - r.bottom - gap - pad, top: r.top - gap - pad, right: vw - r.right - gap - pad, left: r.left - gap - pad };
-  const flip = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
-  let s: keyof typeof room = side;
-  if (room[s] < (s === "top" || s === "bottom" ? h : w) && room[flip[s]] > room[s]) s = flip[s];
-  if ((s === "left" || s === "right") && room[s] < w) s = room.top >= h || room.top >= room.bottom ? "top" : "bottom";
-  // start and end follow the reading direction above and below
-  const rtl = getComputedStyle(trigger).direction === "rtl";
-  const a = (s === "top" || s === "bottom") && rtl && align !== "center" ? (align === "start" ? "end" : "start") : align;
-  let top: number;
-  let left: number;
-  if (s === "top" || s === "bottom") {
-    top = s === "bottom" ? r.bottom + gap : r.top - gap - h;
-    left = a === "start" ? r.left : a === "end" ? r.right - w : r.left + r.width / 2 - w / 2;
-    left = Math.min(Math.max(pad, left), vw - pad - w);
-  } else {
-    left = s === "right" ? r.right + gap : r.left - gap - w;
-    top = a === "start" ? r.top : a === "end" ? r.bottom - h : r.top + r.height / 2 - h / 2;
-    top = Math.min(Math.max(pad, top), Math.max(pad, vh - pad - h));
-  }
-  el.style.top = `${Math.round(top)}px`;
-  el.style.left = `${Math.round(left)}px`;
-  el.dataset.side = s;
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-tip (see Theming in the docs) */
-.ui-tip {
-  --ui-tip-bg: #171717;
-  --ui-tip-ink: #ffffff;
-  --ui-tip-muted: rgba(255, 255, 255, 0.72);
-  --ui-tip-key: rgba(255, 255, 255, 0.14);
-  --ui-tip-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.32), 0 2px 6px -2px rgba(0, 0, 0, 0.12);
-  --ui-tip-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-
-  /* A small dark label in the top layer – it fits its text and wraps at 240px */
-  position: fixed;
-  inset: auto;
-  z-index: 1001;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  width: max-content;
-  max-width: min(240px, calc(100vw - 16px));
-  margin: 0;
-  padding: 5px 9px;
-  border: 0;
-  border-radius: var(--aui-radius-sm, 8px);
-  background: var(--ui-tip-bg);
-  box-shadow: var(--ui-tip-shadow);
-  color: var(--ui-tip-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 12.5px;
-  line-height: 18px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
-  text-align: start;
-  white-space: normal;
-  overflow: visible;
-  -webkit-font-smoothing: antialiased;
-  animation: ui-tip-in 160ms var(--ui-tip-ease) both;
-}
-.ui-tip::backdrop { display: none; }
-.ui-tip__text { min-width: 0; overflow-wrap: anywhere; }
-/* The shortcut: a small key chip, never broken across lines */
-.ui-tip__keys {
-  flex: none;
-  align-self: center;
-  margin: 0 -3px 0 0;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--ui-tip-key);
-  font: inherit;
-  font-size: 11px;
-  line-height: 16px;
-  font-feature-settings: "tnum";
-  letter-spacing: 0.02em;
-  color: var(--ui-tip-muted);
-  white-space: nowrap;
-}
-
-/* It drifts in 3px from the trigger's side; a neighbour in the skip-delay window shows at once */
-.ui-tip[data-side="bottom"] { animation-name: ui-tip-in-down; }
-.ui-tip[data-side="left"] { animation-name: ui-tip-in-left; }
-.ui-tip[data-side="right"] { animation-name: ui-tip-in-right; }
-.ui-tip[data-instant] { animation: none; }
-@keyframes ui-tip-in { from { opacity: 0; transform: translateY(3px); } }
-@keyframes ui-tip-in-down { from { opacity: 0; transform: translateY(-3px); } }
-@keyframes ui-tip-in-left { from { opacity: 0; transform: translateX(3px); } }
-@keyframes ui-tip-in-right { from { opacity: 0; transform: translateX(-3px); } }
-
-/* Touch screens (a tablet with a mouse or pen): a little larger type */
-@media (pointer: coarse) {
-  .ui-tip { padding: 6px 10px; font-size: 13.5px; line-height: 20px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-tip { animation: none; }
-}
-
-/* Dark mode: a light label – follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-tip {
-  --ui-tip-bg: #fafafa;
-  --ui-tip-ink: #171717;
-  --ui-tip-muted: rgba(0, 0, 0, 0.6);
-  --ui-tip-key: rgba(0, 0, 0, 0.07);
-  --ui-tip-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  color-scheme: dark;
-}
+const css = `
+.ami-tooltip { max-width: min(240px, calc(100vw - 16px)); padding: 5px 9px; border: 0; border-radius: 6px; background: var(--ink); color: var(--surface); font-size: 12px; line-height: 18px; overflow-wrap: break-word; animation-name: ami-tooltip-in; }
+.ami-tooltip[data-quick] { animation: none; }
+@keyframes ami-tooltip-in { from { opacity: 0; transform: translate(calc(var(--dx, 0px) * 0.75), calc(var(--dy, 0px) * 0.75)); } }
+.ami-tooltip > kbd { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--surface) 18%, var(--ink)); color: var(--surface); font-family: inherit; font-size: 12px; line-height: 16px; }
 `;
