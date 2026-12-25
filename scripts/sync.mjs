@@ -27,5 +27,16 @@ for (const name of readdirSync(new URL("components/", root)).filter((f) => f.end
   if (check) console.error(`out of sync: components/${name}`);
   else writeFileSync(url, after);
 }
+// Style names and class prefixes are global: two components sharing one would lose or mix styles.
+const owners = new Map();
+for (const name of readdirSync(new URL("components/", root)).filter((f) => f.endsWith(".tsx"))) {
+  const own = readFileSync(new URL(`components/${name}`, root), "utf8").split("/* amami:end */")[1];
+  if (!own) continue;
+  const used = new Set([...own.matchAll(/href="(ami-[\w-]+?)-\d+"/g), ...own.matchAll(/["` ](ami-[a-z0-9-]+)__/g)].map((m) => m[1]));
+  for (const key of used) if (!shared.includes(`.${key}`)) owners.set(key, [...(owners.get(key) ?? []), name]);
+}
+const clashes = [...owners].filter(([, files]) => files.length > 1);
+for (const [key, files] of clashes) console.error(`style name ${key} is used by ${files.join(" and ")}`);
+if (check && clashes.length) process.exitCode = 1;
 console.log(check ? `${stale} out of sync` : `${stale} updated`);
 if (check && stale) process.exit(1);
