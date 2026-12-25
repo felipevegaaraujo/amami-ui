@@ -52,7 +52,7 @@ export type TraceWaterfallProps = {
   className?: string;
 };
 
-/* amami:shared core clock duration controlled series motion seen roll */
+/* amami:shared core clock duration controlled series motion seen roll leaving */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -251,27 +251,6 @@ function Roll({ text }: { text: string }) {
     </span>
   );
 }
-/* amami:end */
-
-const KINDS: Record<TraceKind, string> = { agent: "Agent", subagent: "Sub-agent", llm: "Model call", tool: "Tool call" };
-const STATES: Record<TraceStatus, string> = { running: "Live", done: "Done", failed: "Failed" };
-const dollars = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
-const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 43200, 86400];
-
-type Row = { id: string; span: TraceSpan; level: number; parent?: string };
-const all = (s: TraceSpan): TraceSpan[] => [s, ...(s.children ?? []).flatMap(all)];
-const sum = (s: TraceSpan, key: "cost" | "tokensIn" | "tokensOut") => all(s).reduce((n, x) => n + (x[key] ?? 0), 0);
-
-/** A round range that holds `ms`, cut into at most five steps. */
-function axis(ms: number) {
-  const step = (STEPS.find((s) => ms <= s * 5000) ?? Math.ceil(ms / 5000 / 86400) * 86400) * 1000;
-  const count = Math.max(1, Math.ceil(ms / step));
-  return { range: step * count, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
-}
-const tick = (ms: number) => {
-  const s = ms / 1000;
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
-};
 
 /**
  * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
@@ -302,6 +281,27 @@ function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
   }, [key, ms]);
   return { list, gone, late: shown.late, turn: shown.turn };
 }
+/* amami:end */
+
+const KINDS: Record<TraceKind, string> = { agent: "Agent", subagent: "Sub-agent", llm: "Model call", tool: "Tool call" };
+const STATES: Record<TraceStatus, string> = { running: "Live", done: "Done", failed: "Failed" };
+const dollars = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
+const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 43200, 86400];
+
+type Row = { id: string; span: TraceSpan; level: number; parent?: string };
+const all = (s: TraceSpan): TraceSpan[] => [s, ...(s.children ?? []).flatMap(all)];
+const sum = (s: TraceSpan, key: "cost" | "tokensIn" | "tokensOut") => all(s).reduce((n, x) => n + (x[key] ?? 0), 0);
+
+/** A round range that holds `ms`, cut into at most five steps. */
+function axis(ms: number) {
+  const step = (STEPS.find((s) => ms <= s * 5000) ?? Math.ceil(ms / 5000 / 86400) * 86400) * 1000;
+  const count = Math.max(1, Math.ceil(ms / step));
+  return { range: step * count, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
+}
+const tick = (ms: number) => {
+  const s = ms / 1000;
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
+};
 
 type Part = { id: string; node: React.ReactNode };
 

@@ -21,7 +21,7 @@ export type ScrollAreaProps = Omit<React.ComponentProps<"div">, "onScroll"> & {
   onScroll?: React.UIEventHandler<HTMLDivElement>;
 };
 
-/* amami:shared core */
+/* amami:shared core refs */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -95,9 +95,7 @@ const baseCss = `
 function Base() {
   return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared refs */
 /** One ref for two owners. */
 function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
   return React.useCallback((node: HTMLElement | null) => {
@@ -112,7 +110,7 @@ function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref
     };
   }, [own, theirs]);
 }
-/* overlays:end */
+/* amami:end */
 
 /** Length and place of the thumb in px, at least 24px long. Both 0 when nothing scrolls. */
 export function thumbAt(view: number, content: number, scrolled: number, track: number) {

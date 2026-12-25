@@ -81,7 +81,7 @@ export type ReviewCenterProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock controlled panel icon act firm keep roll flip */
+/* amami:shared core mark clock controlled panel icon act firm keep roll flip leave */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -147,7 +147,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -320,11 +320,11 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
 const rollCss = `
 .ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
-.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
 .ami-roll i::after { content: "0"; visibility: hidden; }
 .ami-roll i::before {
   content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
-  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
 }
 [data-unseen] .ami-roll i { --d: 0 !important; }
 `;
@@ -334,7 +334,7 @@ function Roll({ text }: { text: string }) {
   const chars = Array.from(text);
   return (
     <span className="ami-roll">
-      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
       <span className="ami-sr">{text}</span>
       <span aria-hidden="true">
         {chars.map((c, i) => {
@@ -350,6 +350,12 @@ function Roll({ text }: { text: string }) {
 function useFlip(root: React.RefObject<HTMLElement | null>) {
   const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
   const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   React.useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -368,8 +374,13 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
+    if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
         const from = seen.get(id) ?? last.current.at.get(id);
@@ -386,7 +397,6 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     last.current = { width: box.width, at };
   });
 }
-/* amami:end */
 
 /**
  * Leaves a copy of `el` behind that animates out; the real one is already gone. The copy catches
@@ -411,6 +421,7 @@ function leave(el: HTMLElement | null | undefined, host: HTMLElement | null, fra
   copy.getAnimations({ subtree: true }).forEach((a) => a.cancel());
   copy.animate(frames, { duration: ms, easing: "ease-in" }).onfinish = () => copy.remove();
 }
+/* amami:end */
 
 const RISKS: Record<ReviewRisk, number> = { high: 0, medium: 1, low: 2 };
 const FILTERS: [ReviewFilter, string][] = [["all", "All"], ["high", "High risk"], ["unsure", "Unsure"]];

@@ -105,7 +105,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -318,7 +318,7 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
 const rollCss = `
 .ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
-.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
 .ami-roll i::after { content: "0"; visibility: hidden; }
 .ami-roll i::before {
   content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
@@ -332,7 +332,7 @@ function Roll({ text }: { text: string }) {
   const chars = Array.from(text);
   return (
     <span className="ami-roll">
-      <style href="ami-roll-3" precedence="ami-base">{rollCss}</style>
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
       <span className="ami-sr">{text}</span>
       <span aria-hidden="true">
         {chars.map((c, i) => {

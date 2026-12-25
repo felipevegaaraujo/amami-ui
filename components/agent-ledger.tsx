@@ -106,7 +106,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -264,6 +264,7 @@ const firm = (act: () => void) => ({
 
 // Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
 // Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
 const motionCss = `
 .ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
 .ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
@@ -301,6 +302,12 @@ function MotionStyle() {
 function useFlip(root: React.RefObject<HTMLElement | null>) {
   const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
   const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   React.useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -319,8 +326,13 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
+    if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
         const from = seen.get(id) ?? last.current.at.get(id);

@@ -44,7 +44,7 @@ export type RunControlsProps = {
   className?: string;
 };
 
-/* amami:shared core mark controlled motion seen */
+/* amami:shared core mark controlled motion seen leaving */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -223,18 +223,6 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
     return show;
   }, [ref]);
 }
-/* amami:end */
-
-const MARK: Record<RunStatus, MarkState> = { idle: "queued", running: "running", stopped: "stopped", error: "failed", done: "done" };
-const PERMISSIONS: Record<RunPermission, string> = { ask: "Ask first", edits: "Allow edits", full: "Full access" };
-
-/** Counts words in any script; falls back to spaces. */
-function countWords(text: string) {
-  if (typeof Intl === "undefined" || !("Segmenter" in Intl)) return text.split(/\s+/).filter(Boolean).length;
-  let n = 0;
-  for (const part of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) if (part.isWordLike) n++;
-  return n;
-}
 
 /**
  * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
@@ -264,6 +252,18 @@ function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
     return () => clearTimeout(timer);
   }, [key, ms]);
   return { list, gone, late: shown.late, turn: shown.turn };
+}
+/* amami:end */
+
+const MARK: Record<RunStatus, MarkState> = { idle: "queued", running: "running", stopped: "stopped", error: "failed", done: "done" };
+const PERMISSIONS: Record<RunPermission, string> = { ask: "Ask first", edits: "Allow edits", full: "Full access" };
+
+/** Counts words in any script; falls back to spaces. */
+function countWords(text: string) {
+  if (typeof Intl === "undefined" || !("Segmenter" in Intl)) return text.split(/\s+/).filter(Boolean).length;
+  let n = 0;
+  for (const part of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) if (part.isWordLike) n++;
+  return n;
 }
 
 /** The newest words of growing text fade in; everything before them is plain. */

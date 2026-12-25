@@ -29,7 +29,7 @@ export type PaginationProps = Omit<React.ComponentProps<"nav">, "children"> & {
   disabled?: boolean;
 };
 
-/* amami:shared core width panel icon */
+/* amami:shared core width panel icon refs */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -171,9 +171,7 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
-/* amami:end */
 
-/* overlays:shared refs */
 /** One ref for two owners. */
 function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
   return React.useCallback((node: HTMLElement | null) => {
@@ -188,7 +186,7 @@ function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref
     };
   }, [own, theirs]);
 }
-/* overlays:end */
+/* amami:end */
 
 /** Page numbers with null for a gap: always 2 × siblings + 5 slots once there are that many pages. */
 export function pageSlots(page: number, count: number, siblings: number): Array<number | null> {

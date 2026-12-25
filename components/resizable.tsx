@@ -27,7 +27,7 @@ export type ResizablePanelProps = Div & {
 };
 export type ResizableHandleProps = Div & { /** A small grip on the line */ withHandle?: boolean };
 
-/* amami:shared core */
+/* amami:shared core refs */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -101,9 +101,7 @@ const baseCss = `
 function Base() {
   return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared refs */
 /** One ref for two owners. */
 function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref<HTMLElement> | undefined) {
   return React.useCallback((node: HTMLElement | null) => {
@@ -118,7 +116,7 @@ function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref
     };
   }, [own, theirs]);
 }
-/* overlays:end */
+/* amami:end */
 
 export type PaneRule = { min: number; max: number; fold?: number };
 

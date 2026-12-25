@@ -24,7 +24,7 @@ export type BreadcrumbProps = Omit<React.ComponentProps<"nav">, "children"> & {
   maxItems?: number;
 };
 
-/* amami:shared core width keep panel motion icon */
+/* amami:shared core width keep panel motion icon stay layer float refs menu */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -216,9 +216,7 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     </svg>
   );
 }
-/* amami:end */
 
-/* overlays:shared stay layer float refs menu */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -595,7 +593,7 @@ const MENU = "ami-menu-1";
 function MenuStyle() {
   return <style href={MENU} precedence="ami-base">{menuCss}</style>;
 }
-/* overlays:end */
+/* amami:end */
 
 /** How many crumbs after the first fold away: past `most`, and until the shortened names fit `room`. */
 export function foldCrumbs(widths: number[], room: number, between: number, most: number) {

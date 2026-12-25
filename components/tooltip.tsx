@@ -27,7 +27,7 @@ export type TooltipProps = {
   className?: string;
 };
 
-/* amami:shared core controlled */
+/* amami:shared core controlled float refs child */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -110,9 +110,7 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   };
   return [value === undefined ? inner : value, set] as const;
 }
-/* amami:end */
 
-/* overlays:shared float refs child */
 type FloatSide = "top" | "bottom" | "left" | "right";
 type FloatAlign = "start" | "center" | "end";
 type FloatBox = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
@@ -223,7 +221,7 @@ const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefi
   theirs?.(e);
   if (!e.defaultPrevented) ours(e);
 };
-/* overlays:end */
+/* amami:end */
 
 /** Shared by all tooltips: which one shows, and when the last one went. */
 const showing: { close: (() => void) | null; until: number } = { close: null, until: 0 };

@@ -37,7 +37,7 @@ export type AgentTimingProps = {
   className?: string;
 };
 
-/* amami:shared core duration width panel motion seen */
+/* amami:shared core duration width panel motion seen tick */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -103,7 +103,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -167,6 +167,7 @@ function PanelStyle() {
 
 // Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
 // Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
 const motionCss = `
 .ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
 .ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
@@ -205,16 +206,24 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     el.setAttribute("data-unseen", "");
-    const watch = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
+    const show = () => {
       el.removeAttribute("data-unseen");
       watch.disconnect();
-    }, { rootMargin: "0px 0px -8% 0px" });
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
     watch.observe(el);
-    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+    window.addEventListener("beforeprint", show);
+    return show;
   }, [ref]);
 }
+
+const tick = (ms: number) => {
+  const s = +(ms / 1000).toFixed(1);
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
+};
 /* amami:end */
 
 const STATES: Record<TimingState, string> = { thinking: "Thinking", tool: "Tool call", waiting: "Waiting" };
@@ -229,11 +238,6 @@ function axis(ms: number, most = 5) {
   const count = Math.max(1, Math.ceil(ms / step));
   return { range: step * count, ticks: Array.from({ length: count + 1 }, (_, i) => i * step) };
 }
-const tick = (ms: number) => {
-  const s = +(ms / 1000).toFixed(1);
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ""}` : `${+(s / 3600).toFixed(1)}h`;
-};
-
 const Grid = ({ at, keys, now }: { at: string[]; keys: number[]; now?: string }) => (
   <span className="ami-timing__grid" aria-hidden="true">
     {at.map((left, i) => <i key={keys[i]} style={{ left }} suppressHydrationWarning />)}

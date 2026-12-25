@@ -130,7 +130,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -238,7 +238,12 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
     if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;

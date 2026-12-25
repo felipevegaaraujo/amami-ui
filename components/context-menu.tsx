@@ -25,7 +25,7 @@ export type ContextMenuProps = {
   menuClassName?: string;
 };
 
-/* amami:shared core panel motion */
+/* amami:shared core panel motion stay layer float refs child menu */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -164,9 +164,7 @@ const motionCss = `
 function MotionStyle() {
   return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared stay layer float refs child menu */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -551,7 +549,7 @@ const MENU = "ami-menu-1";
 function MenuStyle() {
   return <style href={MENU} precedence="ami-base">{menuCss}</style>;
 }
-/* overlays:end */
+/* amami:end */
 
 const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 

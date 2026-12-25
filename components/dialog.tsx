@@ -39,7 +39,7 @@ export type AlertDialogProps = Omit<DialogProps, "footer" | "closeOnBackdrop" | 
   onConfirm: () => unknown;
 };
 
-/* amami:shared core panel icon act firm */
+/* amami:shared core panel icon act firm stay layer refs child */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -198,9 +198,7 @@ const firm = (act: () => void) => ({
   onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
   onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
 });
-/* amami:end */
 
-/* overlays:shared stay layer refs child */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -279,7 +277,7 @@ const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefi
   theirs?.(e);
   if (!e.defaultPrevented) ours(e);
 };
-/* overlays:end */
+/* amami:end */
 
 const INSIDE = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 

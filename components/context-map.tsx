@@ -51,7 +51,7 @@ export type ContextMapProps = {
   className?: string;
 };
 
-/* amami:shared core controlled width count series panel motion seen roll */
+/* amami:shared core controlled width count series panel motion seen roll leaving */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -283,35 +283,6 @@ function Roll({ text }: { text: string }) {
     </span>
   );
 }
-/* amami:end */
-
-const KINDS: Record<ContextKind, string> = {
-  system: "System", tools: "Tools", memory: "Memory", file: "File", chat: "Chat", result: "Tool result", summary: "Summary",
-};
-const FREE = "\u0000free";
-
-type Box = { x: number; y: number; w: number; h: number };
-
-/** Splits an ordered list into boxes, halving the weight along the longer side each time. */
-function layout(items: { id: string; tokens: number }[], box: Box, out = new Map<string, Box>()) {
-  if (!items.length) return out;
-  if (items.length === 1) return out.set(items[0].id, box);
-  const total = items.reduce((s, i) => s + i.tokens, 0);
-  let cut = 1;
-  let head = items[0].tokens;
-  while (cut < items.length - 1 && Math.abs(total / 2 - (head + items[cut].tokens)) < Math.abs(total / 2 - head)) {
-    head += items[cut++].tokens;
-  }
-  const share = total ? head / total : 0;
-  const across = box.w >= box.h;
-  layout(items.slice(0, cut), across ? { ...box, w: box.w * share } : { ...box, h: box.h * share }, out);
-  layout(
-    items.slice(cut),
-    across ? { ...box, x: box.x + box.w * share, w: box.w * (1 - share) } : { ...box, y: box.y + box.h * share, h: box.h * (1 - share) },
-    out,
-  );
-  return out;
-}
 
 /**
  * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
@@ -341,6 +312,35 @@ function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
     return () => clearTimeout(timer);
   }, [key, ms]);
   return { list, gone, late: shown.late, turn: shown.turn };
+}
+/* amami:end */
+
+const KINDS: Record<ContextKind, string> = {
+  system: "System", tools: "Tools", memory: "Memory", file: "File", chat: "Chat", result: "Tool result", summary: "Summary",
+};
+const FREE = "\u0000free";
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** Splits an ordered list into boxes, halving the weight along the longer side each time. */
+function layout(items: { id: string; tokens: number }[], box: Box, out = new Map<string, Box>()) {
+  if (!items.length) return out;
+  if (items.length === 1) return out.set(items[0].id, box);
+  const total = items.reduce((s, i) => s + i.tokens, 0);
+  let cut = 1;
+  let head = items[0].tokens;
+  while (cut < items.length - 1 && Math.abs(total / 2 - (head + items[cut].tokens)) < Math.abs(total / 2 - head)) {
+    head += items[cut++].tokens;
+  }
+  const share = total ? head / total : 0;
+  const across = box.w >= box.h;
+  layout(items.slice(0, cut), across ? { ...box, w: box.w * share } : { ...box, h: box.h * share }, out);
+  layout(
+    items.slice(cut),
+    across ? { ...box, x: box.x + box.w * share, w: box.w * (1 - share) } : { ...box, y: box.y + box.h * share, h: box.h * (1 - share) },
+    out,
+  );
+  return out;
 }
 
 export function ContextMap({

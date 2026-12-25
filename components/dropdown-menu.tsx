@@ -44,7 +44,7 @@ export type DropdownMenuProps = {
   "aria-label"?: string;
 };
 
-/* amami:shared core controlled panel motion */
+/* amami:shared core controlled panel motion stay layer float menu */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -192,9 +192,7 @@ const motionCss = `
 function MotionStyle() {
   return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared stay layer float menu */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -556,7 +554,7 @@ const MENU = "ami-menu-1";
 function MenuStyle() {
   return <style href={MENU} precedence="ami-base">{menuCss}</style>;
 }
-/* overlays:end */
+/* amami:end */
 
 export function DropdownMenu({
   trigger, items, align = "start", side = "bottom", title, header, open, defaultOpen = false, onOpenChange, width, menuClassName, empty, className, "aria-label": label,

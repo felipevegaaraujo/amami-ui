@@ -108,7 +108,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -130,6 +130,12 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
 function useFlip(root: React.RefObject<HTMLElement | null>) {
   const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
   const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   React.useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -148,8 +154,13 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
+    if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
         const from = seen.get(id) ?? last.current.at.get(id);

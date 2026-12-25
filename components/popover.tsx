@@ -28,7 +28,7 @@ export type PopoverProps = Omit<React.ComponentProps<"div">, "title"> & {
   unstyled?: boolean;
 };
 
-/* amami:shared core panel */
+/* amami:shared core panel stay layer float refs */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -131,9 +131,7 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared stay layer float refs */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -292,7 +290,7 @@ function useBothRefs(own: React.RefObject<HTMLElement | null>, theirs: React.Ref
     };
   }, [own, theirs]);
 }
-/* overlays:end */
+/* amami:end */
 
 const CONTROLS = 'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 

@@ -50,7 +50,7 @@ export type DecisionCardProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel icon act firm keep motion morph */
+/* amami:shared core mark panel icon act firm keep motion morph leave */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -116,7 +116,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -267,6 +267,7 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
 
 // Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
 // Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
 const motionCss = `
 .ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
 .ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
@@ -320,7 +321,6 @@ function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
     last.current = next;
   });
 }
-/* amami:end */
 
 /**
  * Leaves a copy of `el` behind that animates out; the real one is already gone. The copy catches
@@ -345,6 +345,7 @@ function leave(el: HTMLElement | null | undefined, host: HTMLElement | null, fra
   copy.getAnimations({ subtree: true }).forEach((a) => a.cancel());
   copy.animate(frames, { duration: ms, easing: "ease-in" }).onfinish = () => copy.remove();
 }
+/* amami:end */
 
 export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = false, reveal, labels, className }: DecisionCardProps) {
   const id = React.useId();

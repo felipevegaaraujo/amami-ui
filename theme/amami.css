@@ -1,5 +1,5 @@
 /* Optional. amami components carry these values already; load this file to give the
-   components forked from affectui (they read --aui-*) the same colours, or edit it to retheme. */
+   blocks and illustrations forked from affectui (they read --aui-*) the same colours, or edit it to retheme. */
 :root {
   --ami-bg: #fafafa;
   --ami-surface: #ffffff;

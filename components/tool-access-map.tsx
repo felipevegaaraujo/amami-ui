@@ -112,7 +112,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -296,6 +296,7 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
 
 // Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
 // Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
 const motionCss = `
 .ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
 .ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
@@ -334,14 +335,17 @@ function useSeen(ref: React.RefObject<HTMLElement | null>) {
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     el.setAttribute("data-unseen", "");
-    const watch = new IntersectionObserver((entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return;
+    const show = () => {
       el.removeAttribute("data-unseen");
       watch.disconnect();
-    }, { rootMargin: "0px 0px -8% 0px" });
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
     watch.observe(el);
-    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+    window.addEventListener("beforeprint", show);
+    return show;
   }, [ref]);
 }
 

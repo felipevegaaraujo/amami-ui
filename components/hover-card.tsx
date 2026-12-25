@@ -29,7 +29,7 @@ export type HoverCardProps = {
   className?: string;
 };
 
-/* amami:shared core controlled panel */
+/* amami:shared core controlled panel stay layer float refs child */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -141,9 +141,7 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
-/* amami:end */
 
-/* overlays:shared stay layer float refs child */
 /** True while open and for `ms` after, so an overlay can leave with motion. */
 function useStay(open: boolean, ms = 130) {
   const [held, setHeld] = React.useState(open);
@@ -310,7 +308,7 @@ const after = <E extends React.SyntheticEvent>(theirs: ((e: E) => void) | undefi
   theirs?.(e);
   if (!e.defaultPrevented) ours(e);
 };
-/* overlays:end */
+/* amami:end */
 
 /** Closes the card that is open now; only one shows at a time. */
 let closeOpen: (() => void) | null = null;
