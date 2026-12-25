@@ -1,238 +1,154 @@
 "use client";
 
-import { createElement, type ComponentPropsWithRef, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Badge – a single self-contained file.
- * A small status pill – the one place a status gets its color: a soft tint with matching text, a leading dot or icon,
- * a live dot that pulses softly while something runs, or a round count like 3 or 99+.
- * The styles are injected below, so no extra files are needed.
+ * Badge: a word for a state or a kind, with an optional dot or icon, or a round count.
+ * Self-contained; MIT, amami-ui.
  */
-
-/** An icon from Hugeicons (e.g. `import { Clock01Icon } from "@hugeicons/core-free-icons"`) – drawn inline */
-export type HugeIcon = readonly (readonly [string, { readonly [key: string]: string | number }])[];
 
 export type BadgeTone = "neutral" | "info" | "success" | "warning" | "danger" | "purple";
 
-export type BadgeProps = ComponentPropsWithRef<"span"> & {
-  /** neutral: gray, the default · info: blue, running · success: green, done · warning: orange, needs you · danger: red, failed · purple: a kind, like Beta */
+export type BadgeProps = React.ComponentProps<"span"> & {
+  /** info: running, success: done, warning: needs you, danger: failed, purple: a kind such as Beta */
   tone?: BadgeTone;
-  /** sm: 20px high, 11px text · md: 22px high, 12px text */
   size?: "sm" | "md";
-  /** A small dot in the tone's color before the text */
   dot?: boolean;
-  /** The dot pulses softly – for running, live and recording states */
+  /** The dot pulses while something runs; implies dot */
   live?: boolean;
-  /** An icon before the text: any element (an inline SVG) or a Hugeicons icon object */
-  icon?: ReactNode | HugeIcon;
-  /** Makes it a round count: the number in place of the text, "99+" above max */
+  /** An SVG before the text, in the badge's colour */
+  icon?: React.ReactNode;
+  /** A round count instead of children */
   count?: number;
-  /** The highest count shown in full – above it the badge reads max+ */
+  /** Above it a count reads "99+" */
   max?: number;
 };
 
-export function Badge({ tone = "neutral", size = "sm", dot, live, icon, count, max = 99, className, children, ...rest }: BadgeProps) {
-  // Unknown values fall back to the defaults instead of an unstyled badge
-  const hue = TONES.includes(tone) ? tone : "neutral";
-  const scale = size === "md" ? "md" : "sm";
-  const isCount = typeof count === "number" && Number.isFinite(count);
-  const lead = isCount ? null : live || dot ? "dot" : icon != null && icon !== false ? "icon" : null;
-  // Nothing to say – no text, no count, no mark: no empty pill either (e.g. count={NaN} from missing data)
-  const empty = !isCount && !lead && (children == null || children === false || children === "");
-  if (empty) return null;
+/* amami:shared core series */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-  return (
-    <>
-      {/* React 19 hoists this into <head> once, no matter how many badges render */}
-      <style href="ui-badge" precedence="default">
-        {css}
-      </style>
-      <span
-        className={["ui-bdg", className].filter(Boolean).join(" ")}
-        data-tone={hue}
-        data-size={scale}
-        data-count={isCount ? "" : undefined}
-        data-lead={lead ?? undefined}
-        {...rest}
-      >
-        {lead === "dot" && <span className="ui-bdg__dot" data-live={live ? "" : undefined} aria-hidden="true" />}
-        {lead === "icon" && (
-          <span className="ui-bdg__icon" aria-hidden="true">
-            <Glyph icon={icon} />
-          </span>
-        )}
-        {isCount ? formatCount(count, max) : <span className="ui-bdg__label">{children}</span>}
-      </span>
-    </>
-  );
-}
-
-const TONES: BadgeTone[] = ["neutral", "info", "success", "warning", "danger", "purple"];
-
-/** 7 · 1,234 · 99+ – whole numbers, never below zero, in the reader's own digits */
-const formatCount = (count: number, max: number) => {
-  const n = Math.max(0, Math.floor(count));
-  const top = Math.max(0, Math.floor(Number.isFinite(max) ? max : 99));
-  const format = (v: number) => new Intl.NumberFormat().format(v);
-  return n > top ? `${format(top)}+` : format(n);
-};
-
-const isHugeIcon = (icon: unknown): icon is HugeIcon =>
-  Array.isArray(icon) && icon.length > 0 && icon.every((part) => Array.isArray(part) && typeof part[0] === "string");
-
-/** Draws a Hugeicons icon object as an inline SVG at the badge's stroke; anything else is shown as it is */
-function Glyph({ icon }: { icon: ReactNode | HugeIcon }) {
-  if (!isHugeIcon(icon)) return <>{icon}</>;
-  return (
-    <svg viewBox="0 0 24 24" fill="none" focusable="false">
-      {icon.map(([tag, { key, ...attrs }], i) =>
-        createElement(tag, { ...attrs, key: String(key ?? i), ...("strokeWidth" in attrs ? { strokeWidth: STROKE } : null) }),
-      )}
-    </svg>
-  );
-}
-const STROKE = 2;
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-bdg (see Theming in the docs) */
-.ui-bdg {
-  --ui-bdg-neutral-bg: var(--aui-subtle, #f0f0f0);
-  --ui-bdg-neutral-fg: #616161;
-  --ui-bdg-neutral-dot: #a3a3a3;
-  --ui-bdg-info-bg: var(--aui-info-soft, #eaf1ff);
-  --ui-bdg-info-fg: var(--aui-info, #2456d6);
-  --ui-bdg-success-bg: var(--aui-success-soft, #e6f6ed);
-  --ui-bdg-success-fg: var(--aui-success, #1e8a4f);
-  --ui-bdg-warning-bg: var(--aui-warning-soft, #fff1e0);
-  --ui-bdg-warning-fg: var(--aui-warning, #b25e00);
-  --ui-bdg-danger-bg: var(--aui-danger-soft, #fdecea);
-  --ui-bdg-danger-fg: var(--aui-danger, #c4320a);
-  --ui-bdg-purple-bg: #f4ebfd;
-  --ui-bdg-purple-fg: #8a35d6;
-
-  --bg: var(--ui-bdg-neutral-bg);
-  --fg: var(--ui-bdg-neutral-fg);
-  --dot: currentColor;
-  --h: 20px;
-  --pad: 8px;
-  --lead: 6px;
-  --mark: 12px;
-
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
-  max-width: 100%;
-  height: var(--h);
-  padding: 0 var(--pad);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  letter-spacing: 0;
-  white-space: nowrap;
-  vertical-align: middle;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
-.ui-bdg[data-size="md"] {
-  --h: 22px;
-  --pad: 9px;
-  --lead: 7px;
-  --mark: 13px;
-  gap: 5px;
-  font-size: 12px;
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
 }
-/* A dot or icon in front sits a little closer to the edge, so it looks as far in as the text on the other side */
-.ui-bdg[data-lead] {
-  padding-inline-start: var(--lead);
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
 }
-
-.ui-bdg[data-tone="neutral"] { --dot: var(--ui-bdg-neutral-dot); }
-.ui-bdg[data-tone="info"] { --bg: var(--ui-bdg-info-bg); --fg: var(--ui-bdg-info-fg); }
-.ui-bdg[data-tone="success"] { --bg: var(--ui-bdg-success-bg); --fg: var(--ui-bdg-success-fg); }
-.ui-bdg[data-tone="warning"] { --bg: var(--ui-bdg-warning-bg); --fg: var(--ui-bdg-warning-fg); }
-.ui-bdg[data-tone="danger"] { --bg: var(--ui-bdg-danger-bg); --fg: var(--ui-bdg-danger-fg); }
-.ui-bdg[data-tone="purple"] { --bg: var(--ui-bdg-purple-bg); --fg: var(--ui-bdg-purple-fg); }
-
-/* Long text ends in … instead of pushing the row wider */
-.ui-bdg__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ui-bdg__dot {
-  position: relative;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: 0 1px;
-  border-radius: 50%;
-  background: var(--dot);
-}
-/* Live: a soft halo grows out of the dot and fades, over and over */
-.ui-bdg__dot[data-live]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--dot);
-  animation: ui-bdg-live 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-@keyframes ui-bdg-live {
-  0% { transform: scale(1); opacity: 0.5; }
-  70%, 100% { transform: scale(2.6); opacity: 0; }
-}
-
-.ui-bdg__icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--mark);
-  height: var(--mark);
-}
-.ui-bdg__icon > svg,
-.ui-bdg__icon > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* Count: round, at least as wide as it is high, the number centred */
-.ui-bdg[data-count] {
-  justify-content: center;
-  min-width: var(--h);
-  padding: 0 6px;
-}
-
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ui-bdg__dot[data-live]::after {
-    animation: none;
-    opacity: 0;
-  }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-bdg {
-  --ui-bdg-neutral-bg: var(--aui-subtle, #26262a);
-  --ui-bdg-neutral-fg: #a1a1a6;
-  --ui-bdg-neutral-dot: #6b6b72;
-  --ui-bdg-info-bg: var(--aui-info-soft, #16243f);
-  --ui-bdg-info-fg: var(--aui-info, #8ab4ff);
-  --ui-bdg-success-bg: var(--aui-success-soft, #123020);
-  --ui-bdg-success-fg: var(--aui-success, #5fc88a);
-  --ui-bdg-warning-bg: var(--aui-warning-soft, #3a2610);
-  --ui-bdg-warning-fg: var(--aui-warning, #ffb35c);
-  --ui-bdg-danger-bg: var(--aui-danger-soft, #3b1c14);
-  --ui-bdg-danger-fg: var(--aui-danger, #ff8a7a);
-  --ui-bdg-purple-bg: #2a1c3d;
-  --ui-bdg-purple-fg: #c9a2f5;
+// Six colours for telling things apart (agents, models, series). Fixed order, checked for
+// colour-blind separation in both themes. Fills and lines only: text stays in --ink or --muted.
+const seriesCss = `
+.ami { --c1: #0070f3; --c2: #008573; --c3: #d98200; --c4: #eb367f; --c5: #7928ca; --c6: #5f8f00; --c0: #8f8f8f; }
+:is(.dark, [data-theme="dark"]) .ami { --c1: #3291ff; --c2: #0f9482; --c3: #d98a1a; --c4: #eb367f; --c5: #9d5bd2; --c6: #7da32b; --c0: #7d7d7d; }
+`;
+
+function SeriesStyle() {
+  return <style href="ami-series-2" precedence="ami-base">{seriesCss}</style>;
 }
+/* amami:end */
+
+export function Badge({ children, tone = "neutral", size = "sm", dot, live, icon, count, max = 99, className, ...props }: BadgeProps) {
+  const n = count !== undefined && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : undefined;
+  // toLocaleString without a locale would differ between server and browser
+  const text = n !== undefined ? (n > max ? `${max.toLocaleString("en-US")}+` : n.toLocaleString("en-US")) : count === undefined ? children : null;
+  const hasText = text !== null && text !== undefined && text !== false && text !== "";
+  const marked = dot || live;
+  if (!hasText && !marked && !icon) return null;
+  return (
+    <span {...props} className={cx("ami ami-badge", className)} data-tone={tone} data-size={size} data-count={n !== undefined || undefined}>
+      <Base />
+      <SeriesStyle />
+      <style href="ami-badge-1" precedence="ami">{css}</style>
+      {marked && <span className="ami-badge__dot" data-live={live || undefined} aria-hidden="true" />}
+      {icon && <span className="ami-badge__icon" aria-hidden="true">{icon}</span>}
+      {hasText && <span className="ami-badge__text">{text}</span>}
+    </span>
+  );
+}
+
+const css = `
+.ami-badge { --tone: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; height: 20px; padding: 0 7px; border-radius: 99px; background: var(--fill); color: var(--body); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; vertical-align: middle; }
+.ami-badge[data-size="md"] { height: 24px; padding: 0 9px; line-height: 24px; font-size: 13px; }
+.ami-badge[data-tone="info"] { --tone: var(--accent); }
+.ami-badge[data-tone="success"] { --tone: var(--good); }
+.ami-badge[data-tone="warning"] { --tone: var(--warn); }
+.ami-badge[data-tone="danger"] { --tone: var(--bad); }
+.ami-badge[data-tone="purple"] { --tone: var(--c5); }
+.ami-badge:not([data-tone="neutral"]) { background: color-mix(in srgb, var(--tone) 9%, var(--surface)); color: var(--tone); }
+/* A series colour is never text, so the kind keeps ink on its tint */
+.ami-badge[data-tone="purple"] { background: color-mix(in srgb, var(--c5) 14%, var(--surface)); color: var(--ink); }
+.ami-badge[data-count] { min-width: 20px; padding: 0 6px; }
+.ami-badge[data-count][data-size="md"] { min-width: 24px; padding: 0 7px; }
+.ami-badge__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ami-badge__icon { display: flex; flex: none; color: var(--tone); }
+.ami-badge__icon svg { width: 12px; height: 12px; }
+.ami-badge__dot { position: relative; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
+.ami-badge__dot[data-live]::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--tone); animation: ami-badge-halo 1.8s ease-out infinite; }
+@keyframes ami-badge-halo { from { opacity: 0.5; transform: scale(1); } 70%, to { opacity: 0; transform: scale(2.6); } }
+@media (forced-colors: active) { .ami-badge { border: 1px solid; } }
+@media (prefers-reduced-motion: reduce) { .ami-badge__dot[data-live]::after { content: none; } }
 `;

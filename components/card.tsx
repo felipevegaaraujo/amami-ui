@@ -1,245 +1,164 @@
 "use client";
 
-import { Children, isValidElement, type ComponentPropsWithRef, type ElementType, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Card – a single self-contained file.
- * A white card on a gray tray, like the classic items: a header with title, quiet line and an action, the content –
- * and a footer that sits on the tray below the card. It can be a whole click target (a link or button in its title
- * covers the card) and show that it is selected with a darker tray.
- * The styles are injected below, so no extra files are needed.
+ * Card: header, content and footer for one thing on a page. Interactive cards are one click
+ * target through the link or button in the title. Self-contained; MIT, amami-ui.
  */
 
-type CardElement = "div" | "section" | "article" | "li";
-
-export type CardProps = ComponentPropsWithRef<"div"> & {
-  /** The element it renders as – section or article for a landmark-like card, li inside a list of cards */
-  as?: CardElement;
-  /**
-   * The whole card is a click target: it lifts on hover, and a link or button in its title (CardHeader's title)
-   * covers the card – other buttons inside stay clickable on their own
-   */
+export type CardProps = React.ComponentProps<"div"> & {
+  as?: "div" | "section" | "article" | "li";
+  /** The link or button in the title covers the whole card; other controls stay their own targets */
   interactive?: boolean;
-  /** Shown as picked: a darker tray and a firmer edge. Put aria-pressed or aria-current on the title's button or link */
+  /** Shown as picked. Say it too: aria-pressed or aria-current on the title's button or link */
   selected?: boolean;
 };
 
-export function Card({ as = "div", interactive, selected, className, children, ...rest }: CardProps) {
-  const Tag = (["div", "section", "article", "li"].includes(as) ? as : "div") as ElementType;
-  // The footer sits on the gray tray under the white card – everything else goes inside the card
-  const items = Children.toArray(children);
-  const isFoot = (c: unknown) => isValidElement(c) && c.type === CardFooter;
-  const main = items.filter((c) => !isFoot(c));
-  const foot = items.filter(isFoot);
+export type CardHeaderProps = Omit<React.ComponentProps<"div">, "title"> & {
+  /** A link or button here makes an interactive card clickable */
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  icon?: React.ReactNode;
+  /** At the end of the title line: an icon button, a menu, a badge */
+  action?: React.ReactNode;
+  titleAs?: "h2" | "h3" | "h4" | "p";
+};
+
+/* amami:shared core */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+/* amami:end */
+
+export function Card({ as = "div", interactive, selected, className, ...props }: CardProps) {
+  // The props of these four elements are the same; only the ref's type differs
+  const Tag = as as "div";
   return (
     <>
-      {/* React 19 hoists this into <head> once, no matter how many cards render */}
-      <style href="ui-card" precedence="default">
-        {css}
-      </style>
-      <Tag
-        className={["ui-crd", className].filter(Boolean).join(" ")}
-        data-interactive={interactive ? "" : undefined}
-        data-selected={selected ? "" : undefined}
-        {...rest}
-      >
-        {main.length > 0 && <div className="ui-crd__card">{main}</div>}
-        {foot}
-      </Tag>
+      <Base />
+      <style href="ami-box-1" precedence="ami">{css}</style>
+      <Tag {...props} className={cx("ami ami-box", className)} data-interactive={interactive || undefined} data-selected={selected || undefined} />
     </>
   );
 }
 
-export type CardHeaderProps = Omit<ComponentPropsWithRef<"div">, "title"> & {
-  /** The title – text, or a link / button that makes the whole card clickable when the Card is interactive */
-  title?: ReactNode;
-  /** A quiet line or two under the title */
-  description?: ReactNode;
-  /** Something small at the start: an icon, a logo, an agent's mark */
-  icon?: ReactNode;
-  /** Something at the end of the title line: an icon button, a menu, a badge */
-  action?: ReactNode;
-  /** The title's element – h3 by default; pick the level that fits the page's outline */
-  titleAs?: "h2" | "h3" | "h4" | "p";
-};
-
-export function CardHeader({ title, description, icon, action, titleAs = "h3", className, children, ...rest }: CardHeaderProps) {
-  const Title = (["h2", "h3", "h4", "p"].includes(titleAs) ? titleAs : "h3") as ElementType;
-  const has = (n: ReactNode) => n != null && n !== false && n !== "";
+export function CardHeader({ title, description, icon, action, titleAs: Title = "h3", children, className, ...props }: CardHeaderProps) {
   return (
-    <div className={["ui-crd__head", className].filter(Boolean).join(" ")} {...rest}>
-      {has(icon) && <span className="ui-crd__icon">{icon}</span>}
-      <div className="ui-crd__titles">
-        {has(title) && <Title className="ui-crd__title">{title}</Title>}
-        {has(description) && <p className="ui-crd__desc">{description}</p>}
-        {children}
+    <div {...props} className={cx("ami-box__head", className)}>
+      {icon && <span className="ami-box__icon">{icon}</span>}
+      <div className="ami-box__text">
+        {title && <Title className="ami-box__title">{title}</Title>}
+        {description && <div className="ami-box__about">{description}</div>}
+        {children && <div className="ami-box__more">{children}</div>}
       </div>
-      {has(action) && <div className="ui-crd__action">{action}</div>}
+      {action && <div className="ami-box__action">{action}</div>}
     </div>
   );
 }
 
-export type CardContentProps = ComponentPropsWithRef<"div">;
-
-export function CardContent({ className, ...rest }: CardContentProps) {
-  return <div className={["ui-crd__body", className].filter(Boolean).join(" ")} {...rest} />;
+export function CardContent({ className, ...props }: React.ComponentProps<"div">) {
+  return <div {...props} className={cx("ami-box__body", className)} />;
 }
 
-export type CardFooterProps = ComponentPropsWithRef<"div">;
-
-/** A row on the tray under the card: a status or meta on the start, buttons on the end (give the first button margin-inline-start: auto). Put it directly inside Card */
-export function CardFooter({ className, ...rest }: CardFooterProps) {
-  return <div className={["ui-crd__foot", className].filter(Boolean).join(" ")} {...rest} />;
+export function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return <div {...props} className={cx("ami-box__foot", className)} />;
 }
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors as variables – override them on .ui-crd (see Theming in the docs) */
-.ui-crd {
-  --ui-crd-tray: var(--aui-subtle, #f0f0f0);
-  --ui-crd-tray-selected: #e6e6e6;
-  --ui-crd-surface: var(--aui-surface, #ffffff);
-  --ui-crd-strong: var(--aui-ink, #171717);
-  --ui-crd-ink: var(--aui-ink, #404040);
-  --ui-crd-muted: var(--aui-muted, #6b6b6b);
-  --ui-crd-faint: #8f8f8f;
-  --ui-crd-line: var(--aui-border, #ececec);
-  --ui-crd-line-strong: var(--aui-border-strong, #d9d9d9);
-  --ui-crd-shadow: var(--aui-shadow-card, 0 0 0 1px var(--ui-crd-line), 0 1px 2px rgba(0, 0, 0, 0.04));
-  --ui-crd-shadow-hover: 0 0 0 1px var(--ui-crd-line-strong), 0 2px 6px -1px rgba(0, 0, 0, 0.08);
-  --ui-crd-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-crd-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  --ui-crd-pad: 16px;
-
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  min-width: 0;
-  margin: 0;
-  padding: 4px;
-  border-radius: var(--ui-crd-radius);
-  background: var(--ui-crd-tray);
-  color: var(--ui-crd-ink);
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: start;
-  list-style: none;
-  -webkit-font-smoothing: antialiased;
-  transition: background-color 160ms ease;
-}
-.ui-crd *, .ui-crd *::before, .ui-crd *::after { box-sizing: border-box; }
-
-/* The white card on the tray */
-.ui-crd__card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: var(--ui-crd-pad);
-  border-radius: var(--aui-radius-lg, 16px);
-  background: var(--ui-crd-surface);
-  box-shadow: var(--ui-crd-shadow);
-  transition: box-shadow 160ms ease;
-}
-
-/* ----- Header: icon · title and quiet line · action ----- */
-.ui-crd__head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.ui-crd__icon { display: flex; flex: none; align-items: center; justify-content: center; min-width: 20px; min-height: 20px; color: var(--ui-crd-muted); }
-.ui-crd__icon > svg { display: block; width: 16px; height: 16px; }
-.ui-crd__titles { display: grid; flex: 1; gap: 2px; min-width: 0; }
-.ui-crd__title { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: -0.01em; color: var(--ui-crd-strong); overflow-wrap: anywhere; }
-.ui-crd__desc { margin: 0; font-size: 13px; line-height: 20px; color: var(--ui-crd-muted); overflow-wrap: anywhere; }
-/* The action sits on the title's line, centred on it – a 32px button reaches 6px above and below */
-.ui-crd__action { display: flex; flex: none; align-items: center; gap: 4px; height: 20px; }
-
-/* ----- Content ----- */
-.ui-crd__body { min-width: 0; overflow-wrap: anywhere; }
-
-/* ----- Footer on the tray: text lines up with the card's text, a 32px button sits 6px from the tray's edges ----- */
-.ui-crd__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 40px;
-  padding-block: 4px 0;
-  padding-inline: var(--ui-crd-pad) 2px;
-  font-size: 12.5px;
-  line-height: 18px;
-  color: var(--ui-crd-faint);
-}
-/* A footer alone, without a card above it */
-.ui-crd__foot:first-child { padding-block: 0; }
-
-/* ----- Interactive: the whole card is a click target ----- */
-.ui-crd[data-interactive] { cursor: pointer; }
-.ui-crd[data-interactive]:hover .ui-crd__card { box-shadow: var(--ui-crd-shadow-hover); }
-/* The title's link or button reads like the title and stretches over the whole card */
-.ui-crd[data-interactive] .ui-crd__title :is(a, button) {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: inherit;
-  text-decoration: none;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.ui-crd[data-interactive] .ui-crd__title :is(a, button)::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: var(--ui-crd-radius);
-}
-/* Other controls in the card stay clickable above the stretched title */
-.ui-crd[data-interactive] :is(a, button, input, select, textarea, label, summary, [tabindex]):not(.ui-crd__title *) {
-  position: relative;
-  z-index: 1;
-}
-/* The ring goes around the whole tray, not the title text */
-.ui-crd[data-interactive] .ui-crd__title :is(a, button):focus-visible { outline: none; }
-.ui-crd[data-interactive] .ui-crd__title :is(a, button):focus-visible::after {
-  outline: 2px solid var(--ui-crd-focus);
-  outline-offset: 2px;
-}
-
-/* ----- Selected: a darker tray and a firmer edge, no colored ring ----- */
-.ui-crd[data-selected] { background: var(--ui-crd-tray-selected); }
-.ui-crd[data-selected] .ui-crd__card { box-shadow: 0 0 0 1px var(--ui-crd-line-strong), 0 1px 2px rgba(0, 0, 0, 0.04); }
-
-/* Touch screens: no hover lift that sticks after a tap */
-@media (hover: none) {
-  .ui-crd[data-interactive]:hover:not([data-selected]) .ui-crd__card { box-shadow: var(--ui-crd-shadow); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-crd, .ui-crd__card { transition: none; }
-}
-/* Windows high contrast: shadows are dropped – a border keeps the card's edge */
-@media (forced-colors: active) {
-  .ui-crd__card { border: 1px solid CanvasText; }
-  .ui-crd[data-selected] { outline: 2px solid Highlight; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-crd {
-  --ui-crd-tray: var(--aui-subtle, #111113);
-  --ui-crd-tray-selected: #26262a;
-  --ui-crd-surface: var(--aui-surface, #19191b);
-  --ui-crd-strong: var(--aui-ink, #ededed);
-  --ui-crd-ink: var(--aui-ink, #c8c8cc);
-  --ui-crd-muted: var(--aui-muted, #a1a1a6);
-  --ui-crd-faint: #8b8b92;
-  --ui-crd-line: var(--aui-border, #2a2a2e);
-  --ui-crd-line-strong: var(--aui-border-strong, #3a3a40);
-  --ui-crd-shadow: var(--aui-shadow-card, 0 0 0 1px var(--ui-crd-line));
-  --ui-crd-shadow-hover: 0 0 0 1px var(--ui-crd-line-strong), 0 2px 6px rgba(0, 0, 0, 0.4);
-  --ui-crd-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-}
+const css = `
+.ami-box { position: relative; isolation: isolate; display: flex; flex-direction: column; width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; transition: border-color 160ms, background-color 160ms; }
+.ami-box__head { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
+.ami-box__icon { display: flex; flex: none; align-items: center; min-height: 24px; color: var(--muted); }
+.ami-box__text { flex: 1; min-width: 0; }
+.ami-box .ami-box__title { margin: 0; padding: 2px 0; font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: -0.02em; }
+.ami-box__about { color: var(--muted); }
+.ami-box__more { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+/* As tall as the title line, so a taller control is centred on it without moving it */
+.ami-box__action { display: flex; flex: none; align-items: center; gap: 4px; height: 24px; }
+.ami-box__body { padding: 0 16px 16px; color: var(--body); }
+.ami-box__body:first-child { padding-top: 16px; }
+.ami-box__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; margin-top: auto; padding: 7px 16px; border-top: 1px solid var(--line); border-radius: 0 0 11px 11px; background: var(--bg); color: var(--muted); font-size: 12px; }
+.ami-box__title > :is(a, button) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.ami-box__title > a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ami-box[data-selected] { border-color: var(--strong); background: var(--fill); }
+.ami-box[data-selected] > .ami-box__foot { border-color: var(--strong); background: none; }
+.ami-box[data-interactive] .ami-box__title > :is(a, button) { text-decoration: none; }
+.ami-box[data-interactive] .ami-box__title > :is(a, button)::after { content: ""; position: absolute; inset: -1px; border-radius: 12px; }
+.ami-box[data-interactive] .ami-box__title > :is(a, button):focus-visible { outline: none; }
+.ami-box[data-interactive] .ami-box__title > :is(a, button):focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+:where(.ami-box[data-interactive]) :where(a, button, input, select, textarea, label, summary):where(:not(.ami-box__title > *)) { position: relative; z-index: 1; }
+@media (hover: hover) { .ami-box[data-interactive]:hover { border-color: var(--strong); } .ami-box[data-interactive][data-selected]:hover { border-color: var(--muted); } }
+.ami-box[data-interactive]:has(.ami-box__title > :is(a, button):active) { background: var(--fill); }
+@media (forced-colors: active) { .ami-box[data-selected] { border-color: Highlight; } }
+@media (prefers-reduced-motion: reduce) { .ami-box { transition: none; } }
 `;

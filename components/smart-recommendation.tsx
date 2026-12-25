@@ -1,478 +1,458 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Smart Recommendation – a suggestion card with a confidence signal, alternatives and one-click accept, in a single
- * self-contained file. Fold it away, pick an alternative instead, accept and undo.
- * The styles are injected below, so no extra files are needed.
+ * Smart Recommendation: one suggestion with why and how sure, other choices behind it, and
+ * accept with undo. Self-contained; MIT, amami-ui.
  */
 
 export type Recommendation = {
   id: string;
-  /** Short name, used in the accept button, e.g. "Incremental sync" */
   label: string;
-  /** One sentence why – shown in the card */
-  reason: ReactNode;
-  /** 0 = no signal, 1 = weak, 2 = good, 3 = strong */
-  signal: 0 | 1 | 2 | 3;
+  /** Why it fits, in a line or two */
+  reason: string;
+  /** How sure: 0 to 3 */
+  signal: number;
 };
 
 export type SmartRecommendationProps = {
-  title?: string;
-  /** First entry is the recommendation, the rest are offered as alternatives */
+  /** The first is recommended, the rest are alternatives */
   options: Recommendation[];
-  onAccept?: (option: Recommendation) => void;
-  onUndo?: (option: Recommendation) => void;
+  /** Return a promise to wait for it; a rejection leaves the choice open */
+  onAccept?: (option: Recommendation) => unknown;
+  onUndo?: (option: Recommendation) => unknown;
+  /** Starts unfolded */
   defaultOpen?: boolean;
+  title?: string;
   className?: string;
 };
 
-const signalText = ["No signal", "Weak signal", "Good signal", "Strong signal"];
-/** Any signal outside 0–3 (NaN, "3", 7, -1) is read as the nearest valid level, NaN as no signal */
-const level = (s: unknown): 0 | 1 | 2 | 3 => {
-  const n = Math.round(Number(s));
-  return (Number.isFinite(n) ? Math.min(3, Math.max(0, n)) : 0) as 0 | 1 | 2 | 3;
+/* amami:shared core mark panel icon act firm keep motion */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
+
+// Shape carries the meaning; colour only backs it up. Solid marks want a look, rings don't.
+const MARKS: Record<MarkState, { solid?: boolean; path?: string }> = {
+  queued: {},
+  running: { path: "M8 2a6 6 0 0 1 6 6" },
+  waiting: { solid: true, path: "M8 4.8v3.9M8 11.2h.01" },
+  done: { solid: true, path: "M5.2 8.3 7.2 10.3 10.9 6" },
+  failed: { solid: true, path: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" },
+  stopped: { path: "M6 6h4v4H6z" },
 };
-/** "Incremental sync" → "incremental sync", but "AWS backup" and "S3 sync" keep their capitals */
-const lowerFirst = (s: string) => (/^\p{Lu}\p{Ll}/u.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 
-export function SmartRecommendation({
-  title = "Smart recommendation",
-  options,
-  onAccept,
-  onUndo,
-  defaultOpen = true,
-  className,
-}: SmartRecommendationProps) {
-  // By position, so two options with the same id stay apart
-  const [chosen, setChosen] = useState(0);
-  const [accepted, setAccepted] = useState<number | null>(null);
-  const [open, setOpen] = useState(defaultOpen);
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  // When the button sits at the start of its row (long labels push the actions onto their own row), the menu opens
-  // to the right instead of past the card's left edge
-  const [flip, setFlip] = useState(false);
-  useLayoutEffect(() => {
-    const alt = menuRef.current;
-    const pop = alt?.querySelector<HTMLElement>(".ui-sr__menu");
-    const card = alt?.closest<HTMLElement>(".ui-sr");
-    if (!menu || !alt || !pop || !card || getComputedStyle(alt).position === "static") return setFlip(false);
-    // Some slack: a menu that only grazes the edge (as in the demo) keeps opening to the left
-    setFlip(alt.getBoundingClientRect().right - pop.offsetWidth < card.getBoundingClientRect().left - 24);
-  }, [menu]);
+const markCss = `
+.ami-mark { display: inline-block; flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ami-mark svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ami-mark [data-solid] { fill: currentColor; }
+.ami-mark [data-solid] + path { stroke: var(--surface); }
+.ami-mark[data-state="queued"] circle { stroke-dasharray: 2.1 2.6; }
+.ami-mark[data-state="running"] { color: var(--accent); }
+.ami-mark[data-state="running"] circle { opacity: 0.25; }
+.ami-mark[data-state="running"] path { transform-origin: 8px 8px; animation: ami-turn 900ms linear infinite; }
+.ami-mark[data-state="stopped"] path { fill: currentColor; stroke-width: 0; }
+.ami-mark[data-state="waiting"] { color: var(--warn); }
+.ami-mark[data-state="failed"] { color: var(--bad); }
+.ami-mark[data-state="done"] { color: var(--ink); }
+@keyframes ami-turn { to { transform: rotate(360deg); } }
+`;
 
-  useEffect(() => {
-    if (!menu) return;
-    const away = (e: PointerEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
-    window.addEventListener("pointerdown", away);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("pointerdown", away);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [menu]);
-
-  const at = chosen < options.length ? chosen : 0;
-  const current = options[at];
-  // Nothing to recommend – render nothing rather than crash
-  if (!current) return null;
-  const isRecommended = at === 0;
-  const done = accepted === at;
-  const signal = level(current.signal);
-  const acceptText = `Accept ${lowerFirst(String(current.label))}`;
-
+function Mark({ state }: { state: MarkState }) {
+  const { solid, path } = MARKS[state];
   return (
-    <>
-      <style href="ui-smart-recommendation" precedence="default">
-        {css}
-      </style>
-      <section className={["ui-sr", className].filter(Boolean).join(" ")} aria-label={title} data-accepted={done || undefined}>
-        <div className="ui-sr__card">
-          <button type="button" className="ui-sr__head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            <SparkIcon />
-            <span className="ui-sr__title" dir="auto" title={title}>
-            {title}
-          </span>
-            {!isRecommended && <span className="ui-sr__pill">Alternative</span>}
-            <span className="ui-sr__chevron">
-              <Icon d="m4.5 6.25 3.5 3.5 3.5-3.5" />
-            </span>
-          </button>
-          <div className="ui-sr__body" data-open={open || undefined} inert={!open}>
-            <p className="ui-sr__reason" key={at} dir="auto">
-              {current.reason}
-            </p>
-          </div>
-        </div>
-
-        <footer className="ui-sr__foot">
-          <span className="ui-sr__signal" data-level={signal} title={signalText[signal]}>
-            <span className="ui-sr__bars" aria-hidden="true">
-              {[1, 2, 3].map((n) => (
-                <span key={n} data-on={signal >= n || undefined} />
-              ))}
-            </span>
-            {signalText[signal]}
-          </span>
-
-          <div className="ui-sr__actions">
-            {options.length > 1 && !done && (
-              <div className="ui-sr__alt" ref={menuRef}>
-                <button
-                  type="button"
-                  className="ui-sr__btn"
-                  aria-haspopup="menu"
-                  aria-expanded={menu}
-                  onClick={() => setMenu((m) => !m)}
-                >
-                  Alternatives
-                </button>
-                {menu && (
-                  <div className="ui-sr__menu" role="menu" data-flip={flip || undefined}>
-                    {options.map((o, i) => (
-                      <button
-                        key={`${o.id}-${i}`}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={i === at}
-                        className="ui-sr__option"
-                        onClick={() => {
-                          setChosen(i);
-                          setMenu(false);
-                          setOpen(true);
-                        }}
-                      >
-                        <span className="ui-sr__option-label">
-                          <span className="ui-sr__option-name" dir="auto" title={o.label}>
-                            {o.label}
-                          </span>
-                          {i === 0 && <span className="ui-sr__tag">Recommended</span>}
-                        </span>
-                        <span className="ui-sr__mini" data-level={level(o.signal)} aria-label={signalText[level(o.signal)]}>
-                          {[1, 2, 3].map((n) => (
-                            <span key={n} data-on={level(o.signal) >= n || undefined} />
-                          ))}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {done ? (
-              <>
-                <span className="ui-sr__done" role="status">
-                  <Icon d="m3.5 8.5 3 3 6-7" size={14} />
-                  <span className="ui-sr__done-text" title={`${current.label} accepted`}>
-                    <bdi>{current.label}</bdi> accepted
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="ui-sr__btn"
-                  onClick={() => {
-                    setAccepted(null);
-                    onUndo?.(current);
-                  }}
-                >
-                  Undo
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="ui-sr__btn ui-sr__btn--primary"
-                title={acceptText}
-                onClick={() => {
-                  setAccepted(at);
-                  setMenu(false);
-                  onAccept?.(current);
-                }}
-              >
-                <span className="ui-sr__btn-text">{acceptText}</span>
-              </button>
-            )}
-          </div>
-        </footer>
-      </section>
-    </>
+    <span className="ami-mark" data-state={state} aria-hidden="true">
+      <style href="ami-mark-2" precedence="ami-base">{markCss}</style>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" data-solid={solid ? "" : undefined} />
+        {path && <path d={path} />}
+      </svg>
+    </span>
   );
 }
 
-const SparkIcon = () => (
-  <svg className="ui-sr__spark" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M9 3.5H4A1.5 1.5 0 0 0 2.5 5v7A1.5 1.5 0 0 0 4 13.5h7a1.5 1.5 0 0 0 1.5-1.5V8" />
-    <path d="M12.5 1.5v4M10.5 3.5h4" />
-  </svg>
-);
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
 
-const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
-  <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={d} />
-  </svg>
-);
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-sr {
-  --ui-sr-tray: var(--aui-subtle, #f0f0f0);
-  --ui-sr-card: var(--aui-surface, #ffffff);
-  --ui-sr-ink: var(--aui-ink, #171717);
-  --ui-sr-text: var(--aui-ink, #404040);
-  --ui-sr-muted: var(--aui-muted, #8f8f8f);
-  --ui-sr-accent: var(--aui-blue, #4fb0fe);
-  --ui-sr-ok: var(--aui-success, #1e8a4f);
-  --ui-sr-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-sr-accent-text: var(--aui-blue, #4fb0fe);
-  --ui-sr-border: var(--aui-border, #e5e5e5);
-  --ui-sr-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-  --ui-sr-head-hover: var(--aui-subtle, #f8f8f8);
-  --ui-sr-pill: #f4f0ff;
-  --ui-sr-pill-text: var(--aui-purple, #a651f0);
-  --ui-sr-bar: #d4d4d4;
-  --ui-sr-btn: var(--aui-surface, #fff);
-  --ui-sr-btn-hover: #f7f7f7;
-  --ui-sr-menu: var(--aui-overlay, #fff);
-  --ui-sr-option-hover: var(--aui-subtle, #f5f5f5);
-  --ui-sr-option-on: #f5f8ff;
-  --ui-sr-tag: #eef7ff;
-  --ui-sr-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 440px;
-  container-type: inline-size;
-  /* Like the Chat Composer: the white card on a gray tray, the actions live in the tray below */
-  background: var(--ui-sr-tray);
-  /* The gray tray frames the white card on every side */
-  padding: 6px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 6px);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  color: var(--ui-sr-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-sr *, .ui-sr *::before, .ui-sr *::after { box-sizing: border-box; }
-.ui-sr button { margin: 0; font: inherit; color: inherit; cursor: pointer; }
-.ui-sr button:focus-visible { outline: 2px solid var(--ui-sr-focus); outline-offset: 2px; }
-
-.ui-sr__card {
-  padding: 6px 8px 8px;
-  background: var(--ui-sr-card);
-  border: 1px solid var(--ui-sr-border);
-  border-radius: var(--aui-radius-lg, 16px);
-  box-shadow: var(--ui-sr-shadow);
-}
-.ui-sr__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 40px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-lg, 16px) - 4px);
-  background: transparent;
-  text-align: left;
-  transition: background-color 140ms ease;
-}
-.ui-sr__head:hover { background: var(--ui-sr-head-hover); }
-.ui-sr button.ui-sr__head:focus-visible { outline-offset: -2px; }
-.ui-sr__spark { flex: none; color: var(--ui-sr-accent-text); }
-.ui-sr__title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; font-weight: 500; }
-.ui-sr__pill {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--ui-sr-pill);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ui-sr-pill-text);
-}
-.ui-sr__chevron { display: grid; margin-left: auto; color: var(--ui-sr-muted); transition: transform 280ms var(--ui-sr-ease); }
-.ui-sr__head[aria-expanded="false"] .ui-sr__chevron { transform: rotate(-90deg); }
-.ui-sr__body {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 340ms var(--ui-sr-ease);
-}
-.ui-sr__body[data-open] { grid-template-rows: 1fr; }
-.ui-sr__reason {
-  min-height: 0;
-  overflow: hidden;
-  margin: 0;
-  padding: 0 10px;
-  font-size: 14px;
-  line-height: 21px;
-  color: var(--ui-sr-text);
-  text-align: start;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  animation: ui-sr-swap 360ms var(--ui-sr-ease);
-}
-.ui-sr__body[data-open] .ui-sr__reason { padding-bottom: 8px; }
-.ui-sr__reason strong { font-weight: 500; color: var(--ui-sr-ink); }
-
-.ui-sr__foot {
-  display: flex;
-  align-items: center;
-  /* Narrow containers: the actions move below the signal instead of running out of the tray */
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 10px;
-  min-height: 50px;
-  padding: 8px 8px 8px 16px;
-}
-.ui-sr__signal {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  white-space: nowrap;
-  color: var(--ui-sr-muted);
-}
-.ui-sr__bars, .ui-sr__mini { display: inline-flex; align-items: flex-end; gap: 2px; }
-.ui-sr__bars span, .ui-sr__mini span {
-  width: 3px;
-  border-radius: 1px;
-  background: var(--ui-sr-bar);
-  transition: background-color 260ms ease;
-}
-.ui-sr__bars span:nth-child(1), .ui-sr__mini span:nth-child(1) { height: 6px; }
-.ui-sr__bars span:nth-child(2), .ui-sr__mini span:nth-child(2) { height: 9px; }
-.ui-sr__bars span:nth-child(3), .ui-sr__mini span:nth-child(3) { height: 12px; }
-/* Scoped to the card, so other components with data-level on the page keep their colors */
-.ui-sr [data-level="1"] > span[data-on] { background: var(--aui-amber, #e8b000); }
-.ui-sr [data-level="2"] > span[data-on] { background: var(--ui-sr-accent); }
-.ui-sr [data-level="3"] > span[data-on] { background: var(--ui-sr-ok); }
-.ui-sr__signal[data-level="0"] .ui-sr__bars span:first-child { background: #8f8f8f; }
-
-/* Never wider than the row – a long label shortens in its button instead of running out of the tray */
-.ui-sr__actions { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-left: auto; }
-.ui-sr__alt, .ui-sr__actions > .ui-sr__btn:not(.ui-sr__btn--primary) { flex: none; }
-.ui-sr__btn {
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--aui-radius, 10px);
-  background: var(--ui-sr-btn);
-  box-shadow: 0 0 0 1px var(--ui-sr-border), 0 1px 2px rgba(0, 0, 0, 0.04);
-  font-size: 13px !important;
-  font-weight: 500;
-  min-width: 0;
-  max-width: 100%;
-  white-space: nowrap;
-  transition: background-color 160ms ease, transform 160ms ease;
-}
-.ui-sr__btn--primary { display: inline-flex; align-items: center; }
-.ui-sr__btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ui-sr__btn:hover { background: var(--ui-sr-btn-hover); }
-.ui-sr__btn:active { transform: scale(0.98); }
-.ui-sr__btn--primary {
-  background: linear-gradient(#323137, #201e25);
-  box-shadow: 0 0 0 1px #0d0d0d, 0 2px 4px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  color: #fff !important;
-}
-.ui-sr__btn--primary:hover { background: linear-gradient(#3b3a41, #26242b); }
-.ui-sr__done {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-right: 4px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ui-sr-ok);
-  animation: ui-sr-swap 300ms var(--ui-sr-ease);
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
-.ui-sr__alt { position: relative; }
-.ui-sr__menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 5;
-  display: grid;
-  gap: 2px;
-  /* The column never grows with a long name; a long list scrolls */
-  grid-template-columns: minmax(0, 1fr);
-  width: 260px;
-  max-height: min(320px, 60vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  border-radius: calc(var(--aui-radius-lg, 16px) - 4px);
-  background: var(--ui-sr-menu);
-  box-shadow: var(--aui-shadow-popover, 0 0 0 1px var(--ui-sr-border), 0 12px 30px -8px rgba(0, 0, 0, 0.2));
-  animation: ui-sr-drop 180ms var(--ui-sr-ease);
-}
-.ui-sr__menu[data-flip] { right: auto; left: 0; }
-/* Narrow: the actions sit on their own row – the menu lines up with its right edge so it stays inside */
-@container (max-width: 420px) {
-  .ui-sr__actions { position: relative; }
-  .ui-sr__alt { position: static; }
-  .ui-sr__menu { width: min(260px, 100cqw - 24px); }
-}
-.ui-sr__option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 1px);
-  background: transparent;
-  font-size: 13px !important;
-  text-align: left;
-}
-.ui-sr__option:hover { background: var(--ui-sr-option-hover); }
-.ui-sr__option[aria-checked="true"] { background: var(--ui-sr-option-on); }
-.ui-sr button.ui-sr__option:focus-visible { outline-offset: -2px; }
-.ui-sr__option-label { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
-.ui-sr__option-name, .ui-sr__done-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-sr__tag, .ui-sr__mini { flex: none; }
-.ui-sr__tag { padding: 0 6px; border-radius: 999px; background: var(--ui-sr-tag); font-size: 10.5px; font-weight: 500; line-height: 16px; color: var(--ui-sr-accent-text); }
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
 
-@keyframes ui-sr-swap { from { opacity: 0; transform: translateY(2px); } }
-@keyframes ui-sr-drop { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+/** One action at a time. A handler that throws or rejects changes nothing, and `failed` keeps its key. */
+function useAct() {
+  const lock = React.useRef(false);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState<string | null>(null);
+  const run = async (key: string, work: () => unknown, done?: () => void) => {
+    if (lock.current) return;
+    lock.current = true;
+    setFailed(null);
+    try {
+      const result = work();
+      if (result instanceof Promise) {
+        setBusy(key);
+        await result;
+      }
+      done?.();
+    } catch {
+      setFailed(key);
+    } finally {
+      lock.current = false;
+      setBusy(null);
+    }
+  };
+  return { busy, failed, run };
+}
+
+/** For buttons that decide: the second click of a double click and a held Enter don't count. */
+const firm = (act: () => void) => ({
+  onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
+});
+
+/** When the focused element is removed, focus goes to `next()` instead of back to the page. */
+function useKeepFocus(next: () => HTMLElement | null | undefined) {
+  const held = React.useRef<Element | null>(null);
+  React.useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    next()?.focus();
+  });
+  return {
+    onFocus: (e: React.FocusEvent) => { held.current = e.target; },
+    onBlur: () => { held.current = null; },
+  };
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .ui-sr__reason, .ui-sr__done, .ui-sr__menu { animation: none; }
-  .ui-sr__body, .ui-sr__chevron { transition: none; }
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+/* amami:end */
+
+const SIGNALS = ["No signal", "Weak signal", "Fair signal", "Strong signal"];
+const level = (signal: number) => Math.min(3, Math.max(0, Math.round(signal) || 0));
+
+function Signal({ value }: { value: number }) {
+  return (
+    <span className="ami-suggest__signal">
+      <span aria-hidden="true">{[1, 2, 3].map((n) => <i key={n} data-on={n <= value || undefined} style={{ height: 2 + n * 3 }} />)}</span>
+      {SIGNALS[value]}
+    </span>
+  );
 }
 
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-sr {
-  --ui-sr-tray: var(--aui-subtle, #161618);
-  --ui-sr-card: var(--aui-surface, #232326);
-  --ui-sr-ink: var(--aui-ink, #ededed);
-  --ui-sr-text: var(--aui-ink, #c4c4c4);
-  --ui-sr-muted: var(--aui-muted, #8f8f8f);
-  --ui-sr-ok: #3fb971;
-  --ui-sr-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-sr-accent-text: var(--aui-info, #4fb0fe);
-  --ui-sr-border: var(--aui-border, rgba(255, 255, 255, 0.08));
-  --ui-sr-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-sr-head-hover: var(--aui-subtle, rgba(255, 255, 255, 0.06));
-  --ui-sr-pill: color-mix(in srgb, var(--aui-purple, #b98af0) 18%, transparent);
-  --ui-sr-pill-text: var(--aui-purple, #b98af0);
-  --ui-sr-bar: rgba(255, 255, 255, 0.14);
-  --ui-sr-btn: var(--aui-surface, #2a2a2d);
-  --ui-sr-btn-hover: #313135;
-  --ui-sr-menu: var(--aui-overlay, #2a2a2d);
-  --ui-sr-option-hover: var(--aui-subtle, #313135);
-  --ui-sr-option-on: color-mix(in srgb, var(--aui-blue, #4fb0fe) 16%, transparent);
-  --ui-sr-tag: color-mix(in srgb, var(--aui-blue, #4fb0fe) 16%, transparent);
+export function SmartRecommendation({ options, onAccept, onUndo, defaultOpen = true, title = "Smart recommendation", className }: SmartRecommendationProps) {
+  const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
+  const button = React.useRef<HTMLButtonElement>(null);
+  const menu = React.useRef<HTMLDivElement>(null);
+  const [open, setOpen] = React.useState(defaultOpen);
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const [accepted, setAccepted] = React.useState<string | null>(null);
+  const [choosing, setChoosing] = React.useState(false);
+  const [said, setSaid] = React.useState("");
+  const { busy, failed, run } = useAct();
+  const keep = useKeepFocus(() => root.current?.querySelector<HTMLElement>("[data-act]"));
+  const option = options.find((o) => o.id === picked) ?? options[0];
+  const taken = !!option && accepted === option.id;
+
+  const close = React.useCallback((back: boolean) => {
+    if (back) button.current?.focus();
+    const el = menu.current;
+    const quiet = !el?.animate || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (quiet) return setChoosing(false);
+    el.style.pointerEvents = "none";
+    el.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(-4px) scale(0.98)" }], { duration: 120, easing: "ease-in", fill: "forwards" }).onfinish = () => setChoosing(false);
+  }, []);
+
+  // In the top layer, next to its button, inside the window
+  React.useLayoutEffect(() => {
+    const el = menu.current;
+    const from = button.current;
+    if (!choosing || !el || !from) return;
+    el.showPopover?.();
+    const place = () => {
+      const at = from.getBoundingClientRect();
+      const below = innerHeight - at.bottom - 14;
+      const above = at.top - 14;
+      const up = below < Math.min(el.scrollHeight, 320) && above > below;
+      el.style.maxHeight = `${Math.max(96, Math.min(320, up ? above : below))}px`;
+      el.style.left = `${Math.max(8, Math.min(at.left, innerWidth - el.offsetWidth - 8))}px`;
+      el.style.top = `${up ? at.top - 6 - el.offsetHeight : at.bottom + 6}px`;
+    };
+    place();
+    el.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => {
+      if (!el.contains(e.target as Node) && !from.contains(e.target as Node)) close(false);
+    };
+    addEventListener("pointerdown", outside, true);
+    addEventListener("scroll", place, true);
+    addEventListener("resize", place);
+    return () => {
+      removeEventListener("pointerdown", outside, true);
+      removeEventListener("scroll", place, true);
+      removeEventListener("resize", place);
+    };
+  }, [choosing, close]);
+
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    const items = [...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === "Tab") close(true);
+    else if (to !== undefined) { e.preventDefault(); items[to]?.focus(); }
+  };
+  const choose = (o: Recommendation) => { setPicked(o.id); close(true); };
+  const accept = () => option && void run("accept", () => onAccept?.(option), () => { setPicked(option.id); setAccepted(option.id); setSaid(`Accepted: ${option.label}`); });
+  const undo = () => option && void run("undo", () => onUndo?.(option), () => { setAccepted(null); setSaid(`Undone: ${option.label}`); });
+
+  return (
+    <section ref={root} className={cx("ami ami-panel ami-suggest", className)} aria-label={title} {...keep}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-suggest-1" precedence="ami">{css}</style>
+      <h3>
+        <button type="button" className="ami-suggest__head" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen(!open)}>
+          <span>{title}</span>
+          {!open && option && <span className="ami-suggest__brief ami-swap">{taken && <Mark state="done" />}<span>{taken && "Accepted: "}{option.label}</span></span>}
+          <Icon name="down" size={14} />
+        </button>
+      </h3>
+      <div id={`${id}-body`} className="ami-fold" data-open={open || undefined} inert={!open}>
+        <div>
+          {option ? (
+            <>
+              <div className="ami-suggest__main">
+                <div key={option.id} className="ami-swap">
+                  <h4>{option.label}</h4>
+                  <p>{option.reason}</p>
+                </div>
+                <Signal value={level(option.signal)} />
+              </div>
+              {failed && <p className="ami-suggest__error" role="alert">That didn't go through, so nothing changed. Try again.</p>}
+              <footer>
+                {taken ? (
+                  <>
+                    <span className="ami-suggest__taken ami-swap"><Mark state="done" />Accepted</span>
+                    <button key="undo" type="button" className="ami-btn" data-act="undo" aria-disabled={busy !== null || undefined} {...firm(undo)}>{busy ? <Mark state="running" /> : <Icon name="undo" size={14} />}Undo</button>
+                  </>
+                ) : (
+                  <>
+                    {options.length > 1 && (
+                      <button
+                        ref={button} type="button" className="ami-btn" data-kind="quiet" aria-haspopup="menu" aria-expanded={choosing} aria-disabled={busy !== null || undefined}
+                        onClick={() => { if (choosing) close(true); else if (!busy) setChoosing(true); }}
+                      >
+                        Alternatives<Icon name="down" size={14} />
+                      </button>
+                    )}
+                    <button key="accept" type="button" className="ami-btn" data-kind="primary" data-act="accept" aria-disabled={busy !== null || undefined} {...firm(accept)}>{busy && <Mark state="running" />}Accept</button>
+                  </>
+                )}
+              </footer>
+            </>
+          ) : <p className="ami-suggest__none">No suggestion right now. The next one shows up here.</p>}
+        </div>
+      </div>
+      {choosing && option && (
+        <div ref={menu} popover="manual" role="menu" aria-label="Alternatives" className="ami-pop ami-suggest__menu ami-pop-in" onKeyDown={onMenuKey}>
+          {options.map((o, i) => (
+            <button key={o.id} type="button" role="menuitemradio" aria-checked={o.id === option.id} tabIndex={-1} onClick={() => choose(o)}>
+              <span className="ami-suggest__tick">{o.id === option.id && <Icon name="check" size={14} />}</span>
+              <span>{o.label}{i === 0 && <small>Recommended</small>}</span>
+              <Signal value={level(o.signal)} />
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="ami-sr" role="status">{said}</span>
+    </section>
+  );
 }
-:where(.dark, [data-theme="dark"]) .ui-sr__menu {
-  box-shadow: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 30px -8px rgba(0, 0, 0, 0.5));
-}
-:where(.dark, [data-theme="dark"]) .ui-sr__btn--primary {
-  background: linear-gradient(#f4f4f5, #e4e4e7);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 #ffffff;
-  color: #121213 !important;
-}
-:where(.dark, [data-theme="dark"]) .ui-sr__btn--primary:hover { background: linear-gradient(#ffffff, #ececef); }
+
+const css = `
+.ami-suggest { position: relative; container-type: inline-size; max-width: 480px; }
+.ami-suggest > h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ami-suggest__head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 16px; border: 0; border-radius: 11px; background: none; letter-spacing: -0.02em; text-align: start; cursor: pointer; }
+.ami-suggest__head:hover > .ami-icon { color: var(--ink); }
+.ami-suggest__head:focus-visible { outline-offset: -3px; }
+.ami-suggest__head > .ami-icon { margin-inline-start: auto; color: var(--muted); transition: transform 260ms var(--ease); }
+.ami-suggest__head[aria-expanded="true"] > .ami-icon { transform: rotate(180deg); }
+.ami-suggest__head > span:first-child { flex: none; max-width: 60%; overflow-wrap: anywhere; }
+.ami-suggest__brief { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+.ami-suggest__brief > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-suggest__main { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 4px 16px 16px; }
+.ami-suggest h4 { font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.03em; overflow-wrap: anywhere; }
+.ami-suggest__main p { margin-top: 4px; color: var(--body); overflow-wrap: anywhere; }
+.ami-suggest__signal { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ami-suggest__signal > span { display: flex; align-items: flex-end; gap: 2px; }
+.ami-suggest__signal i { width: 3px; border-radius: 1px; background: var(--strong); transition: background-color 260ms; }
+.ami-suggest__signal i[data-on] { background: var(--ink); }
+.ami-suggest__error { padding: 0 16px 12px; color: var(--bad); }
+.ami-suggest footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.ami-suggest footer [data-kind="quiet"] { margin-inline-start: -6px; }
+.ami-suggest footer [data-act="accept"] { margin-inline-start: auto; }
+.ami-suggest__taken { display: inline-flex; align-items: center; gap: 8px; padding-inline-start: 4px; font-weight: 500; }
+.ami-suggest__menu { position: fixed; inset: auto; z-index: 50; width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 16px)); margin: 0; padding: 4px; overflow-y: auto; }
+.ami-suggest__menu > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 10px 6px 8px; border: 0; border-radius: 8px; background: none; text-align: start; cursor: pointer; }
+.ami-suggest__menu > button:is(:hover, :focus) { background: var(--fill); }
+.ami-suggest__menu > button:focus-visible { outline-offset: -2px; }
+.ami-suggest__menu > button > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ami-suggest__menu small { display: block; color: var(--muted); font-size: 12px; }
+.ami-suggest__menu .ami-suggest__signal { margin-inline-start: 12px; }
+.ami-suggest__tick { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+.ami-suggest__none { padding: 2px 16px 18px; color: var(--muted); }
 `;

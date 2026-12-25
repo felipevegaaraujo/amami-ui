@@ -1,233 +1,242 @@
 "use client";
 
-import type { ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Change Summary – what moved since last time, one metric per row, in a gray tray with a white card, in a single self-contained file.
- * The styles are injected below, so no extra files are needed.
+ * Change Summary: what moved since last time, one metric per row, in words.
+ * Self-contained; MIT, amami-ui.
  */
 
 export type MetricChange = {
   label: string;
-  /** What happened, in words, e.g. "Up 6.1% to 18.2K" */
+  /** e.g. "Up 6.1% to 18.2K" */
   change: string;
-  /** good: green arrow · bad: red arrow · neutral: gray dash */
+  /** Whether that is good news */
   tone?: "good" | "bad" | "neutral";
-  /** Direction of the arrow – defaults to up for good, down for bad */
+  /** Read from a change that starts with Up or Down when left out; otherwise a level line */
   direction?: "up" | "down";
 };
 
 export type ChangeSummaryProps = {
-  title?: string;
-  /** Small text on the right of the heading, e.g. "This week" */
-  period?: string;
-  icon?: ReactNode;
   changes: MetricChange[];
+  title?: string;
+  /** e.g. "This week" */
+  period?: string;
+  /** In front of the title */
+  icon?: React.ReactNode;
   className?: string;
 };
 
-export function ChangeSummary({ title = "What's changed", period, icon, changes, className }: ChangeSummaryProps) {
+/* amami:shared core panel motion seen */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+/* amami:end */
+
+const LINES = { up: "M3 11 11 3M5 3h6v6", down: "M3 3l8 8M11 5v6H5", level: "M2.5 7h9" };
+const way = ({ change, direction }: MetricChange) => direction ?? (/^(up\b|\+)/i.test(change) ? "up" : /^(down\b|[-−])/i.test(change) ? "down" : "level");
+
+export function ChangeSummary({ changes, title = "What's changed", period, icon, className }: ChangeSummaryProps) {
+  const id = React.useId();
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
   return (
-    <>
-      <style href="ui-change-summary" precedence="default">
-        {css}
-      </style>
-      <section className={["ui-cs", className].filter(Boolean).join(" ")} aria-label={title}>
-        <header className="ui-cs__head">
-          <span className="ui-cs__title">
-            <span className="ui-cs__icon">{icon ?? <ChangesIcon />}</span>
-            <span className="ui-cs__title-text" dir="auto" title={title}>
-              {title}
-            </span>
-          </span>
-          {period && (
-            <span className="ui-cs__period" dir="auto" title={period}>
-              {period}
-            </span>
-          )}
-        </header>
-        {changes.length > 0 && (
-        <dl className="ui-cs__card">
-          {changes.map((c, i) => {
-            // Anything but good or bad reads as neutral, so the mark always has its tint
-            const tone = c.tone === "good" || c.tone === "bad" ? c.tone : "neutral";
-            const direction = c.direction ?? (tone === "bad" ? "down" : "up");
-            return (
-              // The stagger stops after twelve rows, so a long list is all there at once
-              <div key={`${i}-${c.label}`} className="ui-cs__row" style={{ animationDelay: `${120 + Math.min(i, 12) * 70}ms` }}>
-                <dt className="ui-cs__label" dir="auto" title={c.label}>
-                  {c.label}
-                </dt>
-                <dd className="ui-cs__change">
-                  <span className="ui-cs__trend" data-tone={tone} aria-hidden="true">
-                    {tone === "neutral" ? <DashIcon /> : <ArrowIcon down={direction === "down"} />}
-                  </span>
-                  <span className="ui-cs__text" dir="auto" title={c.change}>
-                    {c.change}
-                  </span>
-                </dd>
-              </div>
-            );
-          })}
+    <section ref={root} className={cx("ami ami-panel ami-changes", className)} aria-labelledby={id}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-changes-1" precedence="ami">{css}</style>
+      <header className="ami-head">
+        {icon && <span className="ami-changes__icon" aria-hidden="true">{icon}</span>}
+        <h3 id={id}>{title}</h3>
+        {period && <span className="ami-changes__period">{period}</span>}
+      </header>
+      {changes.length ? (
+        // A new period is a new list, so its rows arrive again
+        <dl key={period}>
+          {changes.map((c, i) => (
+            <div key={`${i}-${c.label}`} className="ami-in" style={{ "--i": i } as React.CSSProperties}>
+              <dt>{c.label}</dt>
+              <dd>
+                <svg viewBox="0 0 14 14" data-tone={c.tone ?? "neutral"} aria-hidden="true"><path d={LINES[way(c)]} /></svg>
+                <span key={c.change} className="ami-swap">{c.change}</span>
+                {(c.tone === "good" || c.tone === "bad") && <span className="ami-sr">, {c.tone === "good" ? "better" : "worse"}</span>}
+              </dd>
+            </div>
+          ))}
         </dl>
-        )}
-      </section>
-    </>
+      ) : <p className="ami-changes__none">Nothing moved{period ? ` ${period[0].toLowerCase()}${period.slice(1)}` : ""}. Changes show up here.</p>}
+    </section>
   );
 }
 
-/* ---------- Icons ---------- */
-
-const ChangesIcon = () => (
-  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-    <path d="M2.5 4h4M2.5 8h8M6.5 12h7M9.5 4h1" />
-  </svg>
-);
-
-const ArrowIcon = ({ down }: { down?: boolean }) => (
-  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {down ? <path d="M6 2.5v7M3 6.5l3 3 3-3" /> : <path d="M6 9.5v-7M3 5.5l3-3 3 3" />}
-  </svg>
-);
-
-const DashIcon = () => (
-  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-    <path d="M3 6h6" />
-  </svg>
-);
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-cs {
-  --ui-cs-tray: var(--aui-subtle, #f0f0f0);
-  --ui-cs-card: var(--aui-surface, #ffffff);
-  --ui-cs-line: var(--aui-border, #f0f0f0);
-  --ui-cs-ink: var(--aui-ink, #171717);
-  --ui-cs-muted: var(--aui-muted, #737373);
-  --ui-cs-accent: var(--aui-blue, #4fb0fe);
-  --ui-cs-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 480px;
-  container-type: inline-size;
-  /* Like the Chat Composer: a gray tray with the heading, the white card sits on top of it */
-  background: var(--ui-cs-tray);
-  /* The gray tray frames the white card on every side */
-  padding: 6px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 6px);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  color: var(--ui-cs-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-cs *, .ui-cs *::before, .ui-cs *::after { box-sizing: border-box; }
-
-.ui-cs__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 18px 10px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.ui-cs__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-weight: 500;
-  color: var(--ui-cs-accent);
-}
-.ui-cs__icon { display: grid; place-items: center; flex: none; width: 16px; height: 16px; overflow: hidden; }
-/* A custom icon – an image too – fits the 16px tile */
-.ui-cs__icon > :is(img, svg) { display: block; width: 16px; height: 16px; object-fit: contain; }
-.ui-cs__title-text { min-width: 0; overflow-wrap: anywhere; }
-/* The period shortens before it squeezes the title */
-.ui-cs__period { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--ui-cs-muted); }
-
-.ui-cs__card {
-  margin: 0;
-  overflow: hidden;
-  background: var(--ui-cs-card);
-  border: 1px solid var(--aui-border, #e5e5e5);
-  border-radius: var(--aui-radius-lg, 16px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-.ui-cs__row {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  padding: 0 20px;
-  animation: ui-cs-in 520ms var(--ui-cs-ease) both;
-  transition: background-color 140ms ease;
-}
-.ui-cs__row + .ui-cs__row { border-top: 1px solid var(--ui-cs-line); }
-.ui-cs__row:hover { background: var(--aui-subtle, #fafafa); }
-.ui-cs__label {
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-.ui-cs__change {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--ui-cs-muted);
-}
-/* The change keeps its numbers: it wraps up to three lines instead of being cut off */
-.ui-cs__text { display: -webkit-box; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; text-align: start; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
-/* Narrow: each metric stacks above its change, so the text wraps instead of being cut off */
-@container (max-width: 400px) {
-  .ui-cs__row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 11px 16px; }
-  .ui-cs__label { white-space: normal; }
-  .ui-cs__change { align-items: flex-start; }
-}
-.ui-cs__trend {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-}
-.ui-cs__trend[data-tone="good"] { background: #eef9f3; color: var(--aui-success, #1e8a4f); }
-.ui-cs__trend[data-tone="bad"] { background: #fff0f0; color: var(--aui-red, #f04438); }
-.ui-cs__trend[data-tone="neutral"] { background: var(--aui-subtle, #f5f5f5); color: var(--aui-muted, #8f8f8f); }
-
-@keyframes ui-cs-in {
-  from { opacity: 0; transform: translateY(4px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-cs__row { animation: none; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-cs {
-  --ui-cs-tray: var(--aui-subtle, #161618);
-  --ui-cs-card: var(--aui-surface, #232326);
-  --ui-cs-line: var(--aui-border, rgba(255, 255, 255, 0.08));
-  --ui-cs-ink: var(--aui-ink, #ededed);
-  --ui-cs-muted: var(--aui-muted, #8f8f8f);
-  --ui-cs-accent: var(--aui-blue, #4fb0fe);
-}
-:where(.dark, [data-theme="dark"]) .ui-cs__card {
-  border-color: var(--aui-border, rgba(255, 255, 255, 0.08));
-  box-shadow: var(--aui-shadow-card, 0 1px 2px rgba(0, 0, 0, 0.4));
-}
-:where(.dark, [data-theme="dark"]) .ui-cs__row:hover { background: var(--aui-subtle, #2a2a2d); }
-:where(.dark, [data-theme="dark"]) .ui-cs__trend[data-tone="good"] { background: color-mix(in srgb, var(--aui-green, #7dcf9f) 18%, transparent); color: #41bd74; }
-:where(.dark, [data-theme="dark"]) .ui-cs__trend[data-tone="bad"] { background: color-mix(in srgb, var(--aui-red, #ff6b5f) 16%, transparent); color: var(--aui-red, #ff6b5f); }
-:where(.dark, [data-theme="dark"]) .ui-cs__trend[data-tone="neutral"] { background: var(--aui-subtle, #2a2a2d); color: var(--aui-muted, #8f8f8f); }
+const css = `
+.ami-changes { container-type: inline-size; }
+.ami-changes__icon { display: flex; }
+.ami-changes__icon svg { width: 16px; height: 16px; }
+.ami-head > .ami-changes__period { margin-left: auto; padding-right: 6px; font-size: 12px; }
+.ami-changes dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 16px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.ami-changes dl > div:first-child { border-top: 0; }
+.ami-changes dt { color: var(--muted); overflow-wrap: anywhere; }
+.ami-changes dd { position: relative; display: flex; gap: 8px; min-width: 0; font-weight: 500; }
+.ami-changes dd > span { min-width: 0; overflow-wrap: anywhere; }
+.ami-changes dd > svg { flex: none; width: 14px; height: 14px; margin-top: 3px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ami-changes dd > svg[data-tone="good"] { stroke: var(--good); }
+.ami-changes dd > svg[data-tone="bad"] { stroke: var(--bad); }
+.ami-changes__none { padding: 18px 16px; color: var(--muted); }
+@container (max-width: 340px) { .ami-changes dl > div { grid-template-columns: minmax(0, 1fr); } }
 `;

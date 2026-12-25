@@ -13,6 +13,10 @@ export const groups = [
   { id: "chat", label: "Chat and writing" },
   { id: "data", label: "Charts and data" },
   { id: "inputs", label: "Inputs and app shell" },
+  { id: "basics", label: "Buttons and fields" },
+  { id: "overlays", label: "Menus and overlays" },
+  { id: "display", label: "Display and feedback" },
+  { id: "more", label: "Pickers and messages" },
 ] as const;
 
 export type Demo = { slug: string; name: string; about: string; Demo: () => React.ReactNode };
