@@ -89,6 +89,8 @@ const baseCss = `
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
 .ami-mono { font-family: var(--mono); font-size: 0.93em; }
 .ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -113,7 +115,7 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
 type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";

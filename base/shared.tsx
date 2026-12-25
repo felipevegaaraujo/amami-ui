@@ -47,6 +47,8 @@ const baseCss = `
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
 .ami-mono { font-family: var(--mono); font-size: 0.93em; }
 .ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -71,7 +73,7 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 // #endregion
 
@@ -214,7 +216,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
 }
 // #endregion
 
-// #region format
+// #region count
 /** 950, 12.4k, 1.2M */
 function formatCount(n: number) {
   const safe = Number.isFinite(n) ? n : 0;
@@ -224,14 +226,18 @@ function formatCount(n: number) {
   const value = safe / by;
   return `${Math.abs(value) < 99.95 ? +value.toFixed(1) : Math.round(value)}${unit}`;
 }
+// #endregion
 
+// #region money
 /** $0.042, $1.20, $1,280 */
 function formatMoney(n: number, currency = "$") {
   const size = Math.abs(Number.isFinite(n) ? n : 0);
   const digits = size === 0 || size >= 1000 ? 0 : size < 0.1 ? 3 : 2;
   return `${n < 0 ? "-" : ""}${currency}${size.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
+// #endregion
 
+// #region ago
 /** just now, 4m ago, 2h ago, 3d ago */
 function formatAgo(at: number, now: number) {
   const m = Math.floor(Math.max(0, now - at) / 60_000);
@@ -313,6 +319,23 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
     <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
       <path d={ICONS[name]} />
     </svg>
+  );
+}
+// #endregion
+
+// #region face
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
   );
 }
 // #endregion

@@ -15,7 +15,7 @@ for (const name of readdirSync(new URL("components/", root)).filter((f) => f.end
   const after = before.replace(
     /(\/\* amami:shared ([\w ]+?) \*\/)[\s\S]*?(\/\* amami:end \*\/)/,
     (_, open, names, close) => {
-      const body = names.split(" ").map((n) => {
+      const body = names.replace("format", "count money ago").split(" ").map((n) => {
         if (!regions[n]) throw new Error(`${name}: no shared region "${n}"`);
         return regions[n];
       });

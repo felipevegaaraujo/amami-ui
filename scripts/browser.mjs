@@ -55,6 +55,7 @@ async function visit(group, slug, width, theme) {
   await page.evaluate(axe);
   const found = await page.evaluate(async () => (await window.axe.run(document)).violations.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target} ${n.any[0]?.message ?? n.all[0]?.message ?? ""}`)));
   problems.push(...found.map((f) => `${at}: ${f}`));
+  if (shots) await page.addStyleTag({ content: ".bar { position: static !important; }" });
   if (shots) for (const spec of await page.locator(".spec").all()) {
     await spec.screenshot({ path: join(shots, `${await spec.getAttribute("id")}-${width}-${theme}.png`) });
   }
