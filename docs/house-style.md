@@ -28,8 +28,15 @@ the only thing with a shadow. No card inside a card inside a card.
 what happens. Errors say what went wrong and what to do. Empty states say what will appear.
 Don't join facts with middle dots, em dashes or arrows; use spacing, columns or a comma.
 
-**Motion.** Only to show what changed: `useFlip` for moves, 160–320ms, `var(--ease)`. Nothing
-loops except the running mark and live progress. Everything still works with reduced motion.
+**Motion.** Part of every component, not an extra: it shows what arrived, moved, changed or is
+live. Built from the shared regions, so it feels the same everywhere:
+`motion` (`.ami-in` staggered by `--i`, `.ami-draw` lines, `.ami-wipe` charts, `.ami-grow-x/y`
+bars, `.ami-swap` changed text, `.ami-pop-in` popovers, `.ami-shimmer` live text, `.ami-sheen`
+skeletons), `seen` (entrances wait until scrolled into view), `roll` (digits roll), `tween`
+(chart values ease to new data), `flip` (things glide to new places), `morph` (cards grow and
+shrink). 160–320ms for responses to a person, 400–900ms for entrances and data, `var(--ease)`.
+Only live work loops, and it stops when the work does. The resting state is the finished one, so
+with reduced motion everything is simply there. Never delay a click, or move what is being read.
 
 **Layout.** Container queries on the component, never viewport queries. Must work at 288px and
 1000px wide. Long names truncate or wrap; nothing sticks out. Wide diagrams scroll inside their

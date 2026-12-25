@@ -391,3 +391,338 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
   };
 }
 // #endregion
+
+// #region motion
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+// #endregion
+
+// #region seen
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+// #endregion
+
+// #region roll
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+// #endregion
+
+// #region tween
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
+// #endregion
+
+// #region morph
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
+// #endregion
+
+// #region real
+const real = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+// #endregion
+
+// #region short
+/** 950, 12.4k, 1.2M, 2.4B */
+function short(n: number) {
+  const size = Math.abs(n);
+  const [by, unit] = size < 999.5 ? [1, ""] : size < 999_500 ? [1e3, "k"] : size < 999_500_000 ? [1e6, "M"] : size < 999_500_000_000 ? [1e9, "B"] : [1e12, "T"];
+  const value = n / by;
+  return `${+value.toFixed(Math.abs(value) < 10 && by === 1 ? 2 : Math.abs(value) < 99.95 ? 1 : 0)}${unit}`;
+}
+// #endregion
+
+// #region chart
+function ChartStyle() {
+  return <style href="ami-chart-1" precedence="ami-base">{chartCss}</style>;
+}
+
+const chartCss = `
+.ami-plot { container-type: inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); padding: 6px 5px 0 0; }
+.ami-plot__y { display: flex; flex-direction: column-reverse; justify-content: space-between; padding-right: 10px; color: var(--muted); font-size: 11px; text-align: right; }
+.ami-plot__y span { height: 0; line-height: 0; white-space: nowrap; }
+.ami-plot__area { position: relative; grid-column: 2; min-width: 0; border-radius: 2px; touch-action: pan-y; }
+.ami-plot__area > hr { position: absolute; left: 0; right: 0; height: 1px; margin: 0; border: 0; background: var(--line); }
+.ami-plot__area > hr[data-zero] { background: var(--strong); }
+.ami-plot__area > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.ami-plot__area > svg path { vector-effect: non-scaling-stroke; }
+.ami-plot__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--strong); pointer-events: none; }
+.ami-plot__dot { position: absolute; width: 12px; height: 12px; margin: -6px; border: 2px solid var(--surface); border-radius: 50%; pointer-events: none; }
+.ami-plot__none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.ami-plot__x { position: relative; grid-column: 2; height: 24px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.ami-plot__x span { position: absolute; top: 8px; line-height: 16px; transform: translateX(-50%); }
+.ami-plot__x [data-edge] { min-width: max-content; text-align: center; transform: none; }
+@container (max-width: 250px) { .ami-plot__x span:not([data-edge]) { display: none; } }
+.ami-tip { position: absolute; z-index: 3; top: 0; left: 0; display: grid; gap: 3px; min-width: 120px; max-width: min(260px, 100%); padding: 8px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; }
+.ami-tip p { color: var(--muted); }
+.ami-tip div { display: flex; align-items: center; gap: 7px; }
+.ami-tip span { min-width: 0; overflow: hidden; color: var(--body); text-overflow: ellipsis; white-space: nowrap; }
+.ami-tip b { margin-left: auto; padding-left: 10px; font-weight: 600; white-space: nowrap; }
+.ami-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--body); font-size: 12px; }
+.ami-legend li { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+:is(.ami-tip, .ami-legend) i { flex: none; width: 12px; height: 0; border-top: 2px solid; border-radius: 1px; }
+:is(.ami-tip, .ami-legend) i[data-shape="dash"] { width: 14px; height: 2px; border: 0; background: linear-gradient(90deg, currentColor 5px, transparent 5px 9px, currentColor 9px); }
+:is(.ami-tip, .ami-legend) i[data-shape="box"] { width: 8px; height: 8px; border: 0; border-radius: 2px; background: currentColor; }
+`;
+/* End of chart parts */
+// #endregion
+
+// #region charttip
+type ChartKey = { label: React.ReactNode; color: string; shape?: "line" | "dash" | "box" };
+
+type ChartRow = Partial<ChartKey> & { label: React.ReactNode; value: React.ReactNode };
+
+/** The readout. Sits beside `x` (0 to 1 across its parent), or centred on it when `under` a mark, and stays inside. */
+function ChartTip({ x, title, rows, under }: { x: number; title: React.ReactNode; rows: ChartRow[]; under?: boolean }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    const room = el?.parentElement?.clientWidth ?? 0;
+    if (!el || !room) return;
+    const [at, wide] = [x * room, el.offsetWidth];
+    const side = under ? at - wide / 2 : at + 14 + wide <= room ? at + 14 : at - 14 - wide >= 0 ? at - 14 - wide : null;
+    const want = side ?? at - wide / 2;
+    // No room beside the point: go above the plot rather than over it
+    el.style.top = side === null ? `${-6 - el.offsetHeight}px` : "0px";
+    el.style.left = `${Math.max(0, Math.min(room - wide, want))}px`;
+  });
+  return (
+    <div ref={ref} className="ami-pop ami-tip" aria-hidden="true">
+      <p>{title}</p>
+      {rows.map((r, i) => (
+        <div key={i}>{r.color && <i data-shape={r.shape ?? "line"} style={{ color: r.color }} />}<span>{r.label}</span><b>{r.value}</b></div>
+      ))}
+    </div>
+  );
+}
+// #endregion
+
+// #region chartplot
+/** Round ticks that hold lo to hi, at most five of them. Keeps zero in unless told not to. */
+function chartScale(lo: number, hi: number, zero = true) {
+  let min = zero ? Math.min(0, lo) : lo;
+  let max = zero ? Math.max(0, hi) : hi;
+  if (!(max > min)) { max += zero ? 1 : Math.abs(max) * 0.1 || 1; min -= zero ? 0 : Math.abs(min) * 0.1 || 1; }
+  const power = 10 ** (Math.floor(Math.log10((max - min) / 4)));
+  const step = [1, 2, 2.5, 5, 10, 20].map((n) => n * power).find((s) => Math.ceil(max / s - 1e-9) - Math.floor(min / s + 1e-9) <= 4) ?? 25 * power;
+  const from = Math.floor(min / step + 1e-9);
+  const to = Math.ceil(max / step - 1e-9);
+  const ticks = Array.from({ length: to - from + 1 }, (_, i) => +((from + i) * step).toPrecision(12));
+  /** Distance from the top in percent */
+  const y = (n: number) => 100 - ((n / step - from) / (to - from)) * 100;
+  return { ticks, y };
+}
+
+/** Which point is being read, by pointer, touch or arrow keys. */
+function useReader({ count, band, value, onChange }: { count: number; band?: boolean; value?: number | null; onChange?: (i: number | null) => void }) {
+  const [inner, setInner] = React.useState<number | null>(null);
+  const [keyed, setKeyed] = React.useState(false);
+  const pressed = React.useRef(false);
+  const held = value === undefined ? inner : value;
+  const at = held !== null && held >= 0 && held < count ? held : null;
+  const set = (next: number | null, byKey = false) => {
+    setKeyed(byKey);
+    if (next === at) return;
+    setInner(next);
+    onChange?.(next);
+  };
+  const point = (e: React.PointerEvent<HTMLElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const part = (e.clientX - box.left) / (box.width || 1);
+    set(Math.max(0, Math.min(count - 1, band ? Math.floor(part * count) : Math.round(part * (count - 1)))));
+  };
+  const bind = count === 0 ? {} : {
+    tabIndex: 0,
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => { pressed.current = true; point(e); },
+    onPointerMove: point,
+    onPointerLeave: (e: React.PointerEvent<HTMLElement>) => { pressed.current = false; if (e.pointerType !== "touch") set(null); },
+    onFocus: (e: React.FocusEvent) => { if (e.target === e.currentTarget && !pressed.current) set(at ?? count - 1, true); pressed.current = false; },
+    onBlur: () => set(null),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+      const to: Record<string, number> = { ArrowLeft: Math.max(0, (at ?? count) - 1), ArrowRight: Math.min(count - 1, (at ?? -1) + 1), Home: 0, End: count - 1 };
+      if (e.key === "Escape" && at !== null) { e.preventDefault(); e.stopPropagation(); set(null); }
+      else if (e.key in to) { e.preventDefault(); set(to[e.key], true); }
+    },
+  };
+  return { at, keyed, bind };
+}
+
+/** Value axis, hairline grid, the marks and the labels under them. */
+function ChartPlot({ name, height, scale, format, axisTop = 0, under = [], reader, say, children }: {
+  name: string; height: number; scale?: ReturnType<typeof chartScale>; format?: (n: number) => string;
+  /** Room kept above the axis */
+  axisTop?: number;
+  under?: { at: number; text: React.ReactNode }[]; reader?: ReturnType<typeof useReader>; say?: string; children?: React.ReactNode;
+}) {
+  return (
+    <div className="ami-plot">
+      <ChartStyle />
+      {scale && format && <div className="ami-plot__y" style={{ height, paddingTop: axisTop }} aria-hidden="true">{scale.ticks.map((t) => <span key={t}>{format(t)}</span>)}</div>}
+      <div className="ami-plot__area" style={{ height }} role="group" aria-label={name} {...reader?.bind}>
+        {scale && format && scale.ticks.map((t) => <hr key={t} aria-hidden="true" data-zero={t === 0 || undefined} style={{ top: `${scale.y(t)}%` }} />)}
+        {children}
+        {reader && <span className="ami-sr" aria-live="polite">{reader.keyed && reader.at !== null ? say : ""}</span>}
+      </div>
+      {under.length > 0 && (
+        <div className="ami-plot__x" aria-hidden="true">
+          {under.map((u, i) => i === 0 || i === under.length - 1
+            // Centred on its mark where there is room, else flush with the plot's edge
+            ? <span key={i} data-edge="" style={{ [u.at > 0.5 ? "right" : "left"]: 0, width: `${2 * Math.min(u.at, 1 - u.at) * 100}%` }}>{u.text}</span>
+            : <span key={i} style={{ left: `${u.at * 100}%` }}>{u.text}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
+// #endregion
+
+// #region chartvalues
+/** Every number as a table, for screen readers. */
+function ChartValues({ caption, head, rows }: { caption: string; head: string[]; rows: Array<Array<React.ReactNode>> }) {
+  return (
+    <div className="ami-sr">
+      <table>
+        <caption>{caption}</caption>
+        <thead><tr>{head.map((h, i) => <th key={i} scope="col">{h}</th>)}</tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => (j ? <td key={j}>{c}</td> : <th key={j} scope="row">{c}</th>))}</tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+// #endregion
+
+// #region chartline
+/** An SVG path through the values, broken where one is missing. x and y in percent. */
+function chartLine(values: Array<number | null | undefined>, x: (i: number) => number, y: (n: number) => number) {
+  let pen = false;
+  return values.map((v, i) => {
+    if (!real(v)) { pen = false; return ""; }
+    const point = `${pen ? "L" : "M"}${+x(i).toFixed(3)} ${+y(v).toFixed(3)}`;
+    const alone = !pen && !real(values[i + 1]);
+    pen = true;
+    return alone ? `${point}h0.01` : point;
+  }).join("");
+}
+// #endregion
+
+// #region chartlegend
+function ChartLegend({ items }: { items: ChartKey[] }) {
+  return (
+    <ul className="ami-legend">
+      {items.map((it, i) => <li key={i}><i data-shape={it.shape ?? "line"} style={{ color: it.color }} />{it.label}</li>)}
+    </ul>
+  );
+}
+// #endregion

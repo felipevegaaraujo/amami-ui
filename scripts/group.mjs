@@ -23,11 +23,11 @@ const run = (cmd, argv) => new Promise((done) => {
 });
 const bin = (name) => join(root, "node_modules/.bin", name);
 
-// At most three browser runs at once on this machine
-async function slot(work) {
+// Runs of other groups may be going on: one build and at most three browsers at a time
+async function slot(name, size, work) {
   for (;;) {
-    for (let i = 0; i < 3; i++) {
-      const lock = join(tmpdir(), `amami-browser-${i}`);
+    for (let i = 0; i < size; i++) {
+      const lock = join(tmpdir(), `amami-${name}-${i}`);
       try { mkdirSync(lock); } catch { continue; }
       const free = () => { try { rmdirSync(lock); } catch { /* already free */ } };
       process.once("exit", free);
@@ -47,7 +47,7 @@ const [types, tests, browser] = await Promise.all([
     return { code: lines.length ? 1 : 0, text: lines.join("\n") };
   }),
   run(bin("vitest"), ["run", "tests/all.test.tsx", `tests/${group}.test.tsx`, "--reporter=dot"]),
-  run(bin("vite"), ["build", "site", "--logLevel", "error"]).then((b) => (b.code ? b : slot(() => run("node", ["scripts/browser.mjs", ...(shots ? [shots] : [])])))),
+  slot("build", 1, () => run(bin("vite"), ["build", "site", "--logLevel", "error"])).then((b) => (b.code ? b : slot("browser", 3, () => run("node", ["scripts/browser.mjs", ...(shots ? [shots] : [])])))),
 ]);
 rmSync(out, { recursive: true, force: true });
 let bad = 0;

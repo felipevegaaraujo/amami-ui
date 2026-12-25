@@ -25,7 +25,7 @@ export type AgentTimeSplitProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration series pick panel */
+/* amami:shared core mark duration series pick panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -192,6 +192,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const readable = (ms: number) =>
@@ -214,7 +294,9 @@ export function AgentTimeSplit({
   slices, live = false, ticks = 60, title = "Agent time split", icon, actionLabel = "Open", onAction,
   formatDuration: format = readable, className,
 }: AgentTimeSplitProps) {
+  const root = React.useRef<HTMLElement>(null);
   const [picked, setPicked] = React.useState<string | null>(null);
+  useSeen(root);
   const usable = slices
     .map((s, i) => ({ ...s, ms: Number.isFinite(s.ms) ? Math.max(0, s.ms) : 0, color: s.color ?? series(i) }));
   // Past four, the three largest stay and the rest join up
@@ -227,15 +309,17 @@ export function AgentTimeSplit({
   const spent = parts.filter((s) => s.ms > 0);
   const count = Math.round(Math.min(160, Math.max(12, Number.isFinite(ticks) ? ticks : 60)));
   const strip = shareOut(spent.map((s) => s.ms), count);
+  const starts = strip.map((_, i) => strip.slice(0, i).reduce((a, b) => a + b, 0));
   const shares = shareOut(spent.map((s) => s.ms), 100);
   const share = (s: TimeSlice) => (s.ms <= 0 ? "0%" : s.ms / total < 0.01 ? "<1%" : `${shares[spent.findIndex((p) => p.id === s.id)]}%`);
 
   return (
-    <section className={cx("ami ami-panel ami-timesplit", className)} aria-label={title}>
+    <section ref={root} className={cx("ami ami-panel ami-timesplit", className)} aria-label={title}>
       <Base />
       <PanelStyle />
       <SeriesStyle />
-      <style href="ami-timesplit-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-timesplit-2" precedence="ami">{css}</style>
       <header className="ami-head">
         {icon && <span aria-hidden="true">{icon}</span>}
         <h3>{title}</h3>
@@ -243,11 +327,12 @@ export function AgentTimeSplit({
         {onAction && <div className="ami-head__end"><button type="button" className="ami-btn" onClick={onAction}>{actionLabel}</button></div>}
       </header>
       <div className="ami-timesplit__body">
-        <p className="ami-timesplit__total"><b>{format(total)}</b> <span>in total</span></p>
+        <p className="ami-timesplit__total"><b><Roll text={format(total)} /></b> <span>in total</span></p>
         <div className="ami-timesplit__strip" aria-hidden="true" data-picked={picked !== null || undefined}>
           {spent.length
             ? spent.map((s, i) => Array.from({ length: strip[i] }, (_, n) => (
-              <i key={`${s.id}-${n}`} data-on={picked === s.id || undefined} style={{ "--dye": s.color } as React.CSSProperties} onPointerEnter={() => setPicked(s.id)} onPointerLeave={() => setPicked(null)} />
+              <i key={`${s.id}-${n}`} className="ami-grow-y" data-on={picked === s.id || undefined} data-live={(live && i === 0 && n === strip[i] - 1) || undefined}
+                style={{ "--dye": s.color, "--i": (starts[i] + n) / 3 } as React.CSSProperties} onPointerEnter={() => setPicked(s.id)} onPointerLeave={() => setPicked(null)} />
             )))
             : Array.from({ length: count }, (_, n) => <i key={n} />)}
         </div>
@@ -260,7 +345,7 @@ export function AgentTimeSplit({
                 onPointerEnter={() => setPicked(s.id)} onPointerLeave={() => setPicked(null)}
               >
                 <span className="ami-timesplit__label"><i style={{ background: s.color }} aria-hidden="true" />{s.label}</span>
-                <b>{format(s.ms)}</b>
+                <b><Roll text={format(s.ms)} /></b>
                 <span>{share(s)}</span>
               </li>
             ))}
@@ -276,9 +361,10 @@ const css = `
 .ami-timesplit .ami-timesplit__live { display: inline-flex; align-items: center; gap: 6px; }
 .ami-timesplit__body { padding: 16px; }
 .ami-timesplit__total b { font-size: 30px; font-weight: 600; line-height: 36px; letter-spacing: -0.04em; }
-.ami-timesplit__total span { margin-left: 4px; color: var(--muted); }
+.ami-timesplit__total > span { margin-left: 4px; color: var(--muted); }
 .ami-timesplit__strip { display: flex; margin: 14px 0 12px; }
 .ami-timesplit__strip i { flex: 1 1 0; height: 40px; background: linear-gradient(var(--dye, var(--line)), var(--dye, var(--line))) left / max(1.5px, 50%) 100% no-repeat; }
+.ami-timesplit__strip i[data-live]::after { content: ""; display: block; width: max(1.5px, 50%); height: 100%; background: var(--surface); animation: ami-timesplit-live 1.4s ease-in-out infinite alternate; }
 .ami-timesplit__strip[data-picked] i:not([data-on]) { --dye: var(--line) !important; }
 .ami-timesplit ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 4px; margin: 0 -8px -8px; }
 .ami-timesplit li { min-width: 0; padding: 8px; border-radius: 6px; }
@@ -290,6 +376,8 @@ const css = `
 .ami-timesplit__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-timesplit__label i { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; }
 .ami-timesplit__empty { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .ami-timesplit__strip i[data-live]::after { content: none; } }
+@keyframes ami-timesplit-live { from { opacity: 0; } to { opacity: 0.65; } }
 @container (max-width: 420px) {
   .ami-timesplit ul { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .ami-timesplit li { display: flex; gap: 10px; }
