@@ -42,16 +42,20 @@ const cx = (...names: Array<string | false | null | undefined>) => names.filter(
 
 const baseCss = `
 .ami {
-  --bg: var(--ami-bg, #eef1f0);
+  --bg: var(--ami-bg, #fafafa);
   --surface: var(--ami-surface, #ffffff);
-  --ink: var(--ami-ink, #2a1d1a);
-  --muted: var(--ami-muted, #685c58);
-  --line: var(--ami-line, #d6dcda);
-  --strong: var(--ami-line-strong, #9da8a4);
-  --indigo: var(--ami-indigo, #2c4a8f);
-  --sea: var(--ami-sea, #0b6f66);
-  --amber: var(--ami-amber, #875000);
-  --red: var(--ami-red, #ad2f1d);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
   color: var(--ink);
@@ -62,34 +66,38 @@ const baseCss = `
   -webkit-font-smoothing: antialiased;
 }
 :is(.dark, [data-theme="dark"]) .ami {
-  --bg: var(--ami-bg, #17110f);
-  --surface: var(--ami-surface, #221a18);
-  --ink: var(--ami-ink, #eee8e5);
-  --muted: var(--ami-muted, #b0a39e);
-  --line: var(--ami-line, #3c312d);
-  --strong: var(--ami-line-strong, #75655f);
-  --indigo: var(--ami-indigo, #9ab3f2);
-  --sea: var(--ami-sea, #5fcabc);
-  --amber: var(--ami-amber, #e6ae52);
-  --red: var(--ami-red, #f59380);
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
 }
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
-.ami :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ami-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 30px; padding: 3px 11px; border: 1px solid var(--strong); border-radius: 5px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background-color 120ms, border-color 120ms;
 }
-.ami-btn:hover { background: var(--bg); border-color: var(--ink); }
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
 .ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
 .ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
-.ami-btn[data-kind="quiet"]:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -99,45 +107,45 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-1" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
 }
 
 type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
 
-// Nine threads per state, row by row. Shape carries the meaning; colour only backs it up.
-const MARKS: Record<MarkState, string> = {
-  queued: "000010000",
-  running: "010111010",
-  waiting: "101101101",
-  done: "111111111",
-  failed: "101010101",
-  stopped: "000111000",
+// Shape carries the meaning; colour only backs it up. Solid marks want a look, rings don't.
+const MARKS: Record<MarkState, { solid?: boolean; path?: string }> = {
+  queued: {},
+  running: { path: "M8 2a6 6 0 0 1 6 6" },
+  waiting: { solid: true, path: "M8 4.8v3.9M8 11.2h.01" },
+  done: { solid: true, path: "M5.2 8.3 7.2 10.3 10.9 6" },
+  failed: { solid: true, path: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" },
+  stopped: { path: "M6 6h4v4H6z" },
 };
 
 const markCss = `
-.ami-mark { display: inline-block; flex: none; width: 11px; height: 11px; color: var(--muted); }
-.ami-mark svg { display: block; width: 100%; height: 100%; fill: currentColor; }
-.ami-mark rect[data-off] { opacity: 0.2; }
-.ami-mark[data-state="running"] { color: var(--sea); }
-.ami-mark[data-state="waiting"] { color: var(--amber); }
-.ami-mark[data-state="failed"] { color: var(--red); }
+.ami-mark { display: inline-block; flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ami-mark svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ami-mark [data-solid] { fill: currentColor; }
+.ami-mark [data-solid] + path { stroke: var(--surface); }
+.ami-mark[data-state="queued"] circle { stroke-dasharray: 2.1 2.6; }
+.ami-mark[data-state="running"] { color: var(--accent); }
+.ami-mark[data-state="running"] circle { opacity: 0.25; }
+.ami-mark[data-state="running"] path { transform-origin: 8px 8px; animation: ami-turn 900ms linear infinite; }
+.ami-mark[data-state="stopped"] path { fill: currentColor; stroke-width: 0; }
+.ami-mark[data-state="waiting"] { color: var(--warn); }
+.ami-mark[data-state="failed"] { color: var(--bad); }
 .ami-mark[data-state="done"] { color: var(--ink); }
-.ami-mark[data-state="running"] rect:not([data-off]) { animation: ami-weave 1.2s steps(1) infinite; }
-.ami-mark[data-state="running"] rect:nth-child(6) { animation-delay: 0.3s; }
-.ami-mark[data-state="running"] rect:nth-child(8) { animation-delay: 0.6s; }
-.ami-mark[data-state="running"] rect:nth-child(4) { animation-delay: 0.9s; }
-.ami-mark[data-state="running"] rect:nth-child(5) { animation: none; }
-@keyframes ami-weave { 0% { opacity: 0.25; } 25%, 100% { opacity: 1; } }
+@keyframes ami-turn { to { transform: rotate(360deg); } }
 `;
 
 function Mark({ state }: { state: MarkState }) {
+  const { solid, path } = MARKS[state];
   return (
     <span className="ami-mark" data-state={state} aria-hidden="true">
-      <style href="ami-mark-1" precedence="ami-base">{markCss}</style>
-      <svg viewBox="0 0 11 11">
-        {[...MARKS[state]].map((on, i) => (
-          <rect key={i} x={(i % 3) * 4} y={Math.floor(i / 3) * 4} width="3" height="3" data-off={on === "0" ? "" : undefined} />
-        ))}
+      <style href="ami-mark-2" precedence="ami-base">{markCss}</style>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" data-solid={solid ? "" : undefined} />
+        {path && <path d={path} />}
       </svg>
     </span>
   );
@@ -197,7 +205,7 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
   return (
     <div className={cx("ami ami-handoff", className)}>
       <Base />
-      <style href="ami-handoff-1" precedence="ami">{css}</style>
+      <style href="ami-handoff-2" precedence="ami">{css}</style>
       <ol>
         {agents.map((agent, i) => {
           const own = tasks.filter((t) => t.agent === agent.id);
@@ -269,44 +277,44 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
 const css = `
 .ami-handoff { container-type: inline-size; width: 100%; }
 .ami-handoff > ol { display: flex; align-items: flex-start; }
-.ami-handoff__agent { flex: 1.25 1 0; min-width: 0; padding: 11px 13px 12px; border: 1px solid var(--strong); border-radius: 8px; background: var(--surface); transition: opacity 160ms; }
-.ami-handoff__agent[data-target] { outline: 2px dashed var(--indigo); outline-offset: 2px; }
+.ami-handoff__agent { flex: 1.25 1 0; min-width: 0; padding: 11px 13px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: opacity 160ms; }
+.ami-handoff__agent[data-target] { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .ami-handoff__agent[data-past] { opacity: 0.55; }
 .ami-handoff__who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
-.ami-handoff__who h3 { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
-.ami-handoff__who > span:last-child, .ami-handoff__agent > p { color: var(--muted); font-size: 12.5px; }
+.ami-handoff__who h3 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ami-handoff__who > span:last-child, .ami-handoff__agent > p { color: var(--muted); font-size: 12px; }
 .ami-handoff__logo { display: inline-grid; flex: none; width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
 .ami-handoff__logo svg { width: 100%; height: 100%; }
 .ami-handoff__who .ami-handoff__logo { margin: 0; align-self: center; }
 .ami-handoff__agent > ul { margin-top: 9px; }
 .ami-handoff__agent > .ami-handoff__idle { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.ami-handoff__task { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 5px 9px; padding: 8px 0 2px; border-top: 1px solid var(--line); }
+.ami-handoff__task { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 5px 9px; padding: 8px 0 2px; border-top: 1px solid var(--line); }
 .ami-handoff__task[draggable="true"] { cursor: grab; }
-.ami-handoff__task > .ami-mark { margin-top: 5px; }
+.ami-handoff__task > .ami-mark { margin-top: 3px; }
 .ami-handoff__task b { display: block; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
-.ami-handoff__task div > span { color: var(--muted); font-size: 12.5px; }
-.ami-handoff__task[data-status="warning"] div > span { color: var(--amber); }
+.ami-handoff__task div > span { color: var(--muted); font-size: 12px; }
+.ami-handoff__task[data-status="warning"] div > span { color: var(--warn); }
 .ami-handoff__pass { grid-column: 2; }
-.ami-handoff__pass select { max-width: 100%; min-height: 28px; padding: 2px 5px; border: 1px solid var(--strong); border-radius: 5px; background: var(--surface); font-size: 13px; cursor: pointer; }
-/* The gap is a thread; packs are tied onto it */
+.ami-handoff__pass select { max-width: 100%; min-height: 28px; padding: 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; cursor: pointer; }
+/* The gap is a line; packs sit on it */
 .ami-handoff__gap { position: relative; flex: 1 1 0; min-width: 0; min-height: 44px; padding: 38px 11px 0; }
 .ami-handoff__gap::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; border-top: 1px solid var(--strong); }
 .ami-handoff__gap::after { content: ""; position: absolute; right: 1px; top: 18.5px; border: 4px solid transparent; border-left: 6px solid var(--strong); border-right: 0; }
 .ami-handoff__gap > ul { display: grid; gap: 7px; }
 .ami-handoff__pack { min-width: 0; border-radius: 6px; background: var(--bg); animation: ami-handoff-in 360ms var(--ease); }
 .ami-handoff__pack > button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
-.ami-handoff__pack > button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.ami-handoff__pack > button:hover { background: var(--bg); }
 .ami-handoff__pack > button > * { display: block; }
 .ami-handoff__pack b { font-weight: 500; overflow-wrap: anywhere; }
-.ami-handoff__pack > button > span { color: var(--muted); font-size: 12.5px; }
-.ami-handoff__pack em { font-style: normal; color: var(--red); }
+.ami-handoff__pack > button > span { color: var(--muted); font-size: 12px; }
+.ami-handoff__pack em { font-style: normal; color: var(--bad); }
 .ami-handoff__pack > button > .ami-handoff__stitches { display: flex; flex-wrap: wrap; gap: 2px; margin: 5px 0 4px; }
-.ami-handoff__stitches i { width: 9px; height: 5px; background: var(--ink); }
-.ami-handoff__stitches i[data-lost] { background: none; border: 1px solid var(--red); }
+.ami-handoff__stitches i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.ami-handoff__stitches i[data-lost] { background: none; border: 1px solid var(--bad); }
 .ami-handoff__pack > ul { padding: 0 10px 9px; font-size: 13px; }
 .ami-handoff__pack > ul > li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.ami-handoff__pack small { display: block; color: var(--muted); font-size: 12.5px; }
-.ami-handoff__pack li[data-lost] s { color: var(--red); }
+.ami-handoff__pack small { display: block; color: var(--muted); font-size: 12px; }
+.ami-handoff__pack li[data-lost] s { color: var(--bad); }
 .ami-handoff__pack li .ami-btn { margin-top: 5px; min-height: 28px; font-size: 13px; }
 @keyframes ami-handoff-in { from { opacity: 0; transform: translateX(-14px); } }
 @container (max-width: 760px) {

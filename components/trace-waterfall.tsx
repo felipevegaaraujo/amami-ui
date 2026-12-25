@@ -52,21 +52,25 @@ export type TraceWaterfallProps = {
   className?: string;
 };
 
-/* amami:shared core clock duration controlled */
+/* amami:shared core clock duration controlled series */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
 .ami {
-  --bg: var(--ami-bg, #eef1f0);
+  --bg: var(--ami-bg, #fafafa);
   --surface: var(--ami-surface, #ffffff);
-  --ink: var(--ami-ink, #2a1d1a);
-  --muted: var(--ami-muted, #685c58);
-  --line: var(--ami-line, #d6dcda);
-  --strong: var(--ami-line-strong, #9da8a4);
-  --indigo: var(--ami-indigo, #2c4a8f);
-  --sea: var(--ami-sea, #0b6f66);
-  --amber: var(--ami-amber, #875000);
-  --red: var(--ami-red, #ad2f1d);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
   color: var(--ink);
@@ -77,34 +81,38 @@ const baseCss = `
   -webkit-font-smoothing: antialiased;
 }
 :is(.dark, [data-theme="dark"]) .ami {
-  --bg: var(--ami-bg, #17110f);
-  --surface: var(--ami-surface, #221a18);
-  --ink: var(--ami-ink, #eee8e5);
-  --muted: var(--ami-muted, #b0a39e);
-  --line: var(--ami-line, #3c312d);
-  --strong: var(--ami-line-strong, #75655f);
-  --indigo: var(--ami-indigo, #9ab3f2);
-  --sea: var(--ami-sea, #5fcabc);
-  --amber: var(--ami-amber, #e6ae52);
-  --red: var(--ami-red, #f59380);
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
 }
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
-.ami :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ami-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 30px; padding: 3px 11px; border: 1px solid var(--strong); border-radius: 5px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background-color 120ms, border-color 120ms;
 }
-.ami-btn:hover { background: var(--bg); border-color: var(--ink); }
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
 .ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
 .ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
-.ami-btn[data-kind="quiet"]:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -114,7 +122,7 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-1" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
 }
 
 /** The current time, ticking every `every` ms while `active`. */
@@ -145,6 +153,17 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
     onChange?.(next);
   };
   return [value === undefined ? inner : value, set] as const;
+}
+
+// Six colours for telling things apart (agents, models, series). Fixed order, checked for
+// colour-blind separation in both themes. Fills and lines only: text stays in --ink or --muted.
+const seriesCss = `
+.ami { --c1: #0070f3; --c2: #008573; --c3: #d98200; --c4: #eb367f; --c5: #7928ca; --c6: #5f8f00; --c0: #8f8f8f; }
+:is(.dark, [data-theme="dark"]) .ami { --c1: #3291ff; --c2: #0f9482; --c3: #d98a1a; --c4: #eb367f; --c5: #9d5bd2; --c6: #7da32b; --c0: #7d7d7d; }
+`;
+
+function SeriesStyle() {
+  return <style href="ami-series-2" precedence="ami-base">{seriesCss}</style>;
 }
 /* amami:end */
 
@@ -240,7 +259,8 @@ export function TraceWaterfall({
   return (
     <section className={cx("ami ami-trace", className)} aria-label={title}>
       <Base />
-      <style href="ami-trace-1" precedence="ami">{css}</style>
+      <SeriesStyle />
+      <style href="ami-trace-2" precedence="ami">{css}</style>
       <header>
         <h3>{title}</h3>
         <span className="ami-trace__goal">{root.input ?? root.name}</span>
@@ -335,63 +355,63 @@ export function TraceWaterfall({
 }
 
 const css = `
-.ami-trace { --left: 264px; --nums: 176px; container-type: inline-size; width: 100%; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); overflow: clip; }
+.ami-trace { --left: 264px; --nums: 176px; container-type: inline-size; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-trace > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; padding: 12px 16px; }
-.ami-trace > header h3 { font-size: 15px; font-weight: 700; }
+.ami-trace > header h3 { font-size: 14px; font-weight: 600; }
 .ami-trace__goal { flex: 1 1 160px; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-trace__totals { display: flex; gap: 14px; }
-.ami-trace [data-status="running"][role="status"] { color: var(--sea); }
-.ami-trace [data-status="failed"][role="status"] { color: var(--red); }
+.ami-trace [data-status="running"][role="status"] { color: var(--accent); }
+.ami-trace [data-status="failed"][role="status"] { color: var(--bad); }
 .ami-trace__axis { position: relative; height: 24px; border-bottom: 1px solid var(--line); }
 .ami-trace__axis > div { position: absolute; inset: 0 34px 0 calc(var(--left) + var(--nums)); }
 .ami-trace__axis span { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--muted); font-size: 12px; white-space: nowrap; transition: left 320ms var(--ease); }
 .ami-trace__rows { position: relative; padding: 5px 0; }
 .ami-trace__grid { position: absolute; inset: 0 34px 0 calc(var(--left) + var(--nums)); pointer-events: none; }
 .ami-trace__grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); transition: left 320ms var(--ease); }
-.ami-trace__grid i[data-now] { border-left: 1px dashed var(--sea); transition: left 250ms linear; }
+.ami-trace__grid i[data-now] { border-left: 1px dashed var(--accent); transition: left 250ms linear; }
 .ami-trace__row { position: relative; display: grid; grid-template-columns: var(--left) var(--nums) minmax(0, 1fr); align-items: center; min-height: 31px; padding-right: 34px; cursor: pointer; animation: ami-trace-in 220ms; }
-.ami-trace__row:hover, .ami-trace__row[aria-selected="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.ami-trace__row:hover, .ami-trace__row[aria-selected="true"] { background: var(--bg); }
 .ami-trace__row:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .ami-trace__name { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: 10px; white-space: nowrap; }
 .ami-trace__name b { flex: 0 1 auto; min-width: 48px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.ami-trace__row:is([data-kind="agent"], [data-kind="subagent"]) b { font-weight: 700; }
-.ami-trace__more { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.ami-trace__row:is([data-kind="agent"], [data-kind="subagent"]) b { font-weight: 600; }
+.ami-trace__more { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .ami-trace__fold { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 22px; border-radius: 3px; }
 .ami-trace__fold[data-branch]:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); }
 .ami-trace__fold svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 160ms; }
 .ami-trace__fold[data-open] svg { transform: rotate(90deg); }
 .ami-trace__icon { flex: none; width: 14px; height: 14px; }
 .ami-trace__icon svg { display: block; width: 100%; height: 100%; }
-.ami-trace__nums { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-right: 18px; font-size: 12.5px; white-space: nowrap; }
+.ami-trace__nums { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-right: 18px; font-size: 12px; white-space: nowrap; }
 .ami-trace__nums > span { min-width: 44px; text-align: right; }
 .ami-trace__nums > span:last-child { color: var(--muted); }
-.ami-trace__nums em { font-style: normal; color: var(--amber); }
+.ami-trace__nums em { font-style: normal; color: var(--warn); }
 .ami-trace__lane { position: relative; height: 100%; min-height: 14px; }
 .ami-trace__bar, .ami-trace__inner { position: absolute; top: 50%; height: 12px; margin-top: -6px; border-radius: 2px; background: var(--dye); transition: left 320ms var(--ease), width 250ms linear; }
 .ami-trace :is([data-kind="agent"], [data-kind="subagent"]) { --dye: var(--ink); }
-.ami-trace [data-kind="llm"] { --dye: var(--indigo); }
-.ami-trace [data-kind="tool"] { --dye: var(--sea); }
-.ami-trace [data-kind][data-status="failed"]:not([data-kind="agent"], [data-kind="subagent"]) { --dye: var(--red); }
-/* Agents hold other work, so they are a thread with tied ends, not a block */
+.ami-trace [data-kind="llm"] { --dye: var(--c1); }
+.ami-trace [data-kind="tool"] { --dye: var(--c2); }
+.ami-trace [data-kind][data-status="failed"]:not([data-kind="agent"], [data-kind="subagent"]) { --dye: var(--bad); }
+/* Agents hold other work, so they are a bracket, not a block */
 .ami-trace__row:is([data-kind="agent"], [data-kind="subagent"]) .ami-trace__bar { height: 9px; margin-top: -4.5px; border-radius: 0; background: linear-gradient(var(--dye), var(--dye)) center / 100% 1px no-repeat; border-inline: 2px solid var(--dye); }
-.ami-trace__row[data-status="running"] .ami-trace__bar::after { content: ""; position: absolute; inset: 0 0 0 auto; width: min(18px, 100%); background: repeating-linear-gradient(90deg, var(--surface) 0 2px, transparent 2px 4px); }
+.ami-trace__row[data-status="running"] .ami-trace__bar::after { content: ""; position: absolute; inset: 0 0 0 auto; width: min(28px, 100%); background: linear-gradient(90deg, transparent, var(--surface)); }
 .ami-trace__row:is([data-kind="agent"], [data-kind="subagent"])[data-status="running"] .ami-trace__bar { border-right-style: dotted; }
 .ami-trace__row:is([data-kind="agent"], [data-kind="subagent"])[data-status="running"] .ami-trace__bar::after { content: none; }
 .ami-trace__inner { height: 7px; margin-top: -3.5px; border-radius: 1px; }
-.ami-trace > footer { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.ami-trace > footer { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ami-trace > footer [data-kind]::before { content: ""; display: inline-block; width: 12px; height: 8px; margin-right: 7px; border-radius: 1px; background: var(--dye); }
 .ami-trace > footer [data-kind="agent"]::before { height: 1px; border-radius: 0; vertical-align: 4px; }
 .ami-trace__tokens { margin-left: auto; }
 .ami-trace__detail { padding: 12px 16px 16px; border-top: 1px solid var(--line); background: var(--bg); animation: ami-trace-in 200ms; }
 .ami-trace__detail > div:first-child { display: flex; align-items: center; gap: 10px; }
-.ami-trace__detail h4 { min-width: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.ami-trace__detail h4 { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ami-trace__detail > div:first-child span { color: var(--muted); }
 .ami-trace__detail .ami-btn { margin-left: auto; }
 .ami-trace__detail dl { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 8px; }
-.ami-trace__detail dt, .ami-trace__text > span { color: var(--muted); font-size: 12.5px; }
+.ami-trace__detail dt, .ami-trace__text > span { color: var(--muted); font-size: 12px; }
 .ami-trace__text { margin-top: 10px; }
 .ami-trace__text pre { max-height: 160px; overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ami-trace__text[data-error] pre { color: var(--red); }
+.ami-trace__text[data-error] pre { color: var(--bad); }
 @keyframes ami-trace-in { from { opacity: 0; } }
 @container (max-width: 720px) {
   .ami-trace__axis > div { inset-inline: 28px; }

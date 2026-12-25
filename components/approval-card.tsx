@@ -48,16 +48,20 @@ const cx = (...names: Array<string | false | null | undefined>) => names.filter(
 
 const baseCss = `
 .ami {
-  --bg: var(--ami-bg, #eef1f0);
+  --bg: var(--ami-bg, #fafafa);
   --surface: var(--ami-surface, #ffffff);
-  --ink: var(--ami-ink, #2a1d1a);
-  --muted: var(--ami-muted, #685c58);
-  --line: var(--ami-line, #d6dcda);
-  --strong: var(--ami-line-strong, #9da8a4);
-  --indigo: var(--ami-indigo, #2c4a8f);
-  --sea: var(--ami-sea, #0b6f66);
-  --amber: var(--ami-amber, #875000);
-  --red: var(--ami-red, #ad2f1d);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
   color: var(--ink);
@@ -68,34 +72,38 @@ const baseCss = `
   -webkit-font-smoothing: antialiased;
 }
 :is(.dark, [data-theme="dark"]) .ami {
-  --bg: var(--ami-bg, #17110f);
-  --surface: var(--ami-surface, #221a18);
-  --ink: var(--ami-ink, #eee8e5);
-  --muted: var(--ami-muted, #b0a39e);
-  --line: var(--ami-line, #3c312d);
-  --strong: var(--ami-line-strong, #75655f);
-  --indigo: var(--ami-indigo, #9ab3f2);
-  --sea: var(--ami-sea, #5fcabc);
-  --amber: var(--ami-amber, #e6ae52);
-  --red: var(--ami-red, #f59380);
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
 }
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
-.ami :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ami-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 30px; padding: 3px 11px; border: 1px solid var(--strong); border-radius: 5px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background-color 120ms, border-color 120ms;
 }
-.ami-btn:hover { background: var(--bg); border-color: var(--ink); }
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
 .ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
 .ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
-.ami-btn[data-kind="quiet"]:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -105,45 +113,45 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-1" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
 }
 
 type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
 
-// Nine threads per state, row by row. Shape carries the meaning; colour only backs it up.
-const MARKS: Record<MarkState, string> = {
-  queued: "000010000",
-  running: "010111010",
-  waiting: "101101101",
-  done: "111111111",
-  failed: "101010101",
-  stopped: "000111000",
+// Shape carries the meaning; colour only backs it up. Solid marks want a look, rings don't.
+const MARKS: Record<MarkState, { solid?: boolean; path?: string }> = {
+  queued: {},
+  running: { path: "M8 2a6 6 0 0 1 6 6" },
+  waiting: { solid: true, path: "M8 4.8v3.9M8 11.2h.01" },
+  done: { solid: true, path: "M5.2 8.3 7.2 10.3 10.9 6" },
+  failed: { solid: true, path: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" },
+  stopped: { path: "M6 6h4v4H6z" },
 };
 
 const markCss = `
-.ami-mark { display: inline-block; flex: none; width: 11px; height: 11px; color: var(--muted); }
-.ami-mark svg { display: block; width: 100%; height: 100%; fill: currentColor; }
-.ami-mark rect[data-off] { opacity: 0.2; }
-.ami-mark[data-state="running"] { color: var(--sea); }
-.ami-mark[data-state="waiting"] { color: var(--amber); }
-.ami-mark[data-state="failed"] { color: var(--red); }
+.ami-mark { display: inline-block; flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ami-mark svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ami-mark [data-solid] { fill: currentColor; }
+.ami-mark [data-solid] + path { stroke: var(--surface); }
+.ami-mark[data-state="queued"] circle { stroke-dasharray: 2.1 2.6; }
+.ami-mark[data-state="running"] { color: var(--accent); }
+.ami-mark[data-state="running"] circle { opacity: 0.25; }
+.ami-mark[data-state="running"] path { transform-origin: 8px 8px; animation: ami-turn 900ms linear infinite; }
+.ami-mark[data-state="stopped"] path { fill: currentColor; stroke-width: 0; }
+.ami-mark[data-state="waiting"] { color: var(--warn); }
+.ami-mark[data-state="failed"] { color: var(--bad); }
 .ami-mark[data-state="done"] { color: var(--ink); }
-.ami-mark[data-state="running"] rect:not([data-off]) { animation: ami-weave 1.2s steps(1) infinite; }
-.ami-mark[data-state="running"] rect:nth-child(6) { animation-delay: 0.3s; }
-.ami-mark[data-state="running"] rect:nth-child(8) { animation-delay: 0.6s; }
-.ami-mark[data-state="running"] rect:nth-child(4) { animation-delay: 0.9s; }
-.ami-mark[data-state="running"] rect:nth-child(5) { animation: none; }
-@keyframes ami-weave { 0% { opacity: 0.25; } 25%, 100% { opacity: 1; } }
+@keyframes ami-turn { to { transform: rotate(360deg); } }
 `;
 
 function Mark({ state }: { state: MarkState }) {
+  const { solid, path } = MARKS[state];
   return (
     <span className="ami-mark" data-state={state} aria-hidden="true">
-      <style href="ami-mark-1" precedence="ami-base">{markCss}</style>
-      <svg viewBox="0 0 11 11">
-        {[...MARKS[state]].map((on, i) => (
-          <rect key={i} x={(i % 3) * 4} y={Math.floor(i / 3) * 4} width="3" height="3" data-off={on === "0" ? "" : undefined} />
-        ))}
+      <style href="ami-mark-2" precedence="ami-base">{markCss}</style>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" data-solid={solid ? "" : undefined} />
+        {path && <path d={path} />}
       </svg>
     </span>
   );
@@ -279,7 +287,7 @@ export function ApprovalCard({
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
     >
       <Base />
-      <style href="ami-approval-1" precedence="ami">{css}</style>
+      <style href="ami-approval-2" precedence="ami">{css}</style>
       {label && <div className="ami-approval__label">{label}</div>}
       {pending ? (
         <>
@@ -335,36 +343,36 @@ export function ApprovalCard({
 }
 
 const css = `
-.ami-approval { container-type: inline-size; position: relative; width: 100%; max-width: 480px; padding: 5px; border-radius: 11px; background: var(--bg); }
-.ami-approval__label { padding: 4px 9px 7px; color: var(--muted); font-size: 12.5px; }
-.ami-approval__card { border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.ami-approval { container-type: inline-size; position: relative; width: 100%; max-width: 480px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-approval__label { padding: 9px 15px; border-bottom: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; }
+.ami-approval__card { background: var(--surface); }
 .ami-approval__head { display: flex; align-items: flex-start; gap: 11px; padding: 14px 15px 12px; }
 .ami-approval__icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; }
 .ami-approval__icon svg { width: 18px; height: 18px; }
 .ami-approval__name { flex: 1; min-width: 0; }
-.ami-approval__name h3 { font-size: 15px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.ami-approval__name h3 { font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .ami-approval__name p { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ami-approval__risk { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; line-height: 20px; color: var(--muted); }
+.ami-approval__risk { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500; line-height: 20px; color: var(--muted); }
 .ami-approval__risk > span { display: inline-flex; gap: 1px; }
 .ami-approval__risk i { width: 3px; height: 11px; background: currentColor; opacity: 0.25; }
 .ami-approval__risk i[data-on] { opacity: 1; }
-.ami-approval__risk[data-risk="medium"] { color: var(--amber); }
-.ami-approval__risk[data-risk="high"] { color: var(--red); }
+.ami-approval__risk[data-risk="medium"] { color: var(--warn); }
+.ami-approval__risk[data-risk="high"] { color: var(--bad); }
 .ami-approval__preview { padding: 0 15px 12px; overflow-wrap: anywhere; }
 .ami-approval dl { margin: 0 15px; padding: 9px 0; border-top: 1px solid var(--line); }
 .ami-approval dl > div { display: grid; grid-template-columns: minmax(64px, 24%) minmax(0, 1fr); gap: 12px; padding: 2.5px 0; }
 .ami-approval dt { color: var(--muted); }
 .ami-approval dd { overflow-wrap: anywhere; }
 .ami-approval__always { display: flex; align-items: center; gap: 8px; margin: 0 15px; padding: 10px 0 12px; border-top: 1px solid var(--line); cursor: pointer; }
-.ami-approval__always input { width: 15px; height: 15px; margin: 0; accent-color: var(--indigo); }
-.ami-approval__error { padding: 0 15px 12px; color: var(--red); }
-.ami-approval__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 5px 5px 10px; }
-.ami-approval__card .ami-approval__foot { padding: 0 15px 14px; }
-.ami-approval__clock { color: var(--muted); font-size: 12.5px; }
-.ami-approval__clock[data-soon] { color: var(--amber); font-weight: 500; }
+.ami-approval__always input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.ami-approval__error { padding: 0 15px 12px; color: var(--bad); }
+.ami-approval__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px 10px 15px; border-top: 1px solid var(--line); background: var(--bg); }
+.ami-approval__card .ami-approval__foot { padding: 10px 12px 10px 15px; }
+.ami-approval__clock { color: var(--muted); font-size: 12px; }
+.ami-approval__clock[data-soon] { color: var(--warn); font-weight: 500; }
 .ami-approval__buttons { display: flex; gap: 7px; margin-left: auto; }
 .ami-approval kbd { font: inherit; font-size: 11.5px; opacity: 0.72; }
-.ami-approval__done { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 7px; animation: ami-approval-in 240ms var(--ease); }
+.ami-approval__done { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px; animation: ami-approval-in 240ms var(--ease); }
 .ami-approval__done h3 { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-approval__done > span:last-child { color: var(--muted); }
 @keyframes ami-approval-in { from { opacity: 0; } }

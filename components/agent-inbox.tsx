@@ -41,21 +41,25 @@ export type AgentInboxProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled flip width */
+/* amami:shared core mark clock duration controlled flip width panel */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
 .ami {
-  --bg: var(--ami-bg, #eef1f0);
+  --bg: var(--ami-bg, #fafafa);
   --surface: var(--ami-surface, #ffffff);
-  --ink: var(--ami-ink, #2a1d1a);
-  --muted: var(--ami-muted, #685c58);
-  --line: var(--ami-line, #d6dcda);
-  --strong: var(--ami-line-strong, #9da8a4);
-  --indigo: var(--ami-indigo, #2c4a8f);
-  --sea: var(--ami-sea, #0b6f66);
-  --amber: var(--ami-amber, #875000);
-  --red: var(--ami-red, #ad2f1d);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   box-sizing: border-box;
   color: var(--ink);
@@ -66,34 +70,38 @@ const baseCss = `
   -webkit-font-smoothing: antialiased;
 }
 :is(.dark, [data-theme="dark"]) .ami {
-  --bg: var(--ami-bg, #17110f);
-  --surface: var(--ami-surface, #221a18);
-  --ink: var(--ami-ink, #eee8e5);
-  --muted: var(--ami-muted, #b0a39e);
-  --line: var(--ami-line, #3c312d);
-  --strong: var(--ami-line-strong, #75655f);
-  --indigo: var(--ami-indigo, #9ab3f2);
-  --sea: var(--ami-sea, #5fcabc);
-  --amber: var(--ami-amber, #e6ae52);
-  --red: var(--ami-red, #f59380);
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
 }
 .ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
 .ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
 .ami :where(ul, ol) { list-style: none; }
 .ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
-.ami :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ami-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 30px; padding: 3px 11px; border: 1px solid var(--strong); border-radius: 5px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background-color 120ms, border-color 120ms;
 }
-.ami-btn:hover { background: var(--bg); border-color: var(--ink); }
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
 .ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
 .ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
 .ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
-.ami-btn[data-kind="quiet"]:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -103,45 +111,45 @@ const baseCss = `
 
 /** Every component renders this first; React 19 keeps a single copy in <head>. */
 function Base() {
-  return <style href="ami-base-1" precedence="ami-base">{baseCss}</style>;
+  return <style href="ami-base-2" precedence="ami-base">{baseCss}</style>;
 }
 
 type MarkState = "queued" | "running" | "waiting" | "done" | "failed" | "stopped";
 
-// Nine threads per state, row by row. Shape carries the meaning; colour only backs it up.
-const MARKS: Record<MarkState, string> = {
-  queued: "000010000",
-  running: "010111010",
-  waiting: "101101101",
-  done: "111111111",
-  failed: "101010101",
-  stopped: "000111000",
+// Shape carries the meaning; colour only backs it up. Solid marks want a look, rings don't.
+const MARKS: Record<MarkState, { solid?: boolean; path?: string }> = {
+  queued: {},
+  running: { path: "M8 2a6 6 0 0 1 6 6" },
+  waiting: { solid: true, path: "M8 4.8v3.9M8 11.2h.01" },
+  done: { solid: true, path: "M5.2 8.3 7.2 10.3 10.9 6" },
+  failed: { solid: true, path: "M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" },
+  stopped: { path: "M6 6h4v4H6z" },
 };
 
 const markCss = `
-.ami-mark { display: inline-block; flex: none; width: 11px; height: 11px; color: var(--muted); }
-.ami-mark svg { display: block; width: 100%; height: 100%; fill: currentColor; }
-.ami-mark rect[data-off] { opacity: 0.2; }
-.ami-mark[data-state="running"] { color: var(--sea); }
-.ami-mark[data-state="waiting"] { color: var(--amber); }
-.ami-mark[data-state="failed"] { color: var(--red); }
+.ami-mark { display: inline-block; flex: none; width: 14px; height: 14px; color: var(--muted); }
+.ami-mark svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ami-mark [data-solid] { fill: currentColor; }
+.ami-mark [data-solid] + path { stroke: var(--surface); }
+.ami-mark[data-state="queued"] circle { stroke-dasharray: 2.1 2.6; }
+.ami-mark[data-state="running"] { color: var(--accent); }
+.ami-mark[data-state="running"] circle { opacity: 0.25; }
+.ami-mark[data-state="running"] path { transform-origin: 8px 8px; animation: ami-turn 900ms linear infinite; }
+.ami-mark[data-state="stopped"] path { fill: currentColor; stroke-width: 0; }
+.ami-mark[data-state="waiting"] { color: var(--warn); }
+.ami-mark[data-state="failed"] { color: var(--bad); }
 .ami-mark[data-state="done"] { color: var(--ink); }
-.ami-mark[data-state="running"] rect:not([data-off]) { animation: ami-weave 1.2s steps(1) infinite; }
-.ami-mark[data-state="running"] rect:nth-child(6) { animation-delay: 0.3s; }
-.ami-mark[data-state="running"] rect:nth-child(8) { animation-delay: 0.6s; }
-.ami-mark[data-state="running"] rect:nth-child(4) { animation-delay: 0.9s; }
-.ami-mark[data-state="running"] rect:nth-child(5) { animation: none; }
-@keyframes ami-weave { 0% { opacity: 0.25; } 25%, 100% { opacity: 1; } }
+@keyframes ami-turn { to { transform: rotate(360deg); } }
 `;
 
 function Mark({ state }: { state: MarkState }) {
+  const { solid, path } = MARKS[state];
   return (
     <span className="ami-mark" data-state={state} aria-hidden="true">
-      <style href="ami-mark-1" precedence="ami-base">{markCss}</style>
-      <svg viewBox="0 0 11 11">
-        {[...MARKS[state]].map((on, i) => (
-          <rect key={i} x={(i % 3) * 4} y={Math.floor(i / 3) * 4} width="3" height="3" data-off={on === "0" ? "" : undefined} />
-        ))}
+      <style href="ami-mark-2" precedence="ami-base">{markCss}</style>
+      <svg viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" data-solid={solid ? "" : undefined} />
+        {path && <path d={path} />}
       </svg>
     </span>
   );
@@ -231,6 +239,35 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
     return () => watch.disconnect();
   }, [ref]);
   return width;
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 /* amami:end */
 
@@ -330,13 +367,14 @@ export function AgentInbox({
   return (
     <section className={cx("ami ami-inbox", className)} aria-label={title}>
       <Base />
-      <style href="ami-inbox-1" precedence="ami">{css}</style>
+      <PanelStyle />
+      <style href="ami-inbox-2" precedence="ami">{css}</style>
       <header>
         <h3>{title}</h3>
         <span role="status">{need} {need === 1 ? "needs" : "need"} you, {running} running</span>
         <div>
           {width >= 620 && (
-            <div role="group" aria-label="Layout" className="ami-inbox__views">
+            <div role="group" aria-label="Layout" className="ami-seg">
               {(["board", "list"] as const).map((v) => (
                 <button key={v} type="button" aria-pressed={picked === v} onClick={() => setPicked(v)}>{v === "board" ? "Board" : "List"}</button>
               ))}
@@ -361,17 +399,11 @@ export function AgentInbox({
 }
 
 const css = `
-.ami-inbox { width: 100%; border: 1px solid var(--line); border-radius: 11px; background: var(--bg); overflow: clip; }
+.ami-inbox { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-inbox > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
-.ami-inbox > header h3 { font-size: 15px; font-weight: 700; }
+.ami-inbox > header h3 { font-size: 14px; font-weight: 600; }
 .ami-inbox > header > span { color: var(--muted); }
 .ami-inbox > header > div { display: flex; gap: 8px; margin-left: auto; }
-.ami-inbox__views { display: flex; }
-.ami-inbox__views button { min-height: 30px; padding: 3px 11px; border: 1px solid var(--strong); background: transparent; cursor: pointer; }
-.ami-inbox__views button:first-child { border-radius: 5px 0 0 5px; }
-.ami-inbox__views button:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
-.ami-inbox__views button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
-.ami-inbox__views button:focus-visible { position: relative; z-index: 1; }
 .ami-inbox__body[data-board] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ami-inbox__body[data-board] > section + section { border-left: 1px solid var(--line); }
 .ami-inbox__body > section { padding: 12px 10px 14px; }
@@ -380,17 +412,17 @@ const css = `
 .ami-inbox h4 span { margin-left: 3px; color: var(--muted); font-weight: 400; }
 .ami-inbox__empty { padding: 2px 6px; color: var(--muted); }
 .ami-inbox__body > section > ul { display: grid; gap: 7px; }
-.ami-inbox__body > section > ul > li { min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.ami-inbox__body > section > ul > li { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .ami-inbox__body > section > ul > li:hover { border-color: var(--strong); }
-.ami-inbox__row { display: grid; grid-template-columns: 11px minmax(0, 1fr); gap: 2px 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
-.ami-inbox__row > .ami-mark { margin-top: 5px; }
-.ami-inbox__title { font-weight: 700; overflow-wrap: anywhere; }
+.ami-inbox__row { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 2px 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.ami-inbox__row > .ami-mark { margin-top: 3px; }
+.ami-inbox__title { font-weight: 600; overflow-wrap: anywhere; }
 .ami-inbox__about, .ami-inbox__meta { grid-column: 2; color: var(--muted); }
 .ami-inbox__about { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
-.ami-inbox__meta { display: flex; gap: 10px; margin-top: 3px; font-size: 12.5px; white-space: nowrap; }
+.ami-inbox__meta { display: flex; gap: 10px; margin-top: 3px; font-size: 12px; white-space: nowrap; }
 .ami-inbox__meta [data-status] { color: var(--ink); }
-.ami-inbox__meta [data-status="waiting"] { color: var(--amber); }
-.ami-inbox__meta [data-status="failed"] { color: var(--red); }
+.ami-inbox__meta [data-status="waiting"] { color: var(--warn); }
+.ami-inbox__meta [data-status="failed"] { color: var(--bad); }
 .ami-inbox__agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ami-inbox__meta > span:nth-child(3) { margin-left: auto; }
 .ami-inbox__fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 260ms var(--ease); }
@@ -400,8 +432,8 @@ const css = `
 .ami-inbox__detail ol li { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; padding: 3px 0; }
 .ami-inbox__detail ol li::before { content: ""; position: absolute; left: -18px; top: 11px; width: 3px; height: 3px; background: var(--ink); }
 .ami-inbox__detail ol li + li::after { content: ""; position: absolute; left: -17px; bottom: calc(100% - 9px); height: calc(100% - 7px); border-left: 1px solid var(--line); }
-.ami-inbox__detail :is(time, p) { color: var(--muted); font-size: 12.5px; }
+.ami-inbox__detail :is(time, p) { color: var(--muted); font-size: 12px; }
 .ami-inbox__actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 .ami-inbox__actions:empty { display: none; }
-@media (pointer: coarse) { .ami-inbox__row { padding-block: 13px; } .ami-inbox__views button { min-height: 40px; } }
+@media (pointer: coarse) { .ami-inbox__row { padding-block: 13px; } }
 `;

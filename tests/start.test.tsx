@@ -220,6 +220,6 @@ describe("RunControls", () => {
   });
   it("draws steering notes where they landed", () => {
     const { container } = render(<RunControls prompt="p" answer="Hello world" steers={[{ at: 3, text: "short" }]} />);
-    expect(container.querySelector(".ami-run__answer")?.textContent).toBe("HelloYou added short world");
+    expect(container.querySelector(".ami-run__answer")?.textContent).toBe("Hello You added shortworld");
   });
 });

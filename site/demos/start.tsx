@@ -1,12 +1,13 @@
+import type { Demo } from "../groups";
 import { useEffect, useRef, useState } from "react";
-import { AgentHandoff, type Handoff, type HandoffTask } from "../components/agent-handoff";
-import { AgentInbox } from "../components/agent-inbox";
-import { AgentPlan, type PlanStep } from "../components/agent-plan";
-import { AgentTree, type TreeAction, type TreeAgent } from "../components/agent-tree";
-import { ApprovalCard } from "../components/approval-card";
-import { ContextMap, type ContextBlock } from "../components/context-map";
-import { RunControls, type RunStatus } from "../components/run-controls";
-import { TraceWaterfall, type TraceSpan } from "../components/trace-waterfall";
+import { AgentHandoff, type Handoff, type HandoffTask } from "../../components/agent-handoff";
+import { AgentInbox } from "../../components/agent-inbox";
+import { AgentPlan, type PlanStep } from "../../components/agent-plan";
+import { AgentTree, type TreeAction, type TreeAgent } from "../../components/agent-tree";
+import { ApprovalCard } from "../../components/approval-card";
+import { ContextMap, type ContextBlock } from "../../components/context-map";
+import { RunControls, type RunStatus } from "../../components/run-controls";
+import { TraceWaterfall, type TraceSpan } from "../../components/trace-waterfall";
 
 const boot = Date.now();
 const ago = (s: number) => boot - s * 1000;
@@ -186,7 +187,7 @@ function Run() {
   );
 }
 
-export const demos = [
+export const demos: Demo[] = [
   { slug: "agent-tree", name: "Agent Tree", about: "Who started whom, with status, time and cost adding up along each branch.", Demo: Tree },
   { slug: "trace-waterfall", name: "Trace Waterfall", about: "Where a run's time and money went. Open a row to see what went in and came out.", Demo: Trace },
   { slug: "agent-inbox", name: "Agent Inbox", about: "Background tasks grouped by what they need from you.", Demo: Inbox },

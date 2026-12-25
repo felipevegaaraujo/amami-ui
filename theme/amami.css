@@ -1,39 +1,43 @@
 /* Optional. amami components carry these values already; load this file to give the
    components forked from affectui (they read --aui-*) the same colours, or edit it to retheme. */
 :root {
-  --ami-bg: #eef1f0;
+  --ami-bg: #fafafa;
   --ami-surface: #ffffff;
-  --ami-ink: #2a1d1a;
-  --ami-muted: #685c58;
-  --ami-line: #d6dcda;
-  --ami-line-strong: #9da8a4;
-  --ami-indigo: #2c4a8f;
-  --ami-sea: #0b6f66;
-  --ami-amber: #875000;
-  --ami-red: #ad2f1d;
+  --ami-fill: #f2f2f2;
+  --ami-ink: #171717;
+  --ami-body: #4d4d4d;
+  --ami-muted: #666666;
+  --ami-line: #ebebeb;
+  --ami-line-strong: #c9c9c9;
+  --ami-accent: #0761d1;
+  --ami-good: #297a3a;
+  --ami-warn: #ab570a;
+  --ami-bad: #c50000;
 }
 :is(.dark, [data-theme="dark"]) {
-  --ami-bg: #17110f;
-  --ami-surface: #221a18;
-  --ami-ink: #eee8e5;
-  --ami-muted: #b0a39e;
-  --ami-line: #3c312d;
-  --ami-line-strong: #75655f;
-  --ami-indigo: #9ab3f2;
-  --ami-sea: #5fcabc;
-  --ami-amber: #e6ae52;
-  --ami-red: #f59380;
+  --ami-bg: #000000;
+  --ami-surface: #0a0a0a;
+  --ami-fill: #1f1f1f;
+  --ami-ink: #ededed;
+  --ami-body: #c4c4c4;
+  --ami-muted: #a1a1a1;
+  --ami-line: #2a2a2a;
+  --ami-line-strong: #505050;
+  --ami-accent: #52a8ff;
+  --ami-good: #62c073;
+  --ami-warn: #ffb224;
+  --ami-bad: #ff6166;
 }
 :root, :is(.dark, [data-theme="dark"]) {
   --aui-surface: var(--ami-surface);
-  --aui-subtle: var(--ami-bg);
+  --aui-subtle: var(--ami-fill);
   --aui-ink: var(--ami-ink);
   --aui-muted: var(--ami-muted);
   --aui-border: var(--ami-line);
   --aui-border-strong: var(--ami-line-strong);
-  --aui-focus: var(--ami-indigo);
-  --aui-danger: var(--ami-red);
-  --aui-red: var(--ami-red);
-  --aui-radius-lg: 8px;
+  --aui-focus: var(--ami-accent);
+  --aui-danger: var(--ami-bad);
+  --aui-red: var(--ami-bad);
+  --aui-radius-lg: 12px;
   --aui-font: var(--ami-font, inherit);
 }
