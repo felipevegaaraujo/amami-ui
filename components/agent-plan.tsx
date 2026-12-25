@@ -36,7 +36,7 @@ export type AgentPlanProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled flip */
+/* amami:shared core mark clock duration controlled flip motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -102,7 +102,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -186,6 +186,12 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
 function useFlip(root: React.RefObject<HTMLElement | null>) {
   const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
   const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   React.useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -204,8 +210,13 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     }
     running.current.forEach((a) => a.cancel());
     running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
+    if (!quiet && shown.current && last.current.width === box.width) {
       for (const n of nodes) {
         const id = n.dataset.flip!;
         const from = seen.get(id) ?? last.current.at.get(id);
@@ -222,10 +233,107 @@ function useFlip(root: React.RefObject<HTMLElement | null>) {
     last.current = { width: box.width, at };
   });
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 const MARK: Record<PlanStepStatus, MarkState> = { pending: "queued", running: "running", done: "done", failed: "failed", skipped: "stopped" };
 const WORDS: Record<PlanStepStatus, string> = { pending: "Not started", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped" };
+
+/**
+ * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
+ * `late` names what arrived after the first render, and `turn` counts how often leavers were cleared.
+ */
+function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
+  const [shown, setShown] = React.useState({ list: items, late: [] as string[], turn: 0 });
+  const here = new Set(items.map((x) => x.id));
+  let list = [...items];
+  shown.list.forEach((old, i) => {
+    if (!here.has(old.id)) list.splice(i ? list.findIndex((x) => x.id === shown.list[i - 1].id) + 1 : 0, 0, old);
+  });
+  if (list.length > items.length && (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches)) list = items;
+  if (list.length !== shown.list.length || list.some((x, i) => x !== shown.list[i])) {
+    const before = new Set(shown.list.map((x) => x.id));
+    const late = list.map((x) => x.id).filter((id) => !before.has(id) || shown.late.includes(id));
+    setShown({ list, late, turn: shown.turn });
+  }
+  const gone = list.map((x) => x.id).filter((id) => !here.has(id));
+  const key = gone.join("\n");
+  React.useEffect(() => {
+    if (!key) return;
+    const ids = key.split("\n");
+    const timer = setTimeout(() => setShown((s) => ({
+      list: s.list.filter((x) => !ids.includes(x.id)), late: s.late.filter((id) => !ids.includes(id)), turn: s.turn + 1,
+    })), ms);
+    return () => clearTimeout(timer);
+  }, [key, ms]);
+  return { list, gone, late: shown.late, turn: shown.turn };
+}
+
+type Part = { id: string; node: React.ReactNode };
+
+/** Parts that open and close in height as they come and go. */
+function Folds({ parts }: { parts: Part[] }) {
+  const { list, gone, late } = useLeaving(parts);
+  return list.map((p) => (
+    <div key={p.id} className="ami-plan__part" data-late={late.includes(p.id) || undefined} data-gone={gone.includes(p.id) || undefined} inert={gone.includes(p.id)}>
+      <div>{p.node}</div>
+    </div>
+  ));
+}
 
 export function AgentPlan({
   steps: given, defaultSteps = [], status = "draft", onChange, onRun, onCancel, onRetry, title, estimate, className,
@@ -244,6 +352,36 @@ export function AgentPlan({
   const review = status === "draft";
   const now = useClock(status === "running");
   useFlip(list);
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  const { list: shown, gone, late, turn } = useLeaving(steps);
+  // Rows that opened have moved the others; new glide names make the next glide start from there
+  const [opened, setOpened] = React.useState(0);
+
+  // Moving a row in the page would play its entrance again, so rows that were there for a move have none
+  const [settled, setSettled] = React.useState<string[]>([]);
+
+  // The grabbed row stays under the pointer, wherever the list puts it
+  const drag = React.useRef<{ grip: number; y: number } | null>(null);
+  const rowOf = () => list.current?.querySelector<HTMLElement>("[data-grabbed]");
+  const follow = () => {
+    const row = rowOf();
+    if (!drag.current || !row || !list.current) return;
+    const want = drag.current.y - drag.current.grip - list.current.getBoundingClientRect().top;
+    const most = list.current.offsetHeight - row.offsetHeight;
+    row.style.transform = `translateY(${Math.min(Math.max(want, 0), most) - (row.offsetTop - list.current.offsetTop)}px)`;
+  };
+  React.useLayoutEffect(follow);
+  const drop = () => {
+    const row = rowOf();
+    const from = row?.style.transform;
+    if (!drag.current) return;
+    drag.current = null;
+    const end = () => { if (!drag.current) setGrabbed(null); };
+    if (row) row.style.transform = "";
+    if (!row?.animate || !from || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return end();
+    row.animate([{ transform: from }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }).onfinish = end;
+  };
 
   // Steps without a duration are timed from the moment they turn running
   React.useEffect(() => {
@@ -272,6 +410,7 @@ export function AgentPlan({
     const [step] = next.splice(from, 1);
     next.splice(to, 0, step);
     if (keyboard) refocus.current = step.id;
+    setSettled(steps.map((s) => s.id));
     setSteps(next);
     setSaid(`Moved "${step.title}" to position ${to + 1} of ${steps.length}`);
   };
@@ -311,9 +450,11 @@ export function AgentPlan({
     }
   };
 
-  const onDrag = (e: React.PointerEvent) => {
-    if (!grabbed || !list.current) return;
-    const rows = [...list.current.children] as HTMLElement[];
+  const onDrag = (e: PointerEvent) => {
+    if (!drag.current || !list.current) return;
+    drag.current.y = e.clientY;
+    follow();
+    const rows = [...list.current.querySelectorAll<HTMLElement>(":scope > li:not([data-gone])")];
     const y = e.clientY - list.current.getBoundingClientRect().top;
     const from = steps.findIndex((s) => s.id === grabbed);
     // Layout positions, not painted ones, so rows still gliding don't confuse the target
@@ -321,6 +462,23 @@ export function AgentPlan({
     const to = rows.filter((r, i) => i !== from && r.offsetTop - top + r.offsetHeight / 2 < y).length;
     move(from, to);
   };
+
+  // On the window, since reordering moves the grip in the page and would end a pointer capture
+  const hand = React.useRef({ onDrag, drop });
+  React.useLayoutEffect(() => { hand.current = { onDrag, drop }; });
+  React.useEffect(() => {
+    if (!grabbed) return;
+    const move = (e: PointerEvent) => hand.current.onDrag(e);
+    const end = () => hand.current.drop();
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+  }, [grabbed]);
 
   const timeOf = (s: PlanStep) => {
     if (s.duration !== undefined) return s.duration;
@@ -330,21 +488,30 @@ export function AgentPlan({
   const total = steps.reduce((n, s) => n + (timeOf(s) ?? 0), 0);
 
   return (
-    <section className={cx("ami ami-plan", className)} aria-labelledby={`${id}-title`} data-status={status}>
+    <section ref={root} className={cx("ami ami-plan", className)} aria-labelledby={`${id}-title`} data-status={status}>
       <Base />
+      <MotionStyle />
       <style href="ami-plan-2" precedence="ami">{css}</style>
       <header>
         <h3 id={`${id}-title`}>{title}</h3>
         <p>{review ? `${steps.length} ${steps.length === 1 ? "step" : "steps"}${estimate ? `, ${estimate}` : ""}` : `${finished} of ${steps.length} done`}</p>
         <span className="ami-plan__weft" aria-hidden="true">{steps.map((s) => <i key={s.id} data-status={s.status ?? "pending"} />)}</span>
       </header>
-      <ol ref={list} aria-labelledby={`${id}-title`}>
-        {steps.map((step, i) => {
+      <ol ref={list} aria-labelledby={`${id}-title`} onAnimationEnd={(e) => { if (e.animationName === "ami-plan-open") setOpened(opened + 1); }}>
+        {shown.map((step) => {
+          const out = gone.includes(step.id);
+          const i = steps.findIndex((s) => s.id === step.id);
           const state = step.status ?? "pending";
           const time = review ? undefined : timeOf(step);
           return (
-            <li key={step.id} data-flip={step.id} data-status={state} data-grabbed={grabbed === step.id || undefined} aria-current={!review && state === "running" ? "step" : undefined}>
-              {review ? <span className="ami-plan__num" aria-hidden="true">{i + 1}</span> : <Mark state={MARK[state]} />}
+            <li
+              key={step.id} className="ami-plan__row" data-flip={out || grabbed === step.id ? undefined : `${turn} ${opened} ${step.id}`} data-status={state}
+              data-grabbed={grabbed === step.id || undefined} data-late={(late.includes(step.id) && !settled.includes(step.id)) || undefined} data-gone={out || undefined} inert={out}
+              aria-current={!review && state === "running" ? "step" : undefined}
+            ><div><div className={cx("ami-plan__line", !settled.includes(step.id) && "ami-in")} style={{ "--i": late.includes(step.id) ? 0 : Math.min(Math.max(i, 0), 8) } as React.CSSProperties}>
+              <span key={review ? "number" : state} className={cx("ami-plan__spot", !(review && settled.includes(step.id)) && "ami-pop-in")}>
+                {review ? <span className="ami-plan__num" aria-hidden="true">{out ? "" : i + 1}</span> : <Mark state={MARK[state]} />}
+              </span>
               <div className="ami-plan__text">
                 {review && editing === step.id ? (
                   <input
@@ -368,14 +535,14 @@ export function AgentPlan({
                 )}
                 {step.detail && <p>{step.detail}</p>}
                 {!review && state === "failed" && (
-                  <div className="ami-plan__error">
+                  <div className="ami-plan__error ami-in">
                     {step.error && <p>{step.error}</p>}
                     {onRetry && <button type="button" className="ami-btn" onClick={() => onRetry(step.id)}>Retry from here</button>}
                   </div>
                 )}
               </div>
               {step.tool && <span className="ami-plan__tool">{step.tool}</span>}
-              {time !== undefined && <span className="ami-plan__time">{formatDuration(time)}</span>}
+              {time !== undefined && <span className="ami-plan__time ami-swap">{formatDuration(time)}</span>}
               {review && (
                 <span className="ami-plan__tools">
                   <button type="button" aria-label={`Remove ${step.title}`} onClick={() => remove(i)}>
@@ -383,24 +550,23 @@ export function AgentPlan({
                   </button>
                   <span
                     className="ami-plan__grip" aria-hidden="true"
-                    onPointerDown={(e) => { if (e.button) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setGrabbed(step.id); }}
-                    onPointerMove={onDrag} onPointerUp={() => setGrabbed(null)} onPointerCancel={() => setGrabbed(null)}
+                    onPointerDown={(e) => { if (e.button) return; e.preventDefault(); drag.current = { grip: e.clientY - e.currentTarget.closest("li")!.getBoundingClientRect().top, y: e.clientY }; setGrabbed(step.id); }}
                   >
                     <svg viewBox="0 0 14 14"><path d="M2 5h10M2 9h10" /></svg>
                   </span>
                 </span>
               )}
-            </li>
+            </div></div></li>
           );
         })}
       </ol>
-      {review && (
+      <Folds parts={!review ? [] : [{ id: "add", node: (
         <form className="ami-plan__add" onSubmit={(e) => { e.preventDefault(); append(); }}>
           <input ref={add} aria-label="Add a step" placeholder="Add a step" value={fresh} onChange={(e) => setFresh(e.target.value)} />
           {fresh.trim() && <button type="submit" className="ami-btn">Add</button>}
         </form>
-      )}
-      <footer>
+      ) }]} />
+      <footer><div key={review ? "edit" : failed ? "failed" : status} className="ami-swap">
         {review ? (
           <>
             {onCancel && <button type="button" className="ami-btn" onClick={onCancel}>Cancel</button>}
@@ -412,7 +578,7 @@ export function AgentPlan({
             {status === "done" && onRun && <button type="button" className="ami-btn" onClick={() => onRun(steps)}>Run again</button>}
           </>
         )}
-      </footer>
+      </div></footer>
       <span id={`${id}-keys`} className="ami-sr">Enter renames. Alt with the arrow keys moves. Delete removes.</span>
       <span className="ami-sr" role="status">{review ? said : news}</span>
     </section>
@@ -425,18 +591,33 @@ const css = `
 .ami-plan h3 { font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .ami-plan > header p { color: var(--muted); white-space: nowrap; }
 .ami-plan__weft { grid-column: 1 / -1; display: flex; gap: 2px; margin-top: 6px; }
-.ami-plan__weft i { flex: 1; height: 3px; border-radius: 2px; background: var(--line); transition: background-color 240ms; }
-.ami-plan__weft i[data-status="done"] { background: var(--ink); }
-.ami-plan__weft i[data-status="running"] { background: var(--accent); }
-.ami-plan__weft i[data-status="failed"] { background: var(--bad); }
+.ami-plan__weft i { flex: 1; position: relative; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.ami-plan__weft i::after { content: ""; position: absolute; inset: 0; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform 420ms var(--ease), background-color 240ms; }
+.ami-plan__weft i:is([data-status="done"], [data-status="failed"])::after { transform: none; }
+.ami-plan__weft i[data-status="running"]::after { transform: scaleX(0.5); background: var(--accent); }
+.ami-plan__weft i[data-status="failed"]::after { background: var(--bad); }
 .ami-plan > ol { border-top: 1px solid var(--line); }
-.ami-plan li { position: relative; display: flex; align-items: flex-start; gap: 11px; padding: 9px 12px 9px 16px; background: var(--surface); }
+/* Rows open and close in the layout itself, so whatever sits below or hangs on them moves along */
+:is(.ami-plan__row, .ami-plan__part) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
+:is(.ami-plan__row, .ami-plan__part) > div { min-width: 0; min-height: 0; }
+:is(.ami-plan__row, .ami-plan__part)[data-late] { animation: ami-plan-open 300ms var(--ease); }
+:is(.ami-plan__row, .ami-plan__part)[data-late] > div { animation: ami-plan-clip 300ms; }
+:is(.ami-plan__row, .ami-plan__part)[data-gone] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; animation: ami-plan-close 280ms var(--ease) calc(var(--out, 0) * 35ms) backwards; }
+:is(.ami-plan__row, .ami-plan__part)[data-gone] > div { overflow: clip; }
+@keyframes ami-plan-open { from { grid-template-rows: 0fr; padding-top: 0; opacity: 0; } }
+@keyframes ami-plan-close { from { grid-template-rows: 1fr; opacity: 1; } }
+@keyframes ami-plan-clip { from, to { overflow: clip; } }
+.ami-plan .ami-mark[data-state="done"] [data-solid] + path { stroke-dasharray: 10; animation: ami-plan-check 420ms var(--ease) 120ms backwards; }
+@keyframes ami-plan-check { from { stroke-dashoffset: 10; } }
+.ami-plan li { position: relative; background: var(--surface); }
+.ami-plan__line { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 9px 16px; }
 .ami-plan li + li { border-top: 1px solid var(--line); }
-.ami-plan li[data-grabbed] { z-index: 1; background: var(--bg); }
-.ami-plan li > .ami-mark { margin: 3px 1px 0; }
-.ami-plan__num { flex: none; min-width: 13px; color: var(--muted); }
+.ami-plan li[data-grabbed] { z-index: 1; background: var(--bg); box-shadow: 0 0 0 1px var(--strong); }
+.ami-plan__spot { flex: none; display: grid; place-items: center; width: 20px; height: 20px; }
+.ami-plan__num { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1; }
 .ami-plan__text { flex: 1; min-width: 0; }
 .ami-plan__text > button { display: block; max-width: 100%; margin: -2px -5px; padding: 2px 5px; border: 0; border-radius: 4px; background: none; font-weight: 500; text-align: left; overflow-wrap: anywhere; cursor: text; }
+.ami-plan__text { transition: color 240ms; }
 .ami-plan__text > button:hover { background: var(--bg); }
 .ami-plan__text > span { font-weight: 500; overflow-wrap: anywhere; }
 .ami-plan:not([data-status="draft"]) li[data-status="pending"] .ami-plan__text { color: var(--muted); }
@@ -454,11 +635,12 @@ const css = `
 .ami-plan__grip { cursor: grab; touch-action: none; }
 .ami-plan li[data-grabbed] .ami-plan__grip { cursor: grabbing; }
 .ami-plan__tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.ami-plan__add { display: flex; gap: 8px; min-height: 44px; padding: 6px 12px 6px 34px; border-top: 1px solid var(--line); }
+.ami-plan__add { display: flex; gap: 8px; min-height: 44px; padding: 6px 12px 6px 40px; border-top: 1px solid var(--line); }
 .ami-plan__add input { flex: 1; min-width: 0; padding: 3px 6px; border: 0; border-radius: 4px; background: none; }
 .ami-plan__add input::placeholder { color: var(--muted); opacity: 1; }
-.ami-plan > footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-height: 48px; padding: 8px 12px 8px 16px; border-top: 1px solid var(--line); background: var(--bg); }
-.ami-plan > footer > span { flex: 1; color: var(--muted); }
+.ami-plan > footer { border-top: 1px solid var(--line); background: var(--bg); }
+.ami-plan > footer > div { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-height: 48px; padding: 8px 12px 8px 16px; }
+.ami-plan > footer > div > span { flex: 1; color: var(--muted); }
 @container (max-width: 380px) { .ami-plan__tool { display: none; } }
 @media (pointer: coarse) { .ami-plan__tools > * { width: 38px; height: 38px; } }
 `;

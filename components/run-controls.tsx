@@ -44,7 +44,7 @@ export type RunControlsProps = {
   className?: string;
 };
 
-/* amami:shared core mark controlled */
+/* amami:shared core mark controlled motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -110,7 +110,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -168,6 +168,61 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   };
   return [value === undefined ? inner : value, set] as const;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 const MARK: Record<RunStatus, MarkState> = { idle: "queued", running: "running", stopped: "stopped", error: "failed", done: "done" };
@@ -181,6 +236,47 @@ function countWords(text: string) {
   return n;
 }
 
+/**
+ * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
+ * `late` names what arrived after the first render, and `turn` counts how often leavers were cleared.
+ */
+function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
+  const [shown, setShown] = React.useState({ list: items, late: [] as string[], turn: 0 });
+  const here = new Set(items.map((x) => x.id));
+  let list = [...items];
+  shown.list.forEach((old, i) => {
+    if (!here.has(old.id)) list.splice(i ? list.findIndex((x) => x.id === shown.list[i - 1].id) + 1 : 0, 0, old);
+  });
+  if (list.length > items.length && (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches)) list = items;
+  if (list.length !== shown.list.length || list.some((x, i) => x !== shown.list[i])) {
+    const before = new Set(shown.list.map((x) => x.id));
+    const late = list.map((x) => x.id).filter((id) => !before.has(id) || shown.late.includes(id));
+    setShown({ list, late, turn: shown.turn });
+  }
+  const gone = list.map((x) => x.id).filter((id) => !here.has(id));
+  const key = gone.join("\n");
+  React.useEffect(() => {
+    if (!key) return;
+    const ids = key.split("\n");
+    const timer = setTimeout(() => setShown((s) => ({
+      list: s.list.filter((x) => !ids.includes(x.id)), late: s.late.filter((id) => !ids.includes(id)), turn: s.turn + 1,
+    })), ms);
+    return () => clearTimeout(timer);
+  }, [key, ms]);
+  return { list, gone, late: shown.late, turn: shown.turn };
+}
+
+/** The newest words of growing text fade in; everything before them is plain. */
+function fresh(text: string, start: number) {
+  let at = text.lastIndexOf(" ", Math.max(0, text.length - 90)) + 1;
+  const out: React.ReactNode[] = [text.slice(0, at)];
+  for (const word of text.slice(at).match(/^\s+|\S+\s*/g) ?? []) {
+    out.push(<span key={`w${start + at}`} className="ami-swap">{word}</span>);
+    at += word.length;
+  }
+  return out;
+}
+
 export function RunControls({
   agent = { id: "agent", name: "Agent" }, prompt, answer = "", status = "idle", steers = [], queue = [],
   mode, defaultMode = "act", onModeChange, permission, defaultPermission = "ask", onPermissionChange,
@@ -189,6 +285,13 @@ export function RunControls({
   const id = React.useId();
   const field = React.useRef<HTMLTextAreaElement>(null);
   const scroller = React.useRef<HTMLDivElement>(null);
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  const waiting = useLeaving(queue);
+  // A new prompt, or an answer that starts over, is a new turn
+  const empty = !answer;
+  const [turn, setTurn] = React.useState({ prompt, empty, n: 0 });
+  if (turn.prompt !== prompt || turn.empty !== empty) setTurn({ prompt, empty, n: turn.n + (turn.prompt !== prompt || empty ? 1 : 0) });
   const stick = React.useRef(true);
   const [text, setText] = React.useState("");
   const [picked, setPicked] = useControlled(mode, defaultMode, onModeChange);
@@ -224,10 +327,10 @@ export function RunControls({
     // Land after the word being written, not inside it
     while (at > 0 && at < answer.length && /\S/.test(answer[at]) && /[\p{Script=Latin}\p{N}\p{P}]/u.test(answer[at - 1])) at++;
     if (answer[at] === " ") at++;
-    pieces.push(answer.slice(from, at), <span key={i} className="ami-run__steer"><span>You added</span> {s.text}</span>);
+    pieces.push(answer.slice(from, at), <span key={i} className="ami-run__steer ami-in"><span>You added</span> {s.text}</span>);
     from = at;
   });
-  pieces.push(answer.slice(from));
+  pieces.push(...(running ? fresh(answer.slice(from), from) : [answer.slice(from)]));
 
   const words = status === "stopped" ? countWords(answer) : 0;
   const clock = took === undefined ? "" : ` in ${Math.floor(took / 60)}:${String(Math.floor(took % 60)).padStart(2, "0")}`;
@@ -239,20 +342,21 @@ export function RunControls({
 
   return (
     <section
-      className={cx("ami ami-run", className)} aria-label={agent.name}
+      ref={root} className={cx("ami ami-run", className)} aria-label={agent.name}
       onKeyDown={(e) => { if (e.key === "Escape" && running && onStop && !e.nativeEvent.isComposing) { e.preventDefault(); onStop(); } }}
     >
       <Base />
+      <MotionStyle />
       <style href="ami-run-2" precedence="ami">{css}</style>
       <div className="ami-run__turn">
         <header>
-          <Mark state={MARK[status]} />
+          <Mark key={status} state={MARK[status]} />
           <h3 title={agent.name}>{agent.name}</h3>
-          <span role="status">{state}{queue.length > 0 && <span className="ami-sr">, {queue.length} queued</span>}</span>
+          <span role="status"><span key={state} className={running ? "ami-shimmer" : "ami-swap"}>{state}</span>{queue.length > 0 && <span className="ami-sr">, {queue.length} queued</span>}</span>
           <div>
-            {(status === "stopped" || status === "error") && onDismiss && <button type="button" className="ami-btn" data-kind="quiet" onClick={onDismiss}>Dismiss</button>}
-            {(status === "stopped" || status === "error" || status === "done") && onRetry && <button type="button" className="ami-btn" onClick={onRetry}>Retry</button>}
-            {(status === "stopped" || status === "error") && onResume && <button type="button" className="ami-btn" data-kind="primary" onClick={onResume}>Resume</button>}
+            {(status === "stopped" || status === "error") && onDismiss && <button type="button" className="ami-btn ami-swap" data-kind="quiet" onClick={onDismiss}>Dismiss</button>}
+            {(status === "stopped" || status === "error" || status === "done") && onRetry && <button type="button" className="ami-btn ami-swap" onClick={onRetry}>Retry</button>}
+            {(status === "stopped" || status === "error") && onResume && <button type="button" className="ami-btn ami-swap" data-kind="primary" onClick={onResume}>Resume</button>}
           </div>
         </header>
         <div
@@ -260,22 +364,22 @@ export function RunControls({
           onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
         >
           {prompt ? (
-            <>
-              <p className="ami-run__prompt" dir="auto">{prompt}</p>
+            <React.Fragment key={turn.n}>
+              <p className="ami-run__prompt ami-in" dir="auto">{prompt}</p>
               <div className="ami-run__answer" dir="auto">{pieces}{running && <i aria-hidden="true" />}</div>
-            </>
+            </React.Fragment>
           ) : (
-            <p className="ami-run__start">Ask {agent.name} for something. You can stop or steer it while it works.</p>
+            <p className="ami-run__start ami-swap">Ask {agent.name} for something. You can stop or steer it while it works.</p>
           )}
         </div>
       </div>
-      {queue.length > 0 && (
+      {waiting.list.length > 0 && (
         <ul className="ami-run__queue" aria-label="Queued messages">
-          {queue.map((q) => (
-            <li key={q.id}>
+          {waiting.list.map((q) => (
+            <li key={q.id} className="ami-run__row" data-late={waiting.late.includes(q.id) || undefined} data-gone={waiting.gone.includes(q.id) || undefined} inert={waiting.gone.includes(q.id)}><div><div>
               <span title={q.text}>{q.text}</span>
-              {onUnqueue && <button type="button" className="ami-btn" data-kind="quiet" aria-label={`Remove "${q.text}" from the queue`} onClick={() => onUnqueue(q.id)}>Remove</button>}
-            </li>
+              {onUnqueue && <button type="button" className="ami-btn" data-kind="quiet" aria-label={`Remove "${q.text}" from the queue`} onClick={() => { onUnqueue(q.id); field.current?.focus(); }}>Remove</button>}
+            </div></div></li>
           ))}
         </ul>
       )}
@@ -307,10 +411,10 @@ export function RunControls({
           )}
           {full !== undefined && <span className="ami-run__context" data-high={full >= 80 || undefined}>{full}%<span> context</span></span>}
           <div>
-            {running && ready && onQueue && <button type="button" className="ami-btn" onClick={() => submit(onQueue)}>Queue</button>}
-            {running && onStop && <button type="button" className="ami-btn" aria-keyshortcuts="Escape" onClick={onStop}>Stop</button>}
+            {running && ready && onQueue && <button type="button" className="ami-btn ami-swap" onClick={() => submit(onQueue)}>Queue</button>}
+            {running && onStop && <button type="button" className="ami-btn ami-swap" aria-keyshortcuts="Escape" onClick={onStop}>Stop</button>}
             {(!running || (ready && onSteer)) && (
-              <button type="submit" className="ami-btn" data-kind="primary" disabled={!ready || !primary}>{running ? "Steer" : "Send"}</button>
+              <button key={running ? "steer" : "send"} type="submit" className="ami-btn ami-swap" data-kind="primary" disabled={!ready || !primary}>{running ? "Steer" : "Send"}</button>
             )}
           </div>
         </div>
@@ -333,23 +437,35 @@ const css = `
 .ami-run__scroll:focus-visible { outline-offset: -3px; }
 .ami-run__prompt { width: fit-content; max-width: 85%; margin: 0 0 12px auto; padding: 7px 11px; border-radius: 7px 7px 1px 7px; background: var(--ink); color: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ami-run__answer { max-width: 68ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ami-run__answer > i { display: inline-block; width: 2px; height: 15px; margin-left: 2px; vertical-align: -3px; background: var(--ink); animation: ami-run-caret 1s steps(2) infinite; }
-.ami-run__steer { display: block; width: fit-content; max-width: 100%; margin: 7px 0; padding: 4px 9px; border: 1px dashed var(--accent); border-radius: 4px; line-height: 1.45; animation: ami-run-in 260ms var(--ease); }
+.ami-run__answer > i { display: inline-block; width: 2px; height: 15px; margin-left: 2px; vertical-align: -3px; background: var(--ink); animation: ami-run-caret 700ms ease-in-out infinite alternate; }
+.ami-run__steer { display: block; width: fit-content; max-width: 100%; margin: 7px 0; padding: 4px 9px; border: 1px dashed var(--accent); border-radius: 4px; line-height: 1.45; }
 .ami-run__steer > span { color: var(--accent); font-weight: 500; }
 .ami-run__start { color: var(--muted); }
-.ami-run__queue { max-height: 148px; overflow-y: auto; padding: 5px 3px 0 12px; }
-.ami-run__queue li { display: flex; align-items: center; gap: 8px; min-height: 33px; animation: ami-run-in 220ms var(--ease); }
+.ami-run__queue { max-height: 148px; overflow-y: auto; padding: 0 3px 0 12px; }
+/* Rows open and close in the layout itself, so whatever sits below or hangs on them moves along */
+.ami-run__row { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
+.ami-run__row > div { min-width: 0; min-height: 0; }
+.ami-run__row[data-late] { animation: ami-run-open 300ms var(--ease); }
+.ami-run__row[data-late] > div { animation: ami-run-clip 300ms; }
+.ami-run__row[data-gone] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; animation: ami-run-close 280ms var(--ease) calc(var(--out, 0) * 35ms) backwards; }
+.ami-run__row[data-gone] > div { overflow: clip; }
+@keyframes ami-run-open { from { grid-template-rows: 0fr; padding-top: 0; opacity: 0; } }
+@keyframes ami-run-close { from { grid-template-rows: 1fr; opacity: 1; } }
+@keyframes ami-run-clip { from, to { overflow: clip; } }
+.ami-run__queue li > div > div { display: flex; align-items: center; gap: 8px; min-height: 36px; padding-top: 3px; }
 .ami-run__queue li + li { border-top: 1px solid var(--line); }
-.ami-run__queue li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-run__queue li > div > div > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-run__queue .ami-btn { color: var(--muted); }
 .ami-run form { margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ami-run form:has(textarea:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ami-run textarea { display: block; width: 100%; padding: 11px 13px 5px; border: 0; background: none; resize: none; line-height: 1.5; outline: none; }
+.ami-run textarea:focus-visible { outline: none; }
 .ami-run textarea::placeholder { color: var(--muted); opacity: 1; }
 .ami-run__bar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 9px; padding: 5px 7px 7px; }
 .ami-run fieldset { display: flex; gap: 2px; margin: 0; padding: 2px; border: 0; border-radius: 8px; background: var(--fill); min-width: 0; }
 .ami-run fieldset label { position: relative; cursor: pointer; }
 .ami-run fieldset input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.ami-run fieldset span { transition: color 160ms, background-color 160ms, border-color 160ms; }
 .ami-run fieldset span { display: block; padding: 3px 9px; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font-weight: 500; line-height: 20px; }
 .ami-run fieldset input:checked + span { border-color: var(--line); background: var(--surface); color: var(--ink); }
 .ami-run fieldset input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -360,7 +476,6 @@ const css = `
 .ami-run__context[data-high] { color: var(--warn); }
 .ami-run__bar > div { display: flex; gap: 6px; margin-left: auto; }
 @keyframes ami-run-caret { to { opacity: 0.3; } }
-@keyframes ami-run-in { from { opacity: 0; transform: translateY(4px); } }
 @container (max-width: 440px) { .ami-run__context > span { display: none; } }
 @media (pointer: coarse) { .ami-run textarea { font-size: 16px; } .ami-run fieldset span { padding-block: 9px; } .ami-run select { min-height: 40px; } }
 `;

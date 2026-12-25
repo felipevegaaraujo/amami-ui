@@ -43,7 +43,7 @@ export type ApprovalCardProps = {
   className?: string;
 };
 
-/* amami:shared core mark */
+/* amami:shared core mark motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -109,7 +109,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -158,9 +158,118 @@ function Mark({ state }: { state: MarkState }) {
     </span>
   );
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const RISK = { low: 1, medium: 2, high: 3 } as const;
+
+/**
+ * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
+ * `late` names what arrived after the first render, and `turn` counts how often leavers were cleared.
+ */
+function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
+  const [shown, setShown] = React.useState({ list: items, late: [] as string[], turn: 0 });
+  const here = new Set(items.map((x) => x.id));
+  let list = [...items];
+  shown.list.forEach((old, i) => {
+    if (!here.has(old.id)) list.splice(i ? list.findIndex((x) => x.id === shown.list[i - 1].id) + 1 : 0, 0, old);
+  });
+  if (list.length > items.length && (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches)) list = items;
+  if (list.length !== shown.list.length || list.some((x, i) => x !== shown.list[i])) {
+    const before = new Set(shown.list.map((x) => x.id));
+    const late = list.map((x) => x.id).filter((id) => !before.has(id) || shown.late.includes(id));
+    setShown({ list, late, turn: shown.turn });
+  }
+  const gone = list.map((x) => x.id).filter((id) => !here.has(id));
+  const key = gone.join("\n");
+  React.useEffect(() => {
+    if (!key) return;
+    const ids = key.split("\n");
+    const timer = setTimeout(() => setShown((s) => ({
+      list: s.list.filter((x) => !ids.includes(x.id)), late: s.late.filter((id) => !ids.includes(id)), turn: s.turn + 1,
+    })), ms);
+    return () => clearTimeout(timer);
+  }, [key, ms]);
+  return { list, gone, late: shown.late, turn: shown.turn };
+}
+
+const ASK = [{ id: "ask" }];
+const DONE = [{ id: "done" }];
 
 export function ApprovalCard({
   title, description, risk, icon, details, preview, children, status, defaultStatus = "pending",
@@ -183,6 +292,11 @@ export function ApprovalCard({
   const current = status ?? inner;
   const pending = current === "pending";
   const counting = pending && !busy && left !== undefined;
+
+  useSeen(root);
+  useMorph(root);
+  // What was asked fades out over the answer that takes its place
+  const { list, gone } = useLeaving(pending ? ASK : DONE, 260);
 
   // A return to pending, or a new deadline, is a fresh request
   React.useEffect(() => {
@@ -289,15 +403,16 @@ export function ApprovalCard({
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
     >
       <Base />
+      <MotionStyle />
       <style href="ami-approval-2" precedence="ami">{css}</style>
       {label && <div className="ami-approval__label">{label}</div>}
-      {pending ? (
-        <>
+      <div className="ami-approval__stage">{list.map((part) => part.id === "ask" ? (
+        <div key="ask" className="ami-approval__ask" inert={gone.includes("ask")} data-gone={gone.includes("ask") || undefined}>
           <div className="ami-approval__card">
             <div className="ami-approval__head">
               {icon && <span className="ami-approval__icon" aria-hidden="true">{icon}</span>}
               <div className="ami-approval__name">
-                <h3 id={`${id}-title`}>{title}</h3>
+                <h3 id={pending ? `${id}-title` : undefined}>{title}</h3>
                 {description && <p>{description}</p>}
               </div>
               {risk && (
@@ -310,8 +425,8 @@ export function ApprovalCard({
             {content && <div className="ami-approval__preview">{content}</div>}
             {!!details?.length && (
               <dl>
-                {details.map((d) => (
-                  <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>
+                {details.map((d, i) => (
+                  <div key={d.label} className="ami-in" style={{ "--i": i + 1 } as React.CSSProperties}><dt>{d.label}</dt><dd>{d.value}</dd></div>
                 ))}
               </dl>
             )}
@@ -321,18 +436,18 @@ export function ApprovalCard({
                 {alwaysLabel}
               </label>
             )}
-            {error && <p className="ami-approval__error" role="alert">That didn't go through. Try approving again.</p>}
+            {error && <p className="ami-approval__error ami-in" role="alert">That didn't go through. Try approving again.</p>}
             {actions === "card" && footer}
           </div>
           {actions === "tray" && footer}
-        </>
+        </div>
       ) : (
-        <div ref={resolved} tabIndex={-1} className="ami-approval__done">
+        <div key="done" ref={resolved} tabIndex={-1} className="ami-approval__done" inert={gone.includes("done")} data-gone={gone.includes("done") || undefined}>
           <Mark state={current === "approved" ? "done" : "stopped"} />
-          <h3 id={`${id}-title`}>{title}</h3>
+          <h3 id={pending ? undefined : `${id}-title`}>{title}</h3>
           <span>{current === "approved" ? "Approved" : left === 0 ? "Expired" : "Denied"}</span>
         </div>
-      )}
+      ))}</div>
       <span id={`${id}-about`} className="ami-sr">
         {description}
         {expiresIn !== undefined && ` Expires ${expiresIn} seconds after it was asked, unless you decide. The countdown pauses while you are here.`}
@@ -347,6 +462,18 @@ export function ApprovalCard({
 const css = `
 .ami-approval { container-type: inline-size; position: relative; width: 100%; max-width: 480px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-approval__label { padding: 9px 15px; border-bottom: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; }
+.ami-approval__stage { position: relative; }
+.ami-approval__stage > [data-gone] { position: absolute; inset: 0 0 auto; opacity: 0; pointer-events: none; animation: ami-approval-out 240ms ease-out; }
+@keyframes ami-approval-out { from { opacity: 1; } to { opacity: 0; filter: blur(4px); } }
+.ami-approval .ami-btn { transition: background-color 120ms, border-color 120ms, transform 120ms var(--ease); }
+.ami-approval .ami-btn:not([aria-disabled="true"]):active { transform: scale(0.97); }
+.ami-approval__always input:checked { animation: ami-approval-tick 200ms var(--ease); }
+@keyframes ami-approval-tick { from { transform: scale(0.7); } 60% { transform: scale(1.12); } }
+.ami-approval__risk i[data-on] { transform-origin: bottom; animation: ami-grow-y 420ms var(--ease) 160ms backwards; }
+.ami-approval[data-unseen] .ami-approval__risk i { animation-play-state: paused; }
+.ami-approval .ami-mark[data-state="stopped"] path { transform-origin: center; animation: ami-pop-in 260ms var(--ease) 120ms backwards; }
+.ami-approval .ami-mark[data-state="done"] [data-solid] + path { stroke-dasharray: 10; animation: ami-approval-check 420ms var(--ease) 120ms backwards; }
+@keyframes ami-approval-check { from { stroke-dashoffset: 10; } }
 .ami-approval__card { background: var(--surface); }
 .ami-approval__head { display: flex; align-items: flex-start; gap: 11px; padding: 14px 15px 12px; }
 .ami-approval__icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; }
@@ -370,11 +497,11 @@ const css = `
 .ami-approval__error { padding: 0 15px 12px; color: var(--bad); }
 .ami-approval__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px 10px 15px; border-top: 1px solid var(--line); background: var(--bg); }
 .ami-approval__card .ami-approval__foot { padding: 10px 12px 10px 15px; }
-.ami-approval__clock { color: var(--muted); font-size: 12px; }
+.ami-approval__clock { transition: color 300ms; color: var(--muted); font-size: 12px; }
 .ami-approval__clock[data-soon] { color: var(--warn); font-weight: 500; }
 .ami-approval__buttons { display: flex; gap: 7px; margin-left: auto; }
 .ami-approval kbd { font: inherit; font-size: 11.5px; opacity: 0.72; }
-.ami-approval__done { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px; animation: ami-approval-in 240ms var(--ease); }
+.ami-approval__done { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 8px; animation: ami-approval-in 240ms var(--ease) 130ms backwards; }
 .ami-approval__done h3 { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-approval__done > span:last-child { color: var(--muted); }
 @keyframes ami-approval-in { from { opacity: 0; } }

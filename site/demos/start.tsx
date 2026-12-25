@@ -1,7 +1,7 @@
 import type { Demo } from "../groups";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AgentHandoff, type Handoff, type HandoffTask } from "../../components/agent-handoff";
-import { AgentInbox } from "../../components/agent-inbox";
+import { AgentInbox, type AgentTask } from "../../components/agent-inbox";
 import { AgentPlan, type PlanStep } from "../../components/agent-plan";
 import { AgentTree, type TreeAction, type TreeAgent } from "../../components/agent-tree";
 import { ApprovalCard } from "../../components/approval-card";
@@ -11,6 +11,28 @@ import { TraceWaterfall, type TraceSpan } from "../../components/trace-waterfall
 
 const boot = Date.now();
 const ago = (s: number) => boot - s * 1000;
+
+/** Starts a live demo over when it is first scrolled into view. */
+function Live({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const watch = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { setRun(1); watch.disconnect(); } }, { rootMargin: "0px 0px -20% 0px" });
+    watch.observe(box.current!);
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={box}><Fragment key={run}>{children}</Fragment></div>;
+}
+
+/** Calls each step once, at its own time after the demo starts. */
+function useScript(steps: Array<[ms: number, run: () => void]>) {
+  const script = useRef(steps);
+  useEffect(() => {
+    const timers = script.current.map(([ms, run]) => setTimeout(run, ms));
+    return () => timers.forEach(clearTimeout);
+  }, []);
+}
 
 const tree: TreeAgent = {
   id: "lead", name: "Orchestrator", model: "Opus 5.6", task: "Launch the new pricing page", status: "running", cost: 0.42, started: ago(96),
@@ -32,8 +54,28 @@ const tree: TreeAgent = {
 const edit = (a: TreeAgent, id: string, patch: Partial<TreeAgent>): TreeAgent =>
   a.id === id ? { ...a, ...patch } : { ...a, children: a.children?.map((c) => edit(c, id, patch)) };
 
+const spend = (a: TreeAgent): TreeAgent => ({
+  ...a, cost: a.status === "running" ? (a.cost ?? 0) + 0.01 : a.cost, children: a.children?.map(spend),
+});
+
 function Tree() {
   const [root, setRoot] = useState(tree);
+  const change = (id: string, patch: (a: TreeAgent) => Partial<TreeAgent>) => {
+    const apply = (a: TreeAgent): TreeAgent => ({ ...a, ...(a.id === id ? patch(a) : {}), children: (a.id === id ? patch(a).children : undefined) ?? a.children?.map(apply) });
+    setRoot(apply);
+  };
+  useScript([
+    [3500, () => change("test", () => ({ status: "running", started: Date.now() }))],
+    [6000, () => change("build", (a) => ({ children: [...a.children!, { id: "copy", name: "Copy editor", model: "Haiku 5.5", task: "Shorten the plan names", status: "running", started: Date.now() }] }))],
+    [11000, () => change("copy", () => ({ status: "done", ended: Date.now() }))],
+    [14000, () => change("test", () => ({ status: "done", ended: Date.now() }))],
+  ]);
+  const going = JSON.stringify(root).includes('"running"');
+  useEffect(() => {
+    if (!going) return;
+    const timer = setInterval(() => setRoot(spend), 1600);
+    return () => clearInterval(timer);
+  }, [going]);
   const next: Record<TreeAction, Partial<TreeAgent>> = {
     approve: { status: "running", started: Date.now() }, reject: { status: "stopped" },
     retry: { status: "running", started: Date.now(), ended: undefined }, dismiss: { status: "stopped" },
@@ -41,19 +83,21 @@ function Tree() {
   return <AgentTree root={root} onResolve={(a, action) => setRoot((r) => edit(r, a.id, next[action]))} />;
 }
 
+const jobs: AgentTask[] = [
+  { id: "migrate", title: "Migrate the users table", description: "Split users into accounts and profiles. The dry run on staging passed.", agent: "Opus 5.6", status: "waiting", startedAt: ago(372), tools: 14, sources: 9, steps: [{ label: "Dry run on staging, no errors", time: "2m ago" }, { label: "Wants to run it on production", time: "1m ago" }] },
+  { id: "invoices", title: "Match October invoices", description: "Three invoices have no purchase order.", agent: "Sonnet 5.6", status: "failed", elapsed: 41_000, tools: 6, steps: [{ label: "Matched 118 of 121", time: "9m ago" }, { label: "Stopped at a missing order number", time: "9m ago" }] },
+  { id: "notes", title: "Release notes for 2.4", description: "Reading 38 merged pull requests.", agent: "Sonnet 5.6", status: "running", startedAt: ago(80), tools: 21, steps: [{ label: "Grouped changes by area", time: "just now" }] },
+  { id: "audit", title: "Check links in the help centre", agent: "Haiku 5.5", status: "running", startedAt: ago(9), tools: 3 },
+  { id: "digest", title: "Weekly metrics digest", description: "Signups up 4%, churn flat.", agent: "Haiku 5.5", status: "done", elapsed: 252_000, tools: 5, sources: 3, steps: [{ label: "Sent to 6 people", time: "8:02" }] },
+];
 function Inbox() {
-  return (
-    <AgentInbox
-      onOpen={() => {}}
-      tasks={[
-        { id: "migrate", title: "Migrate the users table", description: "Split users into accounts and profiles. The dry run on staging passed.", agent: "Opus 5.6", status: "waiting", startedAt: ago(372), tools: 14, sources: 9, steps: [{ label: "Dry run on staging, no errors", time: "2m ago" }, { label: "Wants to run it on production", time: "1m ago" }] },
-        { id: "invoices", title: "Match October invoices", description: "Three invoices have no purchase order.", agent: "Sonnet 5.6", status: "failed", elapsed: 41_000, tools: 6, steps: [{ label: "Matched 118 of 121", time: "9m ago" }, { label: "Stopped at a missing order number", time: "9m ago" }] },
-        { id: "notes", title: "Release notes for 2.4", description: "Reading 38 merged pull requests.", agent: "Sonnet 5.6", status: "running", startedAt: ago(80), tools: 21, steps: [{ label: "Grouped changes by area", time: "just now" }] },
-        { id: "audit", title: "Check links in the help centre", agent: "Haiku 5.5", status: "running", startedAt: ago(9), tools: 3 },
-        { id: "digest", title: "Weekly metrics digest", description: "Signups up 4%, churn flat.", agent: "Haiku 5.5", status: "done", elapsed: 252_000, tools: 5, sources: 3, steps: [{ label: "Sent to 6 people", time: "8:02" }] },
-      ]}
-    />
-  );
+  const [tasks, setTasks] = useState(jobs);
+  const change = (id: string, patch: Partial<AgentTask>) => setTasks((all) => all.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  useScript([
+    [3000, () => change("notes", { status: "done", description: "38 changes in five areas.", elapsed: 84_000 })],
+    [7000, () => change("audit", { status: "waiting", description: "Four links are dead. Replace them?" })],
+  ]);
+  return <AgentInbox tasks={tasks} onOpen={() => {}} />;
 }
 
 const trace: TraceSpan = {
@@ -77,7 +121,25 @@ const trace: TraceSpan = {
     },
   ],
 };
-const Trace = () => <TraceWaterfall root={trace} startedAt={ago(38)} />;
+trace.children!.push({ id: "ship", name: "Release", kind: "subagent", status: "running", start: 47_000, children: [{ id: "d1", name: "deploy", kind: "tool", detail: "production", status: "running", start: 47_600, end: 61_000, cost: 0.002 }] });
+
+/** The trace as it was `now` ms into the run. */
+function traceAt(s: TraceSpan, now: number): TraceSpan {
+  const end = s.end ?? { c2: 44_800, code: 46_200 }[s.id] ?? 62_000;
+  const children = s.children?.filter((c) => c.start <= now).map((c) => traceAt(c, now));
+  return end <= now ? { ...s, end, children, status: s.error ? "failed" : "done" } : { ...s, end: undefined, children, status: "running", error: undefined, output: undefined, cost: undefined, tokensOut: undefined };
+}
+function Trace() {
+  // Two and a half times as fast as it was
+  const [now, setNow] = useState(25_000);
+  const over = now >= 62_500;
+  useEffect(() => {
+    if (over) return;
+    const timer = setInterval(() => setNow((n) => n + 625), 250);
+    return () => clearInterval(timer);
+  }, [over]);
+  return <TraceWaterfall root={traceAt(trace, now)} now={now} />;
+}
 
 const before: ContextBlock[] = [
   { id: "system", label: "System prompt", kind: "system", tokens: 6200 },
@@ -94,9 +156,18 @@ const after: ContextBlock[] = [
   { id: "sum", label: "Summary of 42 turns", kind: "summary", tokens: 9_000 },
   before[7],
 ];
-const Context = () => (
-  <ContextMap blocks={after} limit={200_000} model="Opus 5.6" compaction={{ before, summarized: ["old"], dropped: ["log"], summary: "sum" }} />
-);
+function Context() {
+  // The window fills up, is compacted, and can then be compared
+  const [step, setStep] = useState(0);
+  useScript([[1200, () => setStep(1)], [2400, () => setStep(2)], [3600, () => setStep(3)], [5400, () => setStep(4)]]);
+  const filling = before.filter((b) => (b.id !== "log" || step > 0) && (b.id !== "chat" || step > 1));
+  return (
+    <ContextMap
+      blocks={step < 4 ? filling : after} limit={200_000} model="Opus 5.6" status={step === 3 ? "Compacting" : undefined}
+      compaction={step < 4 ? null : { before, summarized: ["old"], dropped: ["log"], summary: "sum" }}
+    />
+  );
+}
 
 const crew = [
   { id: "research", name: "Researcher", model: "Opus 5.6" },
@@ -116,6 +187,13 @@ function Relay() {
     { id: "help", title: "Help article", status: "warning", agent: "review", note: "One claim has no source" },
     { id: "pricing", title: "Pricing page copy", status: "todo" },
   ]);
+  useScript([
+    [2500, () => setTasks((all) => all.map((t) => (t.id === "pricing" && !t.agent ? { ...t, agent: "research", status: "working", note: "Reading 12 pages" } : t)))],
+    [6000, () => {
+      setHandoffs((h) => [...h, { id: "auto", from: "writer", to: "review", task: "Launch post", items: [{ id: "post", label: "launch-post.md", kind: "file" }, { id: "facts", label: "Checked facts", kind: "fact" }, { id: "titles", label: "Two other titles", kind: "note", lost: true, why: "Not in the final draft" }] }]);
+      setTasks((all) => all.map((t) => (t.id === "launch" ? { ...t, agent: "review", status: "working", note: "Checking" } : t)));
+    }],
+  ]);
   return (
     <AgentHandoff
       agents={crew} handoffs={handoffs} tasks={tasks}
@@ -128,13 +206,21 @@ function Relay() {
   );
 }
 
-const Approval = () => (
-  <ApprovalCard
-    title="Send campaign email" description="October product update, newsletter" risk="medium" expiresIn={90} label="Step 4, gmail.send"
-    details={[{ label: "To", value: "Customers in the EU (42)" }, { label: "Subject", value: "What's new in October" }, { label: "Send", value: "Today, 9:00" }]}
-    onApprove={() => new Promise((r) => setTimeout(r, 900))}
-  />
-);
+function Approval() {
+  const [asked, setAsked] = useState(0);
+  const [decided, setDecided] = useState(false);
+  return (
+    <div style={{ display: "grid", gap: 12, justifyItems: "start" }}>
+      <ApprovalCard
+        key={asked}
+        title="Send campaign email" description="October product update, newsletter" risk="medium" expiresIn={90} label="Step 4, gmail.send"
+        details={[{ label: "To", value: "Customers in the EU (42)" }, { label: "Subject", value: "What's new in October" }, { label: "Send", value: "Today, 9:00" }]}
+        onApprove={async () => { await new Promise((r) => setTimeout(r, 900)); setDecided(true); }} onDeny={() => setDecided(true)}
+      />
+      {decided && <div className="ami"><button type="button" className="ami-btn" onClick={() => { setDecided(false); setAsked(asked + 1); }}>Ask again</button></div>}
+    </div>
+  );
+}
 
 const plan: PlanStep[] = [
   { id: "a", title: "Pull Q3 revenue by region", tool: "warehouse.query" },
@@ -163,6 +249,7 @@ function Plan() {
 }
 
 const ANSWER = "Start in Naze and give the first day to the Oshima Tsumugi village, where you can watch silk being dyed in the mud fields. On day two, drive south to the Kinsakubaru forest and walk under the tree ferns with a guide. Keep day three for the mangroves at Sumiyo, by canoe at high tide.";
+const PACKING = "Pack light rain gear, shoes that can get muddy, and a dry bag for the canoe. Bring insect repellent for the forest, a hat, and cash for the village.";
 function Run() {
   const [status, setStatus] = useState<RunStatus>("running");
   const [at, setAt] = useState(96);
@@ -170,16 +257,23 @@ function Run() {
   const [steers, setSteers] = useState([{ at: 60, text: "Include something about weaving" }]);
   const [queue, setQueue] = useState([{ id: "q1", text: "Then make a packing list" }]);
   const next = useRef(2);
+  const full = /packing/i.test(prompt) ? PACKING : ANSWER;
   useEffect(() => {
     if (status !== "running") return;
-    if (at >= ANSWER.length) return setStatus("done");
+    if (at >= full.length) return setStatus("done");
     const t = setTimeout(() => setAt(at + 2), 60);
     return () => clearTimeout(t);
-  }, [status, at]);
+  }, [status, at, full]);
   const start = (p = prompt) => { setPrompt(p); setAt(0); setSteers([]); setStatus("running"); };
+  // What was queued goes next
+  useEffect(() => {
+    if (status !== "done" || !queue.length) return;
+    const t = setTimeout(() => { setQueue(queue.slice(1)); start(queue[0].text); }, 1400);
+    return () => clearTimeout(t);
+  }, [status, queue]);
   return (
     <RunControls
-      agent={{ id: "travel", name: "Trip planner" }} prompt={prompt} answer={ANSWER.slice(0, at)} status={status} steers={steers} queue={queue} context={0.34} took={14}
+      agent={{ id: "travel", name: "Trip planner" }} prompt={prompt} answer={full.slice(0, at)} status={status} steers={steers} queue={queue} context={0.34} took={14}
       onSend={start} onSteer={(text) => setSteers((s) => [...s, { at, text }])}
       onQueue={(text) => setQueue((q) => [...q, { id: `q${next.current++}`, text }])} onUnqueue={(id) => setQueue((q) => q.filter((x) => x.id !== id))}
       onStop={() => setStatus("stopped")} onResume={() => setStatus("running")} onRetry={() => start()} onDismiss={() => { setPrompt(""); setStatus("idle"); }}
@@ -188,12 +282,12 @@ function Run() {
 }
 
 export const demos: Demo[] = [
-  { slug: "agent-tree", name: "Agent Tree", about: "Who started whom, with status, time and cost adding up along each branch.", Demo: Tree },
-  { slug: "trace-waterfall", name: "Trace Waterfall", about: "Where a run's time and money went. Open a row to see what went in and came out.", Demo: Trace },
-  { slug: "agent-inbox", name: "Agent Inbox", about: "Background tasks grouped by what they need from you.", Demo: Inbox },
-  { slug: "context-map", name: "Context Map", about: "What fills the context window. The dotted area is still free.", Demo: Context },
-  { slug: "agent-handoff", name: "Agent Handoff", about: "What each agent passed on, and what got lost on the way. Drag a task to a later agent.", Demo: Relay },
+  { slug: "agent-tree", name: "Agent Tree", about: "Who started whom, with status, time and cost adding up along each branch.", Demo: () => <Live><Tree /></Live> },
+  { slug: "trace-waterfall", name: "Trace Waterfall", about: "Where a run's time and money went. Open a row to see what went in and came out.", Demo: () => <Live><Trace /></Live> },
+  { slug: "agent-inbox", name: "Agent Inbox", about: "Background tasks grouped by what they need from you.", Demo: () => <Live><Inbox /></Live> },
+  { slug: "context-map", name: "Context Map", about: "What fills the context window. The dotted area is still free.", Demo: () => <Live><Context /></Live> },
+  { slug: "agent-handoff", name: "Agent Handoff", about: "What each agent passed on, and what got lost on the way. Drag a task to a later agent.", Demo: () => <Live><Relay /></Live> },
   { slug: "approval-card", name: "Approval Card", about: "An agent asks before it acts. The clock stops while you read.", Demo: Approval },
   { slug: "agent-plan", name: "Agent Plan", about: "Edit the steps, then watch the same list run.", Demo: Plan },
-  { slug: "run-controls", name: "Run Controls", about: "Stop, resume, steer or queue from one composer.", Demo: Run },
+  { slug: "run-controls", name: "Run Controls", about: "Stop, resume, steer or queue from one composer.", Demo: () => <Live><Run /></Live> },
 ];

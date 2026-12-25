@@ -45,7 +45,7 @@ export type AgentTreeProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock duration controlled flip width */
+/* amami:shared core mark clock duration controlled width firm motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -111,7 +111,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -191,47 +191,6 @@ function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T)
   return [value === undefined ? inner : value, set] as const;
 }
 
-/** Glides every [data-flip] element inside `root` from where it was to where it is. */
-function useFlip(root: React.RefObject<HTMLElement | null>) {
-  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
-  const running = React.useRef(new Map<string, Animation>());
-  React.useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
-    const box = el.getBoundingClientRect();
-    const place = (n: HTMLElement) => {
-      const r = n.getBoundingClientRect();
-      return { x: r.left - box.left, y: r.top - box.top };
-    };
-    // Where things visibly are, before in-flight glides are dropped
-    const seen = new Map<string, { x: number; y: number }>();
-    for (const n of nodes) {
-      const id = n.dataset.flip!;
-      if (running.current.has(id)) seen.set(id, place(n));
-    }
-    running.current.forEach((a) => a.cancel());
-    running.current.clear();
-    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
-    if (!quiet && last.current.width === box.width) {
-      for (const n of nodes) {
-        const id = n.dataset.flip!;
-        const from = seen.get(id) ?? last.current.at.get(id);
-        const to = at.get(id)!;
-        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
-        const glide = n.animate(
-          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
-          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-        );
-        glide.onfinish = () => running.current.delete(id);
-        running.current.set(id, glide);
-      }
-    }
-    last.current = { width: box.width, at };
-  });
-}
-
 /** The element's width in px; 0 until it is measured. */
 function useWidth(ref: React.RefObject<HTMLElement | null>) {
   const [width, setWidth] = React.useState(0);
@@ -246,6 +205,96 @@ function useWidth(ref: React.RefObject<HTMLElement | null>) {
   }, [ref]);
   return width;
 }
+
+/** For buttons that decide: the second click of a double click and a held Enter don't count. */
+const firm = (act: () => void) => ({
+  onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
+});
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const WORDS: Record<TreeAgentStatus, string> = {
@@ -255,6 +304,71 @@ const COLUMN = 206;
 const dollars = (n: number) => `$${n.toFixed(2)}`;
 const flatten = (a: TreeAgent): TreeAgent[] => [a, ...(a.children ?? []).flatMap(flatten)];
 const branchCost = (a: TreeAgent): number => flatten(a).reduce((sum, x) => sum + (x.cost ?? 0), 0);
+
+/**
+ * The given items, plus the ones just taken out: those stay where they were for `ms`, so they can leave.
+ * `late` names what arrived after the first render, and `turn` counts how often leavers were cleared.
+ */
+function useLeaving<T extends { id: string }>(items: T[], ms = 320) {
+  const [shown, setShown] = React.useState({ list: items, late: [] as string[], turn: 0 });
+  const here = new Set(items.map((x) => x.id));
+  let list = [...items];
+  shown.list.forEach((old, i) => {
+    if (!here.has(old.id)) list.splice(i ? list.findIndex((x) => x.id === shown.list[i - 1].id) + 1 : 0, 0, old);
+  });
+  if (list.length > items.length && (!window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches)) list = items;
+  if (list.length !== shown.list.length || list.some((x, i) => x !== shown.list[i])) {
+    const before = new Set(shown.list.map((x) => x.id));
+    const late = list.map((x) => x.id).filter((id) => !before.has(id) || shown.late.includes(id));
+    setShown({ list, late, turn: shown.turn });
+  }
+  const gone = list.map((x) => x.id).filter((id) => !here.has(id));
+  const key = gone.join("\n");
+  React.useEffect(() => {
+    if (!key) return;
+    const ids = key.split("\n");
+    const timer = setTimeout(() => setShown((s) => ({
+      list: s.list.filter((x) => !ids.includes(x.id)), late: s.late.filter((id) => !ids.includes(id)), turn: s.turn + 1,
+    })), ms);
+    return () => clearTimeout(timer);
+  }, [key, ms]);
+  return { list, gone, late: shown.late, turn: shown.turn };
+}
+
+type Part = { id: string; node: React.ReactNode };
+
+/** Parts that open and close in height as they come and go. */
+function Folds({ parts }: { parts: Part[] }) {
+  const { list, gone, late } = useLeaving(parts);
+  return list.map((p) => (
+    <div key={p.id} className="ami-tree__part" data-late={late.includes(p.id) || undefined} data-gone={gone.includes(p.id) || undefined} inert={gone.includes(p.id)}>
+      <div>{p.node}</div>
+    </div>
+  ));
+}
+
+/** One level of agents. A new one opens up under its line; one that goes folds back into it, the lowest first. */
+function Level({ items, depth, render }: { items: TreeAgent[]; depth: number; render: (agent: TreeAgent, depth: number) => React.ReactNode }) {
+  const { list, gone, late } = useLeaving(items, 530);
+  if (!list.length) return null;
+  return (
+    <ul>
+      {list.map((a, i) => {
+        const out = gone.indexOf(a.id);
+        const isLate = late.includes(a.id);
+        const turn = { "--wait": `${isLate ? 0 : depth * 170 + Math.min(i, 8) * 80}ms`, "--out": Math.min(gone.length - 1 - out, 6) } as React.CSSProperties;
+        return (
+          <li
+            key={a.id} className="ami-tree__row" style={turn} inert={out >= 0} data-gone={out >= 0 || undefined}
+            data-late={isLate || undefined} data-muted={a.status === "queued" || a.status === "stopped" || undefined}
+          >
+            <div>{render(a, depth)}</div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 export function AgentTree({
   root, collapsed, defaultCollapsed = [], onCollapsedChange, onResolve, onSelect, now,
@@ -267,9 +381,10 @@ export function AgentTree({
   const time = now ?? clock;
   const body = React.useRef<HTMLDivElement>(null);
   const width = useWidth(body);
-  useFlip(body);
+  const box = React.useRef<HTMLElement>(null);
+  useSeen(box);
 
-  const kids = folded.includes(root.id) ? 0 : (root.children?.length ?? 0);
+  const kids = root.children?.length ?? 0;
   const wide = kids > 1 && width >= Math.max(560, kids * COLUMN);
   const summary = [
     `${all.length} ${all.length === 1 ? "agent" : "agents"}`,
@@ -278,11 +393,13 @@ export function AgentTree({
     count("failed") && `${count("failed")} failed`,
   ].filter(Boolean).join(", ");
 
-  const renderAgent = (agent: TreeAgent) => {
+  const renderAgent = (agent: TreeAgent, depth: number): React.ReactNode => {
     const children = agent.children ?? [];
     const open = !folded.includes(agent.id);
     const below = flatten(agent).length - 1;
-    const muted = agent.status === "queued" || agent.status === "stopped";
+    const climbing = flatten(agent).some((a) => a.status === "running");
+    const ask = agent.status === "waiting" && (agent.ask || onResolve);
+    const fault = agent.status === "failed" && (agent.error || onResolve);
     const cost = branchCost(agent);
     const name = (
       <>
@@ -291,8 +408,8 @@ export function AgentTree({
       </>
     );
     return (
-      <li key={agent.id} data-muted={muted || undefined}>
-        <div className="ami-tree__card" data-flip={agent.id} data-status={agent.status}>
+      <>
+        <div className="ami-tree__card ami-in" data-status={agent.status}>
           <div className="ami-tree__top">
             {agent.avatar && <span className="ami-tree__avatar" aria-hidden="true">{agent.avatar}</span>}
             <h4 title={agent.name}>
@@ -306,35 +423,34 @@ export function AgentTree({
             )}
             {agent.task}
           </p>
-          {agent.status === "waiting" && (agent.ask || onResolve) && (
+          <Folds parts={!ask && !fault ? [] : [{ id: agent.status, node: ask ? (
             <div className="ami-tree__note">
               {agent.ask && <p>{agent.ask}</p>}
               {onResolve && (
                 <div>
-                  <button type="button" className="ami-btn" data-kind="primary" aria-label={`Approve ${agent.name}`} onClick={() => onResolve(agent, "approve")}>Approve</button>
-                  <button type="button" className="ami-btn" aria-label={`Reject ${agent.name}`} onClick={() => onResolve(agent, "reject")}>Reject</button>
+                  <button type="button" className="ami-btn" data-kind="primary" aria-label={`Approve ${agent.name}`} {...firm(() => onResolve(agent, "approve"))}>Approve</button>
+                  <button type="button" className="ami-btn" aria-label={`Reject ${agent.name}`} {...firm(() => onResolve(agent, "reject"))}>Reject</button>
                 </div>
               )}
             </div>
-          )}
-          {agent.status === "failed" && (agent.error || onResolve) && (
+          ) : (
             <div className="ami-tree__note">
               {agent.error && <p>{agent.error}</p>}
               {onResolve && (
                 <div>
-                  <button type="button" className="ami-btn" aria-label={`Retry ${agent.name}`} onClick={() => onResolve(agent, "retry")}>Retry</button>
-                  <button type="button" className="ami-btn" data-kind="quiet" aria-label={`Dismiss ${agent.name}`} onClick={() => onResolve(agent, "dismiss")}>Dismiss</button>
+                  <button type="button" className="ami-btn" aria-label={`Retry ${agent.name}`} {...firm(() => onResolve(agent, "retry"))}>Retry</button>
+                  <button type="button" className="ami-btn" data-kind="quiet" aria-label={`Dismiss ${agent.name}`} {...firm(() => onResolve(agent, "dismiss"))}>Dismiss</button>
                 </div>
               )}
             </div>
-          )}
+          ) }]} />
           <div className="ami-tree__foot">
-            <Mark state={agent.status} />
-            <span className="ami-tree__word" aria-hidden="true">{WORDS[agent.status]}</span>
+            <Mark key={agent.status} state={agent.status} />
+            <span key={`${agent.status}-word`} className="ami-tree__word ami-swap" aria-hidden="true">{WORDS[agent.status]}</span>
             {agent.started !== undefined && (agent.ended !== undefined || agent.status === "running") && (
               <span suppressHydrationWarning>{formatDuration((agent.ended ?? time) - agent.started)}</span>
             )}
-            {cost > 0 && <span className="ami-tree__cost" title={children.length ? "Whole branch" : undefined}>{formatCost(cost)}</span>}
+            {cost > 0 && <span className="ami-tree__cost" title={children.length ? "Whole branch" : undefined}><span className={climbing ? "ami-shimmer" : undefined}><Roll text={formatCost(cost)} /></span></span>}
           </div>
           {children.length > 0 && (
             <button
@@ -342,26 +458,27 @@ export function AgentTree({
               aria-label={`${open ? "Hide" : "Show"} ${below} ${below === 1 ? "sub-agent" : "sub-agents"} of ${agent.name}`}
               onClick={() => setFolded(open ? [...folded, agent.id] : folded.filter((x) => x !== agent.id))}
             >
-              {open ? "−" : `+${below}`}
+              <span key={String(open)} className="ami-swap">{open ? "−" : `+${below}`}</span>
             </button>
           )}
         </div>
-        {children.length > 0 && open && <ul>{children.map(renderAgent)}</ul>}
-      </li>
+        <Level items={open ? children : []} depth={depth + 1} render={renderAgent} />
+      </>
     );
   };
 
   return (
-    <section className={cx("ami ami-tree", className)} aria-label={title}>
+    <section ref={box} className={cx("ami ami-tree", className)} aria-label={title}>
       <Base />
+      <MotionStyle />
       <style href="ami-tree-2" precedence="ami">{css}</style>
       <header>
         <h3>{title}</h3>
         <span role="status">{summary}</span>
-        <span className="ami-tree__total">{formatCost(branchCost(root))}</span>
+        <span className="ami-tree__total"><span className={count("running") ? "ami-shimmer" : undefined}><Roll text={formatCost(branchCost(root))} /></span></span>
       </header>
       <div ref={body} className="ami-tree__body" data-wide={wide || undefined}>
-        <ul>{renderAgent(root)}</ul>
+        <Level items={[root]} depth={0} render={renderAgent} />
       </div>
     </section>
   );
@@ -374,10 +491,10 @@ const css = `
 .ami-tree > header span { color: var(--muted); }
 .ami-tree > header .ami-tree__total { margin-left: auto; color: var(--ink); font-weight: 500; }
 .ami-tree__body { padding: 16px; }
-.ami-tree__card { position: relative; padding: 10px 12px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); animation: ami-tree-in 260ms var(--ease); }
+.ami-tree__card { position: relative; padding: 10px 12px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); transition: border-color 240ms, background-color 240ms; animation-delay: calc(var(--wait) + 140ms); }
 .ami-tree__card[data-status="waiting"] { border-color: var(--warn); }
 .ami-tree__card[data-status="failed"] { border-color: var(--bad); }
-.ami-tree li[data-muted] > .ami-tree__card { background: transparent; border-style: dashed; border-color: var(--strong); }
+.ami-tree li[data-muted] > div > .ami-tree__card { background: transparent; border-style: dashed; border-color: var(--strong); }
 .ami-tree__card:has(h4 button:hover) { border-color: var(--ink); }
 .ami-tree__top { display: flex; align-items: baseline; gap: 7px; }
 .ami-tree__avatar { align-self: center; display: grid; width: 16px; height: 16px; }
@@ -406,28 +523,49 @@ const css = `
 .ami-tree__card:has(> .ami-tree__fold) { padding-bottom: 15px; }
 
 /* Lines. Indented: one runs down the parent's left edge, each child joins from the side. */
-.ami-tree li > ul { padding: 18px 0 0 38px; }
-.ami-tree li > ul > li { position: relative; }
-.ami-tree li > ul > li + li { padding-top: 12px; }
-.ami-tree li > ul > li::before { content: ""; position: absolute; left: -19px; top: -18px; bottom: 0; border-left: 1px solid var(--strong); }
-.ami-tree li > ul > li:last-child::before { bottom: auto; height: 40px; }
-.ami-tree li > ul > li:last-child:not(:first-child)::before { height: 52px; }
-.ami-tree li > ul > li::after { content: ""; position: absolute; left: -19px; top: 22px; width: 19px; border-top: 1px solid var(--strong); }
-.ami-tree li > ul > li + li::after { top: 34px; }
+.ami-tree li > div > ul { padding: 18px 0 0 38px; }
+.ami-tree li > div > ul > li { position: relative; }
+.ami-tree li > div > ul > li + li { padding-top: 12px; }
+.ami-tree li > div > ul > li::before { content: ""; position: absolute; left: -19px; top: -18px; bottom: 0; border-left: 1px solid var(--strong); }
+.ami-tree li > div > ul > li:last-child::before { bottom: auto; height: 40px; }
+.ami-tree li > div > ul > li:last-child:not(:first-child)::before { height: 52px; }
+.ami-tree li > div > ul > li::after { content: ""; position: absolute; left: -19px; top: 22px; width: 19px; border-top: 1px solid var(--strong); }
+.ami-tree li > div > ul > li + li::after { top: 34px; }
 .ami-tree li[data-muted]::after { border-top-style: dashed !important; }
 
 /* Wide: the first level sits side by side under a centred root. */
-.ami-tree__body[data-wide] > ul > li > .ami-tree__card { width: 280px; max-width: 100%; margin: 0 auto; }
-.ami-tree__body[data-wide] > ul > li > .ami-tree__card > .ami-tree__fold { left: calc(50% - 11px); }
-.ami-tree__body[data-wide] > ul > li > ul { position: relative; display: flex; margin: 0 -7px; padding: 38px 0 0; }
-.ami-tree__body[data-wide] > ul > li > ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 24px; border-left: 1px solid var(--strong); }
-.ami-tree__body[data-wide] > ul > li > ul > li { flex: 1 1 0; min-width: 0; padding: 0 7px; }
-.ami-tree__body[data-wide] > ul > li > ul > li::before { left: 50%; top: -14px; bottom: auto; height: 14px; }
-.ami-tree__body[data-wide] > ul > li > ul > li::after { left: 0; top: -14px; width: 100%; border-top-style: solid !important; }
-.ami-tree__body[data-wide] > ul > li > ul > li:first-child::after { left: 50%; width: 50%; }
-.ami-tree__body[data-wide] > ul > li > ul > li:last-child::after { width: 50%; }
-.ami-tree__body[data-wide] > ul > li > ul > li > ul { padding-left: 26px; }
-.ami-tree__body[data-wide] > ul > li > ul > li > ul > li::before { left: -13px; }
-.ami-tree__body[data-wide] > ul > li > ul > li > ul > li::after { left: -13px; width: 13px; }
-@keyframes ami-tree-in { from { opacity: 0; } }
+.ami-tree__body[data-wide] > ul > li > div > .ami-tree__card { width: 280px; max-width: 100%; margin: 0 auto; }
+.ami-tree__body[data-wide] > ul > li > div > .ami-tree__card > .ami-tree__fold { left: calc(50% - 11px); }
+.ami-tree__body[data-wide] > ul > li > div > ul { position: relative; display: flex; margin: 0 -7px; padding: 38px 0 0; }
+.ami-tree__body[data-wide] > ul > li > div > ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 24px; border-left: 1px solid var(--strong); }
+.ami-tree__body[data-wide] > ul > li > div > ul > li { flex: 1 1 0; min-width: 0; padding: 0 7px; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li::before { left: 50%; top: -14px; bottom: auto; height: 14px; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li::after { left: 0; top: -14px; width: 100%; border-top-style: solid !important; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li:first-child::after { left: 50%; width: 50%; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li:last-child::after { width: 50%; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li > div > ul { padding-left: 26px; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li > div > ul > li::before { left: -13px; }
+.ami-tree__body[data-wide] > ul > li > div > ul > li > div > ul > li::after { left: -13px; width: 13px; }
+/* Rows open and close in the layout itself, so whatever sits below or hangs on them moves along */
+:is(.ami-tree__row, .ami-tree__part) { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
+:is(.ami-tree__row, .ami-tree__part) > div { min-width: 0; min-height: 0; }
+:is(.ami-tree__row, .ami-tree__part)[data-late] { animation: ami-tree-open 340ms var(--ease); }
+:is(.ami-tree__row, .ami-tree__part)[data-late] > div { animation: ami-tree-clip 340ms; }
+:is(.ami-tree__row, .ami-tree__part)[data-gone] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; animation: ami-tree-close 280ms var(--ease) calc(var(--out, 0) * 35ms) backwards; }
+:is(.ami-tree__row, .ami-tree__part)[data-gone] > div { overflow: clip; }
+@keyframes ami-tree-open { from { grid-template-rows: 0fr; padding-top: 0; opacity: 0; } }
+@keyframes ami-tree-close { from { grid-template-rows: 1fr; opacity: 1; } }
+@keyframes ami-tree-clip { from, to { overflow: clip; } }
+.ami-tree .ami-tree__row.ami-tree__row[data-gone] { padding-top: 0; transition: padding-top 280ms var(--ease); }
+.ami-tree ul:has(> li:not([data-gone])) > .ami-tree__row[data-gone] { flex-grow: 0.001; transition: flex-grow 280ms var(--ease), padding-top 280ms var(--ease); }
+.ami-tree li > div > ul { transition: padding-top 300ms var(--ease); animation: ami-tree-pad 340ms var(--ease); }
+.ami-tree li > div > ul:not(:has(> li:not([data-gone]))) { padding-top: 0; }
+/* The line leaves the parent's dot first, then reaches the card */
+.ami-tree li > div > ul::before, .ami-tree li > div > ul > li::before { transform-origin: top; animation: ami-tree-down 260ms var(--ease) var(--wait, 0ms) backwards; }
+.ami-tree li > div > ul > li::after { transform-origin: left; animation: ami-grow-x 260ms var(--ease) calc(var(--wait) + 120ms) backwards; }
+.ami-tree[data-unseen] :is(li, ul)::before, .ami-tree[data-unseen] li::after { animation-play-state: paused; }
+@keyframes ami-tree-down { from { transform: scaleY(0); } }
+@keyframes ami-tree-pad { from { padding-top: 0; } }
+.ami-tree .ami-mark[data-state="done"] [data-solid] + path { stroke-dasharray: 10; animation: ami-tree-check 420ms var(--ease) 120ms backwards; }
+@keyframes ami-tree-check { from { stroke-dashoffset: 10; } }
 `;

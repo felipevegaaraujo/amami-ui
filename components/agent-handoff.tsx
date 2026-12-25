@@ -37,7 +37,7 @@ export type AgentHandoffProps = {
   className?: string;
 };
 
-/* amami:shared core mark */
+/* amami:shared core mark flip keep panel motion seen */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -103,7 +103,7 @@ const baseCss = `
 .ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
 @media (pointer: coarse) { .ami-btn { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ami *, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -152,6 +152,156 @@ function Mark({ state }: { state: MarkState }) {
     </span>
   );
 }
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  // Measuring itself can move things before the first paint: that is not a move to show
+  const shown = React.useRef(false);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { shown.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => {
+      const spot = place(n);
+      // An entrance still under way is not where the element belongs
+      if (n.classList.contains("ami-in") && typeof DOMMatrix !== "undefined") spot.y -= new DOMMatrix(getComputedStyle(n).transform).m42;
+      return [n.dataset.flip!, spot];
+    }));
+    if (!quiet && shown.current && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** When the focused element is removed, focus goes to `next()` instead of back to the page. */
+function useKeepFocus(next: () => HTMLElement | null | undefined) {
+  const held = React.useRef<Element | null>(null);
+  React.useLayoutEffect(() => {
+    if (!held.current || held.current.isConnected) return;
+    held.current = null;
+    next()?.focus();
+  });
+  return {
+    onFocus: (e: React.FocusEvent) => { held.current = e.target; },
+    onBlur: () => { held.current = null; },
+  };
+}
+
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
+
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.setAttribute("data-unseen", "");
+    const show = () => {
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+      window.removeEventListener("beforeprint", show);
+    };
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) show(); }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    window.addEventListener("beforeprint", show);
+    return show;
+  }, [ref]);
+}
 /* amami:end */
 
 const KINDS = { file: "File", source: "Source", fact: "Fact", decision: "Decision", note: "Note" } as const;
@@ -160,6 +310,17 @@ const WORDS = { todo: "To do", working: "Working", done: "Done", warning: "Needs
 
 export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, className }: AgentHandoffProps) {
   const id = React.useId();
+  const root = React.useRef<HTMLDivElement>(null);
+  useSeen(root);
+  useFlip(root);
+  // Cards that opened or closed have moved the others; new glide names make the next glide start from there
+  const [turn, setTurn] = React.useState(0);
+  const at = React.useRef<string | undefined>(undefined);
+  const keep = useKeepFocus(() => [...root.current?.querySelectorAll<HTMLElement>("[data-keep]") ?? []].find((n) => n.dataset.keep === at.current)?.querySelector<HTMLElement>("button, select"));
+  // Gaps take turns at first; a later handoff starts at once
+  const [first] = React.useState(() => new Set(handoffs.map((h) => h.id)));
+  // A task that glides over from another agent is not a new one, so it doesn't fade in again
+  const [home] = React.useState(() => new Map(tasks.map((t) => [t.id, t.agent])));
   const [open, setOpen] = React.useState<string[]>([]);
   const [dragged, setDragged] = React.useState<string | null>(null);
   const order = (agent?: string) => agents.findIndex((a) => a.id === agent);
@@ -190,23 +351,29 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
 
   const renderTask = (task: HandoffTask) => (
     <li
-      key={task.id} className="ami-handoff__task" data-status={task.status}
+      key={task.id} className={cx("ami-handoff__task", (!home.has(task.id) || home.get(task.id) === task.agent) && "ami-in")} data-keep={`task ${task.id}`} data-flip={`${turn} task ${task.id}`} data-grabbed={dragged === task.id || undefined} data-status={task.status}
       draggable={!!onAssign && later(task).length > 0}
       onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", task.title); setDragged(task.id); }}
       onDragEnd={() => setDragged(null)}
     >
-      <Mark state={MARK[task.status]} />
+      <Mark key={task.status} state={MARK[task.status]} />
       <div>
         <b>{task.logo && <span className="ami-handoff__logo" aria-hidden="true">{task.logo}</span>}{task.title}</b>
-        <span>{task.agent ? (task.note ?? WORDS[task.status]) : "Up next"}</span>
+        <span key={task.agent ? (task.note ?? task.status) : ""} className="ami-swap">{task.agent ? (task.note ?? WORDS[task.status]) : "Up next"}</span>
       </div>
       {passOn(task)}
     </li>
   );
 
   return (
-    <div className={cx("ami ami-handoff", className)}>
+    <div
+      ref={root} className={cx("ami ami-handoff", className)} onBlur={keep.onBlur}
+      onFocus={(e) => { keep.onFocus(e); at.current = e.target.closest<HTMLElement>("[data-keep]")?.dataset.keep; }}
+      onTransitionEnd={(e) => { if (e.propertyName === "grid-template-rows") setTurn(turn + 1); }}
+    >
       <Base />
+      <PanelStyle />
+      <MotionStyle />
       <style href="ami-handoff-2" precedence="ami">{css}</style>
       <ol>
         {agents.map((agent, i) => {
@@ -217,7 +384,8 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
           return (
             <React.Fragment key={agent.id}>
               {i > 0 && (
-                <li className="ami-handoff__gap">
+                <li className="ami-handoff__gap" style={{ "--i": arriving[0] && first.has(arriving[0].id) ? i : 0 } as React.CSSProperties}>
+                  {arriving[0] && <span key={arriving[0].id} className="ami-handoff__light" aria-hidden="true"><i /></span>}
                   <ul aria-label={`Handed to ${agent.name}`}>
                     {arriving.map((h) => {
                       const lost = h.items.filter((x) => x.lost);
@@ -226,7 +394,7 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
                       const task = taskOf(h);
                       const panel = `${id}-${h.id}`;
                       return (
-                        <li key={h.id} className="ami-handoff__pack">
+                        <li key={h.id} className="ami-handoff__pack ami-in" data-keep={`pack ${h.id}`} data-flip={`${turn} pack ${h.id}`}>
                           <button
                             type="button" aria-expanded={isOpen} aria-controls={panel}
                             onClick={() => setOpen(isOpen ? open.filter((x) => x !== h.id) : [...open, h.id])}
@@ -235,9 +403,9 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
                             {order(h.from) !== i - 1 && <span>From {agents.find((a) => a.id === h.from)?.name ?? h.from}</span>}
                             {/* One stitch per item: solid went along, hollow was lost */}
                             <span className="ami-handoff__stitches" aria-hidden="true">{h.items.map((x) => <i key={x.id} data-lost={x.lost || undefined} />)}</span>
-                            <span>{kept} passed on{lost.length > 0 && <>, <em>{lost.length} lost</em></>}</span>
+                            <span key={kept} className="ami-swap">{kept} passed on{lost.length > 0 && <>, <em>{lost.length} lost</em></>}</span>
                           </button>
-                          <ul id={panel} hidden={!isOpen} aria-label={`Items of ${h.task}`}>
+                          <div className="ami-fold" data-open={isOpen || undefined}><div><ul id={panel} aria-label={`Items of ${h.task}`}>
                             {h.items.map((x) => (
                               <li key={x.id} data-lost={x.lost || undefined}>
                                 <span>{x.lost ? <s>{x.label}</s> : x.label}{x.lost && <span className="ami-sr"> (lost)</span>}</span>
@@ -248,7 +416,7 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
                               </li>
                             ))}
                             {task && <li><small>Now with {agents.find((a) => a.id === task.agent)?.name ?? "nobody"}</small></li>}
-                          </ul>
+                          </ul></div></div>
                         </li>
                       );
                     })}
@@ -266,7 +434,7 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
                   {agent.model && <span>{agent.model}</span>}
                 </div>
                 {agent.description && <p>{agent.description}</p>}
-                {own.length > 0 ? <ul aria-label={`Tasks with ${agent.name}`}>{own.map(renderTask)}</ul> : <p className="ami-handoff__idle">Waiting for work</p>}
+                {own.length > 0 ? <ul aria-label={`Tasks with ${agent.name}`}>{own.map(renderTask)}</ul> : <p className="ami-handoff__idle ami-swap">Waiting for work</p>}
               </li>
             </React.Fragment>
           );
@@ -279,8 +447,8 @@ export function AgentHandoff({ agents, handoffs, tasks, onAssign, onRestore, cla
 const css = `
 .ami-handoff { container-type: inline-size; width: 100%; }
 .ami-handoff > ol { display: flex; align-items: flex-start; }
-.ami-handoff__agent { flex: 1.25 1 0; min-width: 0; padding: 11px 13px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: opacity 160ms; }
-.ami-handoff__agent[data-target] { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.ami-handoff__agent { flex: 1.25 1 0; min-width: 0; padding: 11px 13px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); outline: 2px solid transparent; outline-offset: 2px; transition: opacity 160ms, outline-color 160ms, transform 200ms var(--ease); }
+.ami-handoff__agent[data-target] { outline-color: var(--accent); transform: translateY(-3px); }
 .ami-handoff__agent[data-past] { opacity: 0.55; }
 .ami-handoff__who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
 .ami-handoff__who h3 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -291,6 +459,7 @@ const css = `
 .ami-handoff__agent > ul { margin-top: 9px; }
 .ami-handoff__agent > .ami-handoff__idle { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .ami-handoff__task { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 5px 9px; padding: 8px 0 2px; border-top: 1px solid var(--line); }
+.ami-handoff__task[data-grabbed] { opacity: 0.45; }
 .ami-handoff__task[draggable="true"] { cursor: grab; }
 .ami-handoff__task > .ami-mark { margin-top: 3px; }
 .ami-handoff__task b { display: block; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
@@ -303,7 +472,11 @@ const css = `
 .ami-handoff__gap::before { content: ""; position: absolute; left: 0; right: 0; top: 22px; border-top: 1px solid var(--strong); }
 .ami-handoff__gap::after { content: ""; position: absolute; right: 1px; top: 18.5px; border: 4px solid transparent; border-left: 6px solid var(--strong); border-right: 0; }
 .ami-handoff__gap > ul { display: grid; gap: 7px; }
-.ami-handoff__pack { min-width: 0; border-radius: 6px; background: var(--bg); animation: ami-handoff-in 360ms var(--ease); }
+.ami-handoff__pack { min-width: 0; border-radius: 6px; background: var(--bg); animation-delay: calc(var(--i, 0) * 150ms + 260ms); }
+/* A light runs along the line to the next agent whenever something is handed over */
+.ami-handoff__light { position: absolute; left: 0; right: 0; top: 21.5px; height: 2px; overflow: hidden; }
+.ami-handoff__light i { display: block; width: 45%; height: 100%; background: linear-gradient(90deg, transparent, var(--accent)); transform: translateX(-101%); animation: ami-handoff-run 800ms ease-in-out calc(var(--i, 0) * 150ms); }
+.ami-handoff[data-unseen] .ami-handoff__light i { animation-play-state: paused; }
 .ami-handoff__pack > button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
 .ami-handoff__pack > button:hover { background: var(--bg); }
 .ami-handoff__pack > button > * { display: block; }
@@ -311,19 +484,22 @@ const css = `
 .ami-handoff__pack > button > span { color: var(--muted); font-size: 12px; }
 .ami-handoff__pack em { font-style: normal; color: var(--bad); }
 .ami-handoff__pack > button > .ami-handoff__stitches { display: flex; flex-wrap: wrap; gap: 2px; margin: 5px 0 4px; }
-.ami-handoff__stitches i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
+.ami-handoff__stitches i { transition: background-color 240ms, border-color 240ms; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
 .ami-handoff__stitches i[data-lost] { background: none; border: 1px solid var(--bad); }
-.ami-handoff__pack > ul { padding: 0 10px 9px; font-size: 13px; }
-.ami-handoff__pack > ul > li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ami-handoff__pack .ami-fold ul { padding: 0 10px 9px; font-size: 13px; }
+.ami-handoff__pack .ami-fold ul > li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .ami-handoff__pack small { display: block; color: var(--muted); font-size: 12px; }
 .ami-handoff__pack li[data-lost] s { color: var(--bad); }
 .ami-handoff__pack li .ami-btn { margin-top: 5px; min-height: 28px; font-size: 13px; }
-@keyframes ami-handoff-in { from { opacity: 0; transform: translateX(-14px); } }
+@keyframes ami-handoff-run { to { transform: translateX(225%); } }
+@keyframes ami-handoff-fall { from { transform: translateY(-101%); } to { transform: translateY(225%); } }
 @container (max-width: 760px) {
   .ami-handoff > ol { flex-direction: column; align-items: stretch; }
   .ami-handoff__agent { flex: none; }
   .ami-handoff__gap { flex: none; min-height: 26px; padding: 9px 0 13px 42px; }
   .ami-handoff__gap::before { left: 20px; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px solid var(--strong); }
+  .ami-handoff__light { left: 19.5px; right: auto; top: 0; bottom: 0; width: 2px; height: auto; }
+  .ami-handoff__light i { width: 100%; height: 45%; background: linear-gradient(transparent, var(--accent)); transform: translateY(-101%); animation-name: ami-handoff-fall; }
   .ami-handoff__gap::after { left: 16.5px; right: auto; top: auto; bottom: 1px; border: 4px solid transparent; border-top: 6px solid var(--strong); border-bottom: 0; }
 }
 @media (pointer: coarse) { .ami-handoff__pass select { min-height: 40px; font-size: 16px; } }
