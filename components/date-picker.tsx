@@ -1,428 +1,471 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import * as React from "react";
 
 /*
- * Date Picker – a single self-contained file.
- * One day: a field in the Text Field's look that opens a month in a small white card – under the field, or above it
- * when there is no room. Today is marked with a small dot, the chosen day is a blue chip; days outside min / max or ones
- * you rule out stay visible but can't be picked. Arrow keys move day by day, PageUp / PageDown month by month (with
- * Shift a year), Home / End to the start or end of the week, Enter picks, Esc closes. Month names, weekdays and the
- * first day of the week follow the locale. Always six weeks high, so the card never jumps between months.
- * The card sits in the top layer, so a card's overflow never cuts it. The styles are injected below, so no extra
- * files are needed.
+ * Date Picker: one day in a form field, picked from a month. Days are plain dates inside and come
+ * out as local midnight, so no time zone or clock change moves them. Self-contained; MIT, amami-ui.
  */
 
 export type DatePickerProps = {
-  /** The chosen day – makes it controlled; null shows the placeholder */
+  /** The time of day in it is ignored */
   value?: Date | null;
-  /** Starting day when uncontrolled */
   defaultValue?: Date | null;
-  /** Called with the picked day (local midnight) */
+  /** Gets the day at local midnight */
   onChange?: (date: Date) => void;
-  /** Days before this can't be picked */
   min?: Date;
-  /** Days after this can't be picked */
+  /** Ignored when it lies before min */
   max?: Date;
-  /** Rules out single days, e.g. weekends – they stay visible but can't be picked */
+  /** Rules out single days; they stay visible */
   isDateDisabled?: (date: Date) => boolean;
-  /** BCP 47 locale for month names, weekdays and the shown value – defaults to the browser's */
+  /** BCP 47; the browser's when left out */
   locale?: string;
-  /** 0 = Sunday … 6 = Saturday – defaults to the locale's first day of the week */
+  /** 0 is Sunday; the locale's own when left out */
   weekStartsOn?: 0 | 1 | 2 | 3 | 4 | 5 | 6;
-  /** Shown while nothing is chosen */
   placeholder?: string;
-  /** Shown above the field and tied to it */
-  label?: ReactNode;
-  /** A quiet line under the field – the error takes its place while there is one */
-  hint?: ReactNode;
-  /** Marks the field invalid and shows this under it, in place of the hint */
-  error?: ReactNode;
-  /** "Optional" next to the label */
+  label?: React.ReactNode;
+  hint?: React.ReactNode;
+  /** Marks the field invalid and takes the hint's place */
+  error?: React.ReactNode;
   optional?: boolean;
-  /** sm 28 · md 32 · lg 36 high */
   size?: "sm" | "md" | "lg";
-  disabled?: boolean;
-  /** Sends the day as YYYY-MM-DD with a form, through a hidden input */
+  /** Sends YYYY-MM-DD with a form */
   name?: string;
+  /** An empty field stops the form and says so here */
   required?: boolean;
-  /** "Today" for the marker – defaults to the real today */
   today?: Date;
-  /** Open the calendar right away (it doesn't take the focus) – nice for previews */
+  /** Open on mount, without taking the focus */
   defaultOpen?: boolean;
-  id?: string;
+  /** Goes to the wrapper; every other button prop goes to the field */
   className?: string;
-  "aria-label"?: string;
-  ref?: Ref<HTMLButtonElement>;
-};
+  ref?: React.Ref<HTMLButtonElement>;
+} & Omit<React.ComponentPropsWithoutRef<"button">, "value" | "defaultValue" | "onChange" | "type" | "children" | "name" | "role">;
 
-/* ---------- Days (local, no library) ---------- */
+/* amami:shared core controlled panel motion icon */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-const valid = (d?: Date | null): d is Date => d instanceof Date && !Number.isNaN(d.getTime());
-const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1);
-const daysIn = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
-/** The same day n months on – Jan 31 + 1 month is Feb 28, not Mar 3 */
-const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), daysIn(d.getFullYear(), d.getMonth() + n)));
-const same = (a?: Date | null, b?: Date | null) => !!a && !!b && a.getTime() === b.getTime();
-const sameMonth = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
-const clamp = (d: Date, min?: Date, max?: Date) => (min && d < min ? min : max && d > max ? max : d);
-const pad = (n: number) => String(n).padStart(2, "0");
-/** YYYY-MM-DD in local time, what a form sends */
-const iso = (d: Date) => `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-/** Six weeks from the start of the week the month begins in – always 42 days, so the card never changes height */
-function weeks(month: Date, weekStart: number) {
-  const first = startOfMonth(month);
-  const start = addDays(first, -((first.getDay() - weekStart + 7) % 7));
-  return Array.from({ length: 6 }, (_, w) => Array.from({ length: 7 }, (_, i) => addDays(start, w * 7 + i)));
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/** A locale the browser knows, or undefined (the browser's own) */
-function safeLocale(locale?: string) {
-  if (!locale) return undefined;
-  try {
-    return Intl.getCanonicalLocales(locale)[0];
-  } catch {
-    return undefined;
-  }
+function useControlled<T>(value: T | undefined, initial: T, onChange?: (next: T) => void) {
+  const [inner, setInner] = React.useState(initial);
+  const set = (next: T) => {
+    if (value === undefined) setInner(next);
+    onChange?.(next);
+  };
+  return [value === undefined ? inner : value, set] as const;
 }
 
-/** Regions whose week starts on Sunday – only used where the browser can't tell (no Intl week info) */
-const SUNDAY_FIRST = new Set(["US", "CA", "MX", "BR", "JP", "KR", "TW", "HK", "IL", "PH", "IN", "ZA", "SA", "PE", "CO", "VE", "GT", "PR"]);
+const panelCss = `
+.ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
+.ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
+.ami-head h3 { min-width: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.ami-head > span { color: var(--muted); }
+.ami-head__end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.ami-card { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 12px; }
+.ami-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fill); }
+.ami-seg button { min-height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ami-seg button:hover { color: var(--ink); }
+.ami-seg button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.ami-input { width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.ami-input::placeholder { color: var(--muted); opacity: 1; }
+.ami-input:hover { border-color: var(--strong); }
+.ami-input[aria-invalid="true"] { border-color: var(--bad); }
+.ami-pop { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--float); }
+.ami-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 260ms var(--ease), visibility 260ms; }
+.ami-fold > * { min-height: 0; overflow: hidden; }
+.ami-fold[data-open] { grid-template-rows: 1fr; visibility: visible; }
+.ami-dots { background-image: radial-gradient(var(--strong) 0.8px, transparent 1.1px); background-size: 8px 8px; }
+@media (pointer: coarse) { .ami-seg button { min-height: 40px; } .ami-input { min-height: 42px; font-size: 16px; } }
+`;
 
-/** 0 = Sunday … 6 = Saturday, from the locale's own week */
-function localeWeekStart(locale?: string): number {
-  try {
-    type WeekLocale = Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
-    const loc = new Intl.Locale(locale ?? new Intl.DateTimeFormat().resolvedOptions().locale) as WeekLocale;
-    const info = loc.getWeekInfo?.() ?? loc.weekInfo;
-    if (info && info.firstDay >= 1 && info.firstDay <= 7) return info.firstDay % 7;
-    const region = loc.maximize().region;
-    return region && SUNDAY_FIRST.has(region) ? 0 : 1;
-  } catch {
-    return 1;
-  }
+/** Panel, header, card, chip, segmented control, input, popover surface, fold and dots for unused space. */
+function PanelStyle() {
+  return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
-/* ---------- Picker ---------- */
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+// Drawn for amami-ui on a 16px grid.
+const ICONS = {
+  check: "M3 8.5 6.5 12 13 4.5", x: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", minus: "M3 8h10",
+  down: "M4 6l4 4 4-4", up: "M4 10l4-4 4 4", right: "M6 4l4 4-4 4", left: "M10 4 6 8l4 4",
+  search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M10 10l3.5 3.5", more: "M3 8h.01M8 8h.01M13 8h.01",
+  undo: "M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6", redo: "M10 3l3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10",
+  copy: "M6 6h7v7H6zM10 6V3H3v7h3", edit: "M3 13v-2.5L10.5 3 13 5.5 5.5 13zM9 4.5 11.5 7", trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5 5 13h6l.5-8.5",
+  play: "M5 3.5v9l7-4.5z", pause: "M5.5 3.5v9M10.5 3.5v9", stop: "M4 4h8v8H4z", retry: "M12.5 6A5 5 0 1 0 13 9M13 3v3.5H9.5",
+  file: "M4 2.5h5L12 5.5v8H4zM9 2.5v3h3", folder: "M2.5 4h4L8 5.5h5.5V13h-11z", link: "M6.5 9.5l3-3M7 5l1.5-1.5a2.8 2.8 0 0 1 4 4L11 9M9 11l-1.5 1.5a2.8 2.8 0 0 1-4-4L5 7",
+  open: "M9 3h4v4M13 3 7.5 8.5M7 4H3v9h9V9", lock: "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2", user: "M8 3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M3 13.5c.5-2.5 2.5-3.5 5-3.5s4.5 1 5 3.5",
+  tool: "M9.5 6.5 3 13M13 5.5a3 3 0 1 1-2.5-2.5L9 4.5 11.5 7z", branch: "M4.5 5v6M4.5 5a1 1 0 1 0 0-2 1 1 0 0 0 0 2M4.5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2M11.5 6c0 3-7 1.5-7 5",
+  send: "M8 13V3.5M4 7l4-4 4 4", mic: "M8 2.5a1.8 1.8 0 0 0-1.8 1.8v3.4a1.8 1.8 0 0 0 3.6 0V4.3A1.8 1.8 0 0 0 8 2.5M4 7.5a4 4 0 0 0 8 0M8 11.5v2", clip: "M12.5 7.5 8 12a3 3 0 0 1-4.2-4.2l5-5a2 2 0 0 1 2.8 2.8l-5 5",
+  grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01", sort: "M5 3v10M2.5 10.5 5 13l2.5-2.5M11 13V3M8.5 5.5 11 3l2.5 2.5", filter: "M2.5 4h11M4.5 8h7M6.5 12h3",
+  warn: "M8 2.5 14 13H2zM8 6.5v3M8 11.3h.01", info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 7.5v3.2M8 5.3h.01", clock: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5v3.2l2 1.3", settings: "M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6M10 3.5v3M6 9.5v3",
+} as const;
+
+function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) {
+  return (
+    <svg className="ami-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={name === "more" || name === "grip" ? 2 : 1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: "none" }}>
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+/* amami:end */
+
+/* Days are "YYYY-MM-DD" and all maths is in UTC, where every day has 24 hours */
+const DAY = 86_400_000;
+const two = (n: number) => String(n).padStart(2, "0");
+const stamp = (day: string) => Date.parse(`${day}T00:00:00Z`);
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const addDays = (day: string, n: number) => iso(stamp(day) + n * DAY);
+/** Lands on date `want`, or on the month's last day if the month is shorter. */
+function addMonths(day: string, n: number, want: number) {
+  const [y, m] = [+day.slice(0, 4), +day.slice(5, 7) - 1 + n];
+  return iso(Date.UTC(y, m, Math.min(want, new Date(Date.UTC(y, m + 1, 0)).getUTCDate())));
+}
+/** The day a Date shows on the local calendar, or null. */
+function dayOf(date: Date | null | undefined) {
+  const y = date?.getFullYear() ?? NaN;
+  return date && y >= 1000 && y <= 9998 ? `${y}-${two(date.getMonth() + 1)}-${two(date.getDate())}` : null;
+}
+const dateOf = (day: string) => new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8));
+
+const never = () => () => {};
+/** The given locale, else the browser's; the server and the first render say en-US. */
+function useLocale(given?: string) {
+  const found = React.useSyncExternalStore(never, () => navigator.language, () => "en-US");
+  try { return new Intl.Locale(given || found).toString(); } catch { return "en-US"; }
+}
+const SUNDAY_FIRST = "US CA MX BR AR CO PE VE CL JP KR TW HK IL IN PK PH TH ID ZA KE SG";
+function firstDay(locale: string) {
+  const l = new Intl.Locale(locale) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
+  const known = l.getWeekInfo?.().firstDay ?? l.weekInfo?.firstDay;
+  return known !== undefined ? known % 7 : SUNDAY_FIRST.includes(l.maximize().region ?? "-") ? 0 : 1;
+}
+
+/** Stays true for a moment after `open` ends, so the card can leave. */
+function useLinger(open: boolean, ms = 160) {
+  const [leaving, setLeaving] = React.useState(false);
+  const was = React.useRef(open);
+  React.useLayoutEffect(() => {
+    if (was.current === open) return;
+    was.current = open;
+    setLeaving(!open && !!window.matchMedia && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }, [open]);
+  React.useEffect(() => {
+    if (!leaving) return;
+    const timer = setTimeout(() => setLeaving(false), ms);
+    return () => clearTimeout(timer);
+  }, [leaving, ms]);
+  return leaving && !open;
+}
+
+/** Lifts the open card into the top layer, beside its field and inside the window. */
+function usePlace(field: React.RefObject<HTMLElement | null>, card: React.RefObject<HTMLElement | null>, open: boolean) {
+  React.useLayoutEffect(() => {
+    const [at, el] = [field.current, card.current];
+    if (!open || !at || !el) return;
+    // Set here and not in the markup, so it also shows where popovers are unknown
+    if (typeof el.showPopover === "function") { el.popover = "manual"; if (!el.matches(":popover-open")) el.showPopover(); }
+    let up: boolean | undefined;
+    const place = () => {
+      const r = at.getBoundingClientRect();
+      const { clientWidth, clientHeight } = document.documentElement;
+      const [w, h, over, under] = [el.offsetWidth, el.offsetHeight, r.top - 14, clientHeight - r.bottom - 14];
+      // Changes sides only when it has to
+      if (up === undefined || (up ? over : under) < h) up = under < h && over > under;
+      const left = getComputedStyle(at).direction === "rtl" ? r.right - w : r.left;
+      el.style.left = `${Math.max(8, Math.min(clientWidth - w - 8, left))}px`;
+      el.style.top = `${Math.max(8, Math.min(clientHeight - h - 8, up ? r.top - h - 6 : r.bottom + 6))}px`;
+      el.dataset.side = up ? "top" : "bottom";
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => { window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
+  }, [field, card, open]);
+}
 
 export function DatePicker({
-  value: valueProp,
-  defaultValue = null,
-  onChange,
-  min,
-  max,
-  isDateDisabled,
-  locale,
-  weekStartsOn,
-  placeholder = "Pick a date",
-  label,
-  hint,
-  error,
-  optional = false,
-  size = "md",
-  disabled = false,
-  name,
-  required,
-  today: todayProp,
-  defaultOpen = false,
-  id,
-  className,
-  "aria-label": ariaLabel,
-  ref,
+  value, defaultValue = null, onChange, min, max, isDateDisabled, locale: given, weekStartsOn, placeholder = "Pick a date", label, hint, error,
+  optional = false, size = "md", disabled = false, name, required, today, defaultOpen = false, className, ref, id: ownId, form, onClick, onKeyDown,
+  "aria-describedby": described, ...rest
 }: DatePickerProps) {
-  const autoId = useId();
-  const triggerId = id ?? `${autoId}-trigger`;
-  const panelId = `${autoId}-panel`;
-  const labelId = `${autoId}-label`;
-  const titleId = `${autoId}-title`;
-  const messageId = `${autoId}-message`;
+  const auto = React.useId();
+  const id = ownId ?? auto;
+  const field = React.useRef<HTMLButtonElement>(null);
+  const card = React.useRef<HTMLDivElement>(null);
+  const sent = React.useRef<HTMLInputElement>(null);
+  React.useImperativeHandle(ref, () => field.current!, []);
 
-  const loc = safeLocale(locale);
-  const fmt = useMemo(() => {
-    // Always the Gregorian calendar the grid is built on – fa-IR or th-TH would otherwise name other months
-    const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(loc, { ...o, calendar: "gregory" });
+  const [date, setDate] = useControlled<Date | null>(value, defaultValue);
+  const [open, setOpen] = React.useState(defaultOpen);
+  const [at, setAt] = React.useState<string | null>(null);
+  const [move, setMove] = React.useState<"next" | "back" | undefined>();
+  const [missing, setMissing] = React.useState("");
+  const shown = open && !disabled;
+  const leaving = useLinger(shown);
+  usePlace(field, card, shown);
+
+  const day = dayOf(date);
+  const now = dayOf(today) ?? dayOf(new Date())!;
+  const lowest = dayOf(min) ?? "1000-01-01";
+  const top = dayOf(max);
+  const highest = top && top >= lowest ? top : "9998-12-31";
+  const clamp = (d: string) => (d < lowest ? lowest : d > highest ? highest : d);
+  const here = clamp(at ?? day ?? now);
+  const month = here.slice(0, 7);
+  const off = (d: string) => d < lowest || d > highest || !!isDateDisabled?.(dateOf(d));
+
+  const locale = useLocale(given);
+  const say = React.useMemo(() => {
+    const make = (options: Intl.DateTimeFormatOptions) => {
+      const f = new Intl.DateTimeFormat(locale, { ...options, calendar: "gregory", timeZone: "UTC" });
+      return (d: string) => f.format(stamp(d));
+    };
+    const digits = new Intl.NumberFormat(locale, { useGrouping: false });
     return {
-      value: f({ weekday: "short", month: "short", day: "numeric", year: "numeric" }),
-      month: f({ month: "long", year: "numeric" }),
-      long: f({ weekday: "long", month: "long", day: "numeric", year: "numeric" }),
-      /** Only the number – "9", not "9日" – in the locale's digits */
-      day: (d: Date) => f({ day: "numeric" }).formatToParts(d).find((p) => p.type === "day")?.value ?? String(d.getDate()),
-      wdShort: f({ weekday: "short" }),
-      wdNarrow: f({ weekday: "narrow" }),
-      wdLong: f({ weekday: "long" }),
+      value: make({ day: "numeric", month: "short", year: "numeric" }), full: make({ weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+      month: make({ month: "long", year: "numeric" }), long: make({ weekday: "long" }), short: make({ weekday: "short" }), narrow: make({ weekday: "narrow" }),
+      number: (n: number) => digits.format(n),
     };
-  }, [loc]);
-  const wso = weekStartsOn != null && weekStartsOn >= 0 && weekStartsOn <= 6 ? Math.floor(weekStartsOn) : localeWeekStart(loc);
+  }, [locale]);
+  const first = weekStartsOn ?? firstDay(locale);
+  const weekStart = (d: string) => addDays(d, -((new Date(stamp(d)).getUTCDay() - first + 7) % 7));
+  const from = weekStart(`${month}-01`);
+  const heads = Array.from({ length: 7 }, (_, i) => addDays(from, i));
+  const head = heads.some((d) => say.short(d).length > 4) ? say.narrow : say.short;
 
-  const todayTime = valid(todayProp) ? day(todayProp).getTime() : undefined;
-  const today = useMemo(() => (todayTime != null ? new Date(todayTime) : day(new Date())), [todayTime]);
-  const minDay = valid(min) ? day(min) : undefined;
-  const maxDay = valid(max) && (!minDay || day(max) >= minDay) ? day(max) : undefined;
-  const blocked = (d: Date) => (!!minDay && d < minDay) || (!!maxDay && d > maxDay) || !!isDateDisabled?.(d);
-
-  const [own, setOwn] = useState<Date | null>(() => (valid(defaultValue) ? day(defaultValue) : null));
-  const value = valueProp !== undefined ? (valid(valueProp) ? day(valueProp) : null) : own;
-
-  const startDay = () => clamp(value ?? today, minDay, maxDay);
-  const [open, setOpen] = useState(defaultOpen && !disabled);
-  const [focus, setFocus] = useState<Date>(startDay);
-  const [month, setMonth] = useState<Date>(() => startOfMonth(startDay()));
-  const [dir, setDir] = useState<1 | -1>(1);
-
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const panel = useRef<HTMLDivElement | null>(null);
-  // Only an opening or the keys move the focus onto a day – not a press on the month arrows, not a preview
-  const moveFocus = useRef(false);
-
-  const invalid = Boolean(error);
-  const message = shows(error) ? error : shows(hint) ? hint : null;
-  const scale = SIZES.includes(size) ? size : "md";
-
-  const show = () => {
-    if (disabled) return;
-    const d = startDay();
-    setFocus(d);
-    setMonth(startOfMonth(d));
-    moveFocus.current = true;
-    setOpen(true);
-  };
-  const hide = (focusBack = true) => {
-    setOpen(false);
-    moveFocus.current = false;
-    if (focusBack) trigger.current?.focus({ preventScroll: true });
-  };
-  const pick = (d: Date) => {
-    if (blocked(d)) return;
-    if (valueProp === undefined) setOwn(d);
-    if (!same(d, value)) onChange?.(d);
-    hide();
-  };
-  const goMonth = (next: Date) => {
-    const m = startOfMonth(next);
-    if (m.getTime() !== month.getTime()) {
-      setDir(m > month ? 1 : -1);
-      setMonth(m);
-    }
-  };
-  // The month arrows: the focus stays on the arrow, the roving day follows into the new month
-  const shift = (n: number) => {
-    moveFocus.current = false;
-    const m = new Date(month.getFullYear(), month.getMonth() + n, 1);
-    setFocus(clamp(addMonths(focus, n), minDay, maxDay));
-    setDir(n > 0 ? 1 : -1);
-    setMonth(m);
-  };
-  const canPrev = !minDay || startOfMonth(minDay) < month;
-  const canNext = !maxDay || startOfMonth(maxDay) > month;
-
-  // Into the top layer, next to the field – under it, or above when there is more room there; it follows on scroll
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!open || !el) return;
-    if ("showPopover" in el && !el.matches(":popover-open")) el.showPopover();
-    const update = () => {
-      const t = trigger.current;
-      if (t) place(el, t);
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      if ("hidePopover" in el && el.isConnected && el.matches(":popover-open")) el.hidePopover();
-    };
-  }, [open]);
-
-  // The focus follows the focused day – after an opening or a key, before paint
-  useLayoutEffect(() => {
-    if (!open || !moveFocus.current) return;
-    panel.current?.querySelector<HTMLButtonElement>(`[data-day="${focus.getTime()}"]`)?.focus({ preventScroll: true });
-  }, [open, focus, month]);
-
-  // A press anywhere else closes it, without taking the focus back
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (trigger.current?.contains(target) || panel.current?.contains(target)) return;
-      hide(false);
-    };
-    document.addEventListener("pointerdown", down, true);
-    return () => document.removeEventListener("pointerdown", down, true);
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
-    const side = rtl ? -1 : 1;
-    let next: Date | null = null;
-    switch (e.key) {
-      case "ArrowLeft": next = addDays(focus, -side); break;
-      case "ArrowRight": next = addDays(focus, side); break;
-      case "ArrowUp": next = addDays(focus, -7); break;
-      case "ArrowDown": next = addDays(focus, 7); break;
-      case "PageUp": next = addMonths(focus, e.shiftKey ? -12 : -1); break;
-      case "PageDown": next = addMonths(focus, e.shiftKey ? 12 : 1); break;
-      case "Home": next = addDays(focus, -((focus.getDay() - wso + 7) % 7)); break;
-      case "End": next = addDays(focus, 6 - ((focus.getDay() - wso + 7) % 7)); break;
-      case "Enter":
-      case " ":
-        e.preventDefault();
-        pick(focus);
-        return;
-      default:
-        return;
-    }
-    e.preventDefault();
-    next = clamp(next, minDay, maxDay);
-    moveFocus.current = true;
-    setFocus(next);
-    goMonth(next);
-  };
-
-  const rows = weeks(month, wso);
-  const visible = rows.flat();
-  // The day that Tab lands on: the focused one, or the first in the month when it scrolled out of view
-  const tabDay = visible.some((d) => same(d, focus)) ? focus : (visible.find((d) => sameMonth(d, month) && !blocked(d)) ?? visible.find((d) => sameMonth(d, month))!);
-  const heads = rows[0].map((d) => {
-    const short = fmt.wdShort.format(d).replace(/\.$/, "");
-    // Latin scripts: two letters (Mo, Tu); others their short name, or the narrow one when that is long
-    const text = /^\p{Script=Latin}/u.test(short) ? short.slice(0, 2) : short.length > 3 ? fmt.wdNarrow.format(d) : short;
-    return { key: d.getDay(), text, long: fmt.wdLong.format(d) };
+  // The day under the keys takes the focus once it is on the page
+  const wantFocus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!wantFocus.current || !shown) return;
+    wantFocus.current = false;
+    card.current?.querySelector<HTMLElement>("[data-at]")?.focus({ preventScroll: true });
   });
+  // Paging on from January 31 gives February 28, then March 31 again
+  const wanted = React.useRef({ day: "", date: 0 });
 
+  const show = () => { wantFocus.current = true; setMove(undefined); setAt(null); setOpen(true); };
+  const close = () => { field.current?.focus(); setOpen(false); };
+  const go = (to: string, focus: boolean) => {
+    const next = clamp(to);
+    if (next.slice(0, 7) !== month) setMove(next > here ? "next" : "back");
+    wantFocus.current = focus;
+    setAt(next);
+  };
+  const page = (n: number, focus: boolean) => {
+    const want = wanted.current.day === here ? wanted.current.date : +here.slice(8);
+    const next = clamp(addMonths(here, n, want));
+    wanted.current = { day: next, date: want };
+    go(next, focus);
+  };
+  const pick = (d: string) => {
+    if (off(d)) return go(d, true);
+    setAt(here);
+    setMissing("");
+    if (d !== day) { const next = dateOf(d); setDate(next); onChange?.(next); }
+    close();
+  };
+
+  React.useEffect(() => {
+    if (!shown) return;
+    const outside = (e: Event) => { const n = e.target as Node; if (!card.current?.contains(n) && !field.current?.contains(n)) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("focusin", outside); };
+  }, [shown]);
+  const reset = React.useRef(() => {});
+  React.useEffect(() => { reset.current = () => { if (value === undefined) setDate(defaultValue); setMissing(""); }; });
+  React.useEffect(() => {
+    const onReset = (e: Event) => { if (e.target === field.current?.form && !e.defaultPrevented) reset.current(); };
+    document.addEventListener("reset", onReset);
+    return () => document.removeEventListener("reset", onReset);
+  }, []);
+
+  const onDayKey = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const ahead = getComputedStyle(e.currentTarget).direction === "rtl" ? -1 : 1;
+    const keys: Record<string, () => void> = {
+      ArrowLeft: () => go(addDays(here, -ahead), true), ArrowRight: () => go(addDays(here, ahead), true),
+      ArrowUp: () => go(addDays(here, -7), true), ArrowDown: () => go(addDays(here, 7), true),
+      Home: () => go(weekStart(here), true), End: () => go(addDays(weekStart(here), 6), true),
+      PageUp: () => page(e.shiftKey ? -12 : -1, true), PageDown: () => page(e.shiftKey ? 12 : 1, true),
+      Enter: () => pick(here), " ": () => pick(here),
+    };
+    if (!keys[e.key]) return;
+    e.preventDefault();
+    keys[e.key]();
+  };
+  const onCardKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" || (e.key === "Tab" && e.shiftKey && (e.target as HTMLElement).dataset.first !== undefined)) { e.preventDefault(); e.stopPropagation(); close(); }
+  };
+
+  const problem = error || (day ? "" : missing);
+  const note = problem || hint;
+  const stops = { back: month <= lowest.slice(0, 7), next: month >= highest.slice(0, 7) };
   return (
-    <div
-      className={["ui-dpk", className].filter(Boolean).join(" ")}
-      data-size={scale}
-      data-open={open || undefined}
-      data-invalid={invalid || undefined}
-      data-disabled={disabled || undefined}
-    >
-      {/* React 19 hoists this into <head> once, no matter how many pickers render */}
-      <style href="ui-date-picker" precedence="default">
-        {css}
-      </style>
-      {label != null && (
-        <div className="ui-dpk__head">
-          <label className="ui-dpk__label" id={labelId} htmlFor={triggerId}>
-            {label}
-          </label>
-          {optional && <span className="ui-dpk__optional">Optional</span>}
+    <div className={cx("ami ami-datep", className)} data-size={size} data-disabled={disabled || undefined}>
+      <Base />
+      <PanelStyle />
+      <MotionStyle />
+      <style href="ami-datep-1" precedence="ami">{css}</style>
+      {(label || optional) && (
+        <div className="ami-datep__label">
+          <span id={`${id}-label`} onClick={() => field.current?.focus()}>{label}</span>{optional && <small>Optional</small>}
         </div>
       )}
-      <button
-        ref={(el) => {
-          trigger.current = el;
-          if (typeof ref === "function") ref(el);
-          else if (ref) ref.current = el;
-        }}
-        id={triggerId}
-        type="button"
-        className="ui-dpk__trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        aria-label={ariaLabel ? `${ariaLabel}, ${value ? fmt.long.format(value) : placeholder}` : undefined}
-        aria-labelledby={ariaLabel ? undefined : label != null ? `${labelId} ${triggerId}` : undefined}
-        aria-describedby={message ? messageId : undefined}
-        aria-invalid={invalid || undefined}
-        aria-required={required || undefined}
-        disabled={disabled}
-        onClick={() => (open ? hide() : show())}
-        onKeyDown={(e) => {
-          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-            e.preventDefault();
-            show();
-          } else if (open && e.key === "Escape") {
-            e.preventDefault();
-            hide();
-          }
-        }}
-      >
-        <span className="ui-dpk__icon" aria-hidden="true">
-          <CalendarIcon />
-        </span>
-        <span className="ui-dpk__value" data-empty={value ? undefined : ""} key={value ? value.getTime() : "empty"}>
-          {value ? fmt.value.format(value) : placeholder}
-        </span>
-        <span className="ui-dpk__chevron" aria-hidden="true">
-          <ChevronIcon />
-        </span>
-      </button>
-      {name && <input type="hidden" name={name} value={value ? iso(value) : ""} />}
-
-      {open && (
-        <div
-          ref={panel}
-          id={panelId}
-          className="ui-dpk__panel"
-          role="dialog"
-          aria-modal="false"
-          aria-labelledby={titleId}
-          popover="manual"
+      <div className="ami-datep__box">
+        <button
+          {...rest} ref={field} id={id} form={form} type="button" role="combobox" className="ami-input ami-datep__field" disabled={disabled} data-empty={!day || undefined}
+          aria-haspopup="dialog" aria-expanded={shown} aria-controls={shown ? `${id}-card` : undefined} aria-labelledby={rest["aria-labelledby"] ?? (label ? `${id}-label` : undefined)}
+          aria-describedby={cx(described, note ? `${id}-note` : "") || undefined} aria-invalid={problem ? true : undefined} aria-required={required || undefined}
+          onClick={(e) => { onClick?.(e); if (!e.defaultPrevented) shown ? close() : show(); }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              hide();
-            }
-          }}
-          onBlur={(e) => {
-            // Tabbing out of the card closes it (not into the field)
-            const to = e.relatedTarget as Node | null;
-            if (to && !panel.current?.contains(to) && !trigger.current?.contains(to)) hide(false);
+            onKeyDown?.(e);
+            if (e.defaultPrevented) return;
+            if (e.key === "ArrowDown") { e.preventDefault(); show(); }
+            else if (e.key === "Escape" && shown) { e.preventDefault(); e.stopPropagation(); close(); }
           }}
         >
-          <div className="ui-dpk__nav">
-            <button type="button" className="ui-dpk__arrow" aria-label="Previous month" disabled={!canPrev} onClick={() => shift(-1)}>
-              <ArrowIcon d="M15 6C15 6 9 10.42 9 12C9 13.58 15 18 15 18" />
-            </button>
-            <div className="ui-dpk__title" id={titleId} aria-live="polite">
-              <span key={month.getTime()} data-dir={dir}>
-                {fmt.month.format(month)}
-              </span>
-            </div>
-            <button type="button" className="ui-dpk__arrow" aria-label="Next month" disabled={!canNext} onClick={() => shift(1)}>
-              <ArrowIcon d="M9 6C9 6 15 10.42 15 12C15 13.58 9 18 9 18" />
-            </button>
+          <span>{day ? say.value(day) : placeholder}</span>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4h10v9H3zM3 7h10M5.7 2.5V5M10.3 2.5V5" /></svg>
+        </button>
+        {(name || required) && (
+          <input
+            ref={sent} className="ami-datep__sent" tabIndex={-1} aria-hidden="true" autoComplete="off" name={name} form={form} value={day ?? ""} required={required} disabled={disabled} onChange={() => {}}
+            onInvalid={(e) => {
+              e.preventDefault();
+              setMissing(e.currentTarget.validationMessage || "Pick a date.");
+              const all = [...(e.currentTarget.form?.elements ?? [])] as HTMLInputElement[];
+              if (all.find((n) => n.willValidate && !n.validity.valid) === e.currentTarget) field.current?.focus();
+            }}
+          />
+        )}
+      </div>
+      {note && <p key={problem ? "problem" : "hint"} id={`${id}-note`} className="ami-datep__note ami-swap" data-bad={problem ? "" : undefined}>{note}</p>}
+      {(shown || leaving) && (
+        <div ref={card} id={`${id}-card`} role="dialog" aria-labelledby={`${id}-month`} className="ami-pop ami-datep__card" data-leaving={leaving || undefined} inert={leaving} onKeyDown={onCardKey}>
+          <div className="ami-datep__head">
+            <button type="button" className="ami-btn" data-kind="quiet" data-first="" aria-label="Previous month" aria-disabled={stops.back || undefined} onClick={() => { if (!stops.back) page(-1, false); }}><Icon name="left" /></button>
+            <b id={`${id}-month`} aria-live="polite">{say.month(`${month}-01`)}</b>
+            <button type="button" className="ami-btn" data-kind="quiet" aria-label="Next month" aria-disabled={stops.next || undefined} onClick={() => { if (!stops.next) page(1, false); }}><Icon name="right" /></button>
           </div>
-
-          <div role="grid" aria-labelledby={titleId} className="ui-dpk__grid" onKeyDown={onGridKey} onPointerDown={() => (moveFocus.current = false)}>
-            <div role="row" className="ui-dpk__weekdays">
-              {heads.map((h) => (
-                <span key={h.key} role="columnheader" aria-label={h.long} className="ui-dpk__weekday">
-                  <abbr title={h.long}>{h.text}</abbr>
-                </span>
-              ))}
-            </div>
-            <div className="ui-dpk__weeks" key={month.getTime()} data-dir={dir}>
-              {rows.map((week, wi) => (
-                <div role="row" key={wi} className="ui-dpk__week">
-                  {week.map((d) => {
-                    const chosen = same(d, value);
-                    const off = blocked(d);
+          <div role="grid" aria-labelledby={`${id}-month`}>
+            <div role="row">{heads.map((d) => <span key={d} role="columnheader" aria-label={say.long(d)}>{head(d)}</span>)}</div>
+            <div key={month} role="rowgroup" data-move={move}>
+              {Array.from({ length: 6 }, (_, w) => (
+                <div key={w} role="row">
+                  {Array.from({ length: 7 }, (_, i) => {
+                    const d = addDays(from, w * 7 + i);
                     return (
-                      <span key={d.getTime()} role="gridcell" aria-selected={chosen} className="ui-dpk__cell">
-                        <button
-                          type="button"
-                          className="ui-dpk__day"
-                          data-day={d.getTime()}
-                          data-outside={!sameMonth(d, month) || undefined}
-                          data-chosen={chosen || undefined}
-                          tabIndex={same(d, tabDay) ? 0 : -1}
-                          aria-label={fmt.long.format(d)}
-                          aria-current={same(d, today) ? "date" : undefined}
-                          aria-disabled={off || undefined}
-                          onClick={() => pick(d)}
-                          onFocus={() => same(d, focus) || setFocus(d)}
-                        >
-                          {fmt.day(d)}
-                        </button>
-                      </span>
+                      <div
+                        key={d} role="gridcell" tabIndex={d === here ? 0 : -1} aria-label={say.full(d)} aria-selected={d === day} aria-current={d === now ? "date" : undefined}
+                        aria-disabled={off(d) || undefined} data-at={d === here || undefined} data-out={!d.startsWith(month) || undefined} onClick={() => pick(d)} onKeyDown={onDayKey}
+                      ><span>{say.number(+d.slice(8))}</span></div>
                     );
                   })}
                 </div>
@@ -431,260 +474,59 @@ export function DatePicker({
           </div>
         </div>
       )}
-
-      {message && (
-        <p className="ui-dpk__message" id={messageId} key={shows(error) ? "error" : "hint"} aria-live={shows(error) ? "polite" : undefined}>
-          {message}
-        </p>
-      )}
     </div>
   );
 }
 
-const SIZES = ["sm", "md", "lg"];
-/** Text or an element – not true, false, null or an empty string */
-const shows = (v: ReactNode) => v != null && typeof v !== "boolean" && v !== "";
-
-/** Under the field (or above it when there is more room there), at its start edge, always inside the window */
-function place(el: HTMLElement, trigger: HTMLElement) {
-  const r = trigger.getBoundingClientRect();
-  const gap = 6;
-  const edge = 8;
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = window.innerHeight;
-  const w = el.offsetWidth;
-  const h = el.offsetHeight;
-  const below = vh - r.bottom - gap - edge;
-  const above = r.top - gap - edge;
-  const up = below < h && above > below;
-  const rtl = getComputedStyle(trigger).direction === "rtl";
-  const left = Math.min(Math.max(edge, rtl ? r.right - w : r.left), Math.max(edge, vw - edge - w));
-  const top = up ? Math.max(edge, r.top - gap - h) : r.bottom + gap;
-  el.style.left = `${Math.round(left)}px`;
-  el.style.top = `${Math.round(top)}px`;
-  el.toggleAttribute("data-up", up);
-}
-
-/* Icons: Hugeicons Free (MIT, © Hugeicons, hugeicons.com) – Calendar 03, Arrow Left / Right / Down 01 */
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M16 2V6M8 2V6" />
-      <path d="M13 4H11C7.23 4 5.34 4 4.17 5.17C3 6.34 3 8.23 3 12V14C3 17.77 3 19.66 4.17 20.83C5.34 22 7.23 22 11 22H13C16.77 22 18.66 22 19.83 20.83C21 19.66 21 17.77 21 14V12C21 8.23 21 6.34 19.83 5.17C18.66 4 16.77 4 13 4Z" />
-      <path d="M3 10H21" />
-      <path d="M12 14H12.01M12 18H12.01M7.5 14H7.51M7.5 18H7.51M16.5 14H16.51" strokeWidth="2" />
-    </svg>
-  );
-}
-function ArrowIcon({ d }: { d: string }) {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
-function ChevronIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M18 9C18 9 13.58 15 12 15C10.42 15 6 9 6 9" />
-    </svg>
-  );
-}
-
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-dpk (see Theming in the docs) */
-.ui-dpk {
-  --ui-dpk-title: var(--aui-ink, #171717);
-  --ui-dpk-strong: var(--aui-ink, #171717);
-  --ui-dpk-ink: var(--aui-ink, #171717);
-  --ui-dpk-subtle: var(--aui-muted, #8f8f8f);
-  --ui-dpk-faint: var(--aui-placeholder, #c4c4c7);
-  --ui-dpk-icon: var(--aui-muted, #8f8f8f);
-  --ui-dpk-surface: var(--aui-surface, #ffffff);
-  --ui-dpk-card: var(--aui-overlay, var(--aui-surface, #ffffff));
-  --ui-dpk-line: var(--aui-border, #e6e6e8);
-  --ui-dpk-edge: var(--aui-border-strong, #d4d4d8);
-  --ui-dpk-edge-open: var(--aui-border-strong, #b4b4bb);
-  --ui-dpk-hover: var(--aui-subtle, #f2f2f3);
-  --ui-dpk-readonly: #fafafa;
-  /* The chosen day: a blue chip */
-  --ui-dpk-accent: var(--aui-blue, #4fb0fe);
-  --ui-dpk-on-accent: #ffffff;
-  --ui-dpk-shadow-pop: var(--aui-shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.18), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
-  --ui-dpk-danger: var(--aui-danger, #c4320a);
-  --ui-dpk-danger-edge: #ff8a7a;
-  --ui-dpk-danger-wash: color-mix(in srgb, var(--aui-red, #f04438) 4%, transparent);
-  --ui-dpk-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-dpk-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-dpk-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-
-  --h: 36px;
-  --px: 12px;
-  --fs: 13.5px;
-  --radius: var(--aui-radius, 10px);
-  --cell: 34px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  line-height: 20px;
-  color: var(--ui-dpk-ink);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-dpk[data-size="sm"] { --h: 32px; --px: 10px; --fs: 13px; --radius: calc(var(--aui-radius, 10px) - 1px); }
-.ui-dpk[data-size="lg"] { --h: 40px; --px: 14px; --fs: 14px; --radius: calc(var(--aui-radius, 10px) + 2px); }
-/* Touch screens: a comfortable tap height, 16px text and bigger days */
-@media (pointer: coarse) {
-  .ui-dpk { --fs: 16px; --cell: 40px; }
-  .ui-dpk[data-size="sm"] { --h: 36px; }
-  .ui-dpk[data-size="md"] { --h: 40px; }
-  .ui-dpk[data-size="lg"] { --h: 44px; }
-}
-.ui-dpk *, .ui-dpk *::before, .ui-dpk *::after { box-sizing: border-box; }
-:where(.ui-dpk) button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-:where(.ui-dpk) svg { display: block; flex: none; }
-.ui-dpk button:focus-visible { outline: 2px solid var(--ui-dpk-focus); outline-offset: 2px; }
-
-.ui-dpk__head { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 0 2px; }
-.ui-dpk__label { min-width: 0; font-size: 13px; font-weight: 500; color: var(--ui-dpk-title); overflow-wrap: anywhere; cursor: default; }
-.ui-dpk__optional { flex: none; font-size: 12px; line-height: 16px; color: var(--ui-dpk-subtle); }
-
-/* The field: the Text Field's look – white with a 1px gray edge that darkens on hover and while open */
-.ui-dpk__trigger {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: var(--h);
-  min-width: 0;
-  padding: 0 calc(var(--px) - 2px) 0 var(--px);
-  border-radius: var(--radius);
-  background: var(--ui-dpk-surface);
-  box-shadow: 0 0 0 1px var(--ui-dpk-line), 0 1px 2px rgba(0, 0, 0, 0.04);
-  font-size: var(--fs);
-  color: var(--ui-dpk-ink);
-  text-align: start;
-  transition: box-shadow 140ms ease, background-color 140ms ease;
-}
-.ui-dpk__trigger:hover { box-shadow: 0 0 0 1px var(--ui-dpk-edge), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-dpk[data-open] .ui-dpk__trigger { box-shadow: 0 0 0 1px var(--ui-dpk-edge-open), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-dpk[data-invalid] .ui-dpk__trigger { background: var(--ui-dpk-danger-wash); box-shadow: 0 0 0 1px var(--ui-dpk-danger-edge), 0 1px 2px rgba(0, 0, 0, 0.04); }
-.ui-dpk__trigger:disabled { background: var(--ui-dpk-readonly); box-shadow: 0 0 0 1px var(--ui-dpk-line); cursor: not-allowed; }
-.ui-dpk[data-disabled] { opacity: 0.55; }
-.ui-dpk__icon, .ui-dpk__chevron { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--ui-dpk-icon); }
-.ui-dpk__chevron { transition: transform 240ms var(--ui-dpk-ease); }
-.ui-dpk[data-open] .ui-dpk__chevron { transform: rotate(180deg); }
-.ui-dpk__value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; animation: ui-dpk-value 260ms var(--ui-dpk-ease) both; }
-.ui-dpk__value[data-empty] { color: var(--ui-dpk-faint); animation: none; }
-
-/* The card: white in the top layer, a 1px edge and a deeper drop */
-.ui-dpk__panel {
-  position: fixed;
-  inset: auto;
-  z-index: 1000;
-  width: calc(var(--cell) * 7 + 20px);
-  max-width: calc(100vw - 16px);
-  margin: 0;
-  padding: 10px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--ui-dpk-card);
-  box-shadow: var(--ui-dpk-shadow-pop);
-  color: var(--ui-dpk-ink);
-  font: inherit;
-  font-size: 13px;
-  overflow: hidden;
-  transform-origin: top left;
-  animation: ui-dpk-open 220ms var(--ui-dpk-ease) both;
-}
-.ui-dpk__panel:dir(rtl) { transform-origin: top right; }
-.ui-dpk__panel[data-up] { transform-origin: bottom left; animation-name: ui-dpk-open-up; }
-.ui-dpk__panel::backdrop { display: none; }
-
-/* Month name between the two arrows */
-.ui-dpk__nav { display: flex; align-items: center; gap: 4px; height: 30px; margin-bottom: 4px; }
-.ui-dpk__title { flex: 1; min-width: 0; overflow: hidden; text-align: center; font-size: 13.5px; font-weight: 600; white-space: nowrap; color: var(--ui-dpk-strong); }
-.ui-dpk__title > span { display: block; overflow: hidden; text-overflow: ellipsis; animation: ui-dpk-fade 240ms var(--ui-dpk-ease) both; }
-.ui-dpk__arrow { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: var(--ui-dpk-icon); transition: background-color 140ms ease, color 140ms ease; }
-.ui-dpk__arrow:hover:not(:disabled) { background: var(--ui-dpk-hover); color: var(--ui-dpk-ink); }
-.ui-dpk__arrow:disabled { opacity: 0.35; cursor: default; }
-.ui-dpk__arrow:dir(rtl) svg { transform: scaleX(-1); }
-
-/* The month: weekday heads and six weeks of days that touch */
-.ui-dpk__grid { display: grid; }
-.ui-dpk__weekdays, .ui-dpk__week { display: grid; grid-template-columns: repeat(7, minmax(0, var(--cell))); justify-content: center; }
-.ui-dpk__weekday { height: 26px; overflow: hidden; font-size: 11px; font-weight: 500; line-height: 26px; text-align: center; white-space: nowrap; color: var(--ui-dpk-subtle); }
-.ui-dpk__weekday abbr { text-decoration: none; cursor: default; }
-.ui-dpk__weeks { animation: ui-dpk-slide 300ms var(--ui-dpk-ease) both; }
-.ui-dpk__weeks[data-dir="-1"] { animation-name: ui-dpk-slide-back; }
-.ui-dpk__cell { display: grid; height: var(--cell); }
-.ui-dpk__day {
-  position: relative;
-  margin: 2px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-dpk-ink);
-  transition: background-color 200ms ease, color 200ms ease, transform 160ms var(--ui-dpk-ease);
-}
-.ui-dpk__day:hover:not([aria-disabled]):not([data-chosen]) { background: var(--ui-dpk-hover); }
-.ui-dpk__day:active:not([aria-disabled]) { transform: scale(0.94); }
-/* Days of the months around: quieter, still a press away */
-.ui-dpk__day[data-outside] { color: var(--ui-dpk-subtle); }
-.ui-dpk__day[aria-disabled] { color: var(--ui-dpk-faint); cursor: default; }
-/* The days touch each other: their ring sits inside */
-.ui-dpk .ui-dpk__day:focus-visible { outline-offset: -2px; }
-/* Today: a small dot under the number */
-.ui-dpk__day[aria-current="date"] { font-weight: 600; }
-.ui-dpk__day[aria-current="date"]::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: currentColor; opacity: 0.55; }
-/* The chosen day: a blue chip that pops in */
-.ui-dpk__day[data-chosen] { background: var(--ui-dpk-accent); color: var(--ui-dpk-on-accent); font-weight: 600; animation: ui-dpk-pick 380ms var(--ui-dpk-spring); }
-.ui-dpk__day[data-chosen][aria-current="date"]::after { opacity: 0.85; }
-
-.ui-dpk__message { margin: 0; padding: 0 2px; font-size: 12.5px; line-height: 17px; color: var(--ui-dpk-subtle); overflow-wrap: anywhere; animation: ui-dpk-message 260ms var(--ui-dpk-ease); }
-.ui-dpk[data-invalid] .ui-dpk__message { color: var(--ui-dpk-danger); }
-
-@keyframes ui-dpk-open { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
-@keyframes ui-dpk-open-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
-@keyframes ui-dpk-slide { from { opacity: 0; transform: translateX(14px); } }
-@keyframes ui-dpk-slide-back { from { opacity: 0; transform: translateX(-14px); } }
-@keyframes ui-dpk-fade { from { opacity: 0; } }
-@keyframes ui-dpk-value { from { opacity: 0; transform: translateY(4px); filter: blur(2px); } }
-@keyframes ui-dpk-pick { 0% { transform: scale(0.82); } 60% { transform: scale(1.06); } 100% { transform: scale(1); } }
-@keyframes ui-dpk-message { from { opacity: 0; transform: translateY(-3px); filter: blur(2px); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-dpk *, .ui-dpk *::before, .ui-dpk *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-dpk {
-  --ui-dpk-title: var(--aui-ink, #ededed);
-  --ui-dpk-strong: var(--aui-ink, #ededed);
-  --ui-dpk-ink: var(--aui-ink, #ededed);
-  --ui-dpk-subtle: var(--aui-muted, #8b8b92);
-  --ui-dpk-faint: var(--aui-placeholder, #4a4a50);
-  --ui-dpk-icon: var(--aui-muted, #8b8b92);
-  --ui-dpk-surface: var(--aui-surface, #19191b);
-  --ui-dpk-card: var(--aui-overlay, var(--aui-surface, #19191b));
-  --ui-dpk-line: var(--aui-border, #2a2a2e);
-  --ui-dpk-edge: var(--aui-border-strong, #3a3a40);
-  --ui-dpk-edge-open: var(--aui-border-strong, #4e4e55);
-  --ui-dpk-hover: var(--aui-subtle, #232326);
-  --ui-dpk-readonly: #151517;
-  --ui-dpk-accent: var(--aui-blue, #4fb0fe);
-  --ui-dpk-on-accent: #0d0d10;
-  --ui-dpk-shadow-pop: var(--aui-shadow-popover, 0 0 0 1px rgba(255, 255, 255, 0.06), 0 18px 40px -12px rgba(0, 0, 0, 0.6));
-  --ui-dpk-danger: var(--aui-danger, #ff8a7a);
-  --ui-dpk-danger-edge: color-mix(in srgb, var(--aui-red, #ff6b5f) 45%, transparent);
-  --ui-dpk-danger-wash: color-mix(in srgb, var(--aui-red, #ff6b5f) 6%, transparent);
-  --ui-dpk-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  color-scheme: dark;
-}
+const css = `
+.ami-datep { display: grid; gap: 6px; width: 100%; min-width: 0; --high: 36px; }
+.ami-datep[data-size="sm"] { --high: 32px; }
+.ami-datep[data-size="lg"] { --high: 40px; }
+.ami-datep__label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 500; }
+.ami-datep__label small { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+.ami-datep__box { position: relative; min-width: 0; }
+.ami-datep__field { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--high); text-align: start; cursor: pointer; transition: border-color 120ms, background-color 120ms; }
+.ami-datep__field > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ami-datep__field > svg { flex: none; color: var(--muted); }
+.ami-datep__field[data-empty] { color: var(--muted); }
+.ami-datep__field[aria-expanded="true"] { border-color: var(--muted); }
+.ami-datep__field[aria-invalid="true"] { background: color-mix(in srgb, var(--bad) 4%, var(--surface)); }
+.ami-datep__field:focus-visible { outline-offset: -1px; }
+.ami-datep__field:disabled { border-color: var(--line); background: var(--fill); color: var(--muted); cursor: default; }
+.ami-datep__sent { position: absolute; bottom: 0; left: 0; width: 100%; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.ami-datep__note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.ami-datep__note[data-bad] { color: var(--bad); }
+.ami-datep__card { position: fixed; inset: auto; z-index: 50; width: max-content; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); margin: 0; padding: 10px; overflow: auto; --cell: 36px; --lift: -8px; animation: ami-datep-open 200ms var(--ease) backwards; }
+.ami-datep__card[data-side="top"] { --lift: 8px; }
+.ami-datep__card[data-leaving] { animation: ami-datep-close 160ms ease-in forwards; }
+@keyframes ami-datep-open { from { opacity: 0; transform: translateY(var(--lift)); } }
+@keyframes ami-datep-close { to { opacity: 0; transform: translateY(var(--lift)); } }
+.ami-datep__head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; }
+.ami-datep__head b { font-weight: 600; letter-spacing: -0.02em; }
+.ami-datep__head .ami-btn { width: 36px; padding: 0; }
+.ami-datep:dir(rtl) .ami-datep__head svg { transform: scaleX(-1); }
+.ami-datep [role="grid"] { overflow: clip; overflow-clip-margin: 4px; }
+.ami-datep [role="row"] { display: grid; grid-template-columns: repeat(7, var(--cell)); }
+.ami-datep [role="columnheader"] { height: 26px; color: var(--muted); font-size: 12px; line-height: 26px; text-align: center; }
+.ami-datep [data-move] { animation: ami-datep-slide 280ms var(--ease) backwards; }
+.ami-datep [data-move="next"] { --from: 40px; }
+.ami-datep [data-move="back"] { --from: -40px; }
+.ami-datep:dir(rtl) [data-move="next"] { --from: -40px; }
+.ami-datep:dir(rtl) [data-move="back"] { --from: 40px; }
+@keyframes ami-datep-slide { from { opacity: 0; transform: translateX(var(--from)); } }
+.ami-datep [role="gridcell"] { position: relative; display: grid; place-items: center; height: var(--cell); border-radius: 6px; cursor: pointer; user-select: none; }
+.ami-datep [role="gridcell"] > span { position: relative; line-height: 1; }
+.ami-datep [role="gridcell"]:hover { background: var(--fill); }
+.ami-datep [role="gridcell"]:focus-visible { outline-offset: -2px; }
+.ami-datep [data-out] { color: var(--muted); }
+.ami-datep [aria-current] { font-weight: 600; }
+.ami-datep [aria-current]::after { content: ""; position: absolute; bottom: 5px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.ami-datep [role="gridcell"][aria-disabled] { background: none; color: var(--muted); text-decoration: line-through; text-decoration-color: var(--strong); cursor: default; }
+.ami-datep [aria-selected="true"] { color: var(--surface); font-weight: 500; }
+.ami-datep [role="gridcell"][aria-selected="true"]:hover { background: none; }
+.ami-datep [aria-selected="true"]::before { content: ""; position: absolute; inset: 0; border-radius: 6px; background: var(--ink); animation: ami-datep-chip 220ms var(--ease) backwards; }
+.ami-datep [aria-selected="true"]:focus-visible { outline-offset: 1px; z-index: 1; }
+.ami-datep [role="gridcell"][aria-disabled][aria-selected="true"] { color: var(--surface); }
+@keyframes ami-datep-chip { from { opacity: 0; transform: scale(0.6); } }
+@media (pointer: coarse) { .ami-datep { --high: 42px !important; } .ami-datep__card { --cell: 40px; padding: 8px; } }
 `;

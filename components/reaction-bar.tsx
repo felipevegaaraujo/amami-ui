@@ -1,264 +1,209 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import * as React from "react";
 
 /*
- * Reaction Bar – like, comment, repost and share in one pill, in a single self-contained file.
- * Tapping an action colors its icon with a small pop, and its count rolls in digit by digit while the pill
- * glides to its new width. The styles are injected below, so no extra files are needed.
+ * Reaction Bar: like, comment, repost and share with their counts, under a post or a comment.
+ * Self-contained; MIT, amami-ui.
  */
 
 export type ReactionKey = "like" | "comment" | "repost" | "share";
-
-export type ReactionState = { count: number; active?: boolean };
-
+export type Reaction = { count: number; active?: boolean };
 export type ReactionBarProps = {
-  /** Starting counts and whether each action is already taken */
-  reactions?: Partial<Record<ReactionKey, ReactionState>>;
-  /** Called after an action was toggled, with its new state */
-  onReact?: (key: ReactionKey, state: Required<ReactionState>) => void;
-  /** Hide actions you don't need */
+  /** Starting counts; a press shows at once, and new numbers from here replace it */
+  reactions: Partial<Record<ReactionKey, Reaction>>;
+  /** Gets the new count and state */
+  onReact?: (key: ReactionKey, state: { count: number; active: boolean }) => void;
   actions?: ReactionKey[];
-  className?: string;
-};
+} & Omit<React.ComponentPropsWithRef<"div">, "children">;
 
-const labels: Record<ReactionKey, [string, string]> = {
-  like: ["Like", "likes"],
-  comment: ["Comment", "comments"],
-  repost: ["Repost", "reposts"],
-  share: ["Share", "shares"],
-};
+/* amami:shared core count roll */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
-/** 1234 → "1.2K", like social apps – rounded so 999,950 reads "1M", not "1000K" */
-const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const exact = new Intl.NumberFormat("en");
-const short = (n: number) => (n >= 10_000 && n < 1_000_000 ? compact.format(Math.round(n / 1000) * 1000) : compact.format(n));
-/** Counts are whole, never negative – NaN, Infinity and the like count as 0 */
-const clean = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
 
-export function ReactionBar({ reactions = {}, onReact, actions: actionsProp = ["like", "comment", "repost", "share"], className }: ReactionBarProps) {
-  // Only known actions, each once
-  const actions = (Array.isArray(actionsProp) ? actionsProp : []).filter((k, i, all) => k in labels && all.indexOf(k) === i);
-  const [state, setState] = useState(() =>
-    Object.fromEntries(
-      (Object.keys(labels) as ReactionKey[]).map((k) => [k, { count: clean(reactions?.[k]?.count), active: reactions?.[k]?.active === true }]),
-    ) as Record<ReactionKey, Required<ReactionState>>,
-  );
-  const [popped, setPopped] = useState<Record<string, number>>({});
-
-  const toggle = (key: ReactionKey) => {
-    const cur = state[key];
-    const next = { active: !cur.active, count: Math.max(0, cur.count + (cur.active ? -1 : 1)) };
-    setState((s) => ({ ...s, [key]: next }));
-    // A new key restarts the pop animation on every tap
-    setPopped((p) => ({ ...p, [key]: (p[key] ?? 0) + 1 }));
-    onReact?.(key, next);
-  };
-
-  if (!actions.length) return null;
-
-  return (
-    <>
-      <style href="ui-reaction-bar" precedence="default">
-        {css}
-      </style>
-      <div className={["ui-rb", className].filter(Boolean).join(" ")} role="group" aria-label="Reactions">
-        {actions.map((key) => {
-          const { count, active } = state[key];
-          const [verb, noun] = labels[key];
-          return (
-            <button
-              key={key}
-              type="button"
-              className="ui-rb__btn"
-              data-kind={key}
-              aria-pressed={active}
-              aria-label={`${verb}${count ? `, ${exact.format(count)} ${count === 1 ? noun.slice(0, -1) : noun}` : ""}`}
-              title={count >= 1000 ? `${exact.format(count)} ${noun}` : undefined}
-              onClick={() => toggle(key)}
-            >
-              <span className="ui-rb__icon" key={popped[key] ?? 0} data-pop={popped[key] ? true : undefined}>
-                {icons[key]}
-              </span>
-              <Count value={count} />
-            </button>
-          );
-        })}
-      </div>
-    </>
-  );
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
 }
 
-/** The count glides to its new width; each changed digit rolls in from below */
-function Count({ value }: { value: number }) {
-  const text = value > 0 ? short(value) : "";
-  const outer = useRef<HTMLSpanElement>(null);
-  const inner = useRef<HTMLSpanElement>(null);
-  const first = useRef(true);
+/** 950, 12.4k, 1.2M */
+function formatCount(n: number) {
+  const safe = Number.isFinite(n) ? n : 0;
+  const size = Math.abs(safe);
+  if (size < 1000) return `${Math.round(safe)}`;
+  const [by, unit] = size < 999_500 ? [1000, "k"] : size < 999_500_000 ? [1e6, "M"] : [1e9, "B"];
+  const value = safe / by;
+  return `${Math.abs(value) < 99.95 ? +value.toFixed(1) : Math.round(value)}${unit}`;
+}
 
-  useLayoutEffect(() => {
-    const o = outer.current;
-    const i = inner.current;
-    if (!o || !i) return;
-    o.style.width = `${i.offsetWidth}px`;
-    if (first.current) {
-      first.current = false;
-      requestAnimationFrame(() => o.setAttribute("data-smooth", ""));
-    }
-  }, [text]);
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; line-height: round(1lh, 1px); font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -10%)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
 
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
   return (
-    <span className="ui-rb__count" ref={outer} aria-hidden="true">
-      <span className="ui-rb__digits" ref={inner}>
-        {text.split("").map((d, i) => (
-          <span key={`${text.length - i}-${d}`} className="ui-rb__digit">
-            {d}
-          </span>
-        ))}
+    <span className="ami-roll">
+      <style href="ami-roll-4" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
       </span>
     </span>
   );
 }
+/* amami:end */
 
-/* ---------- Icons (stroke, rounded) ---------- */
-
-const Svg = ({ children }: { children: ReactNode }) => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {children}
-  </svg>
-);
-
-const icons: Record<ReactionKey, ReactNode> = {
-  like: (
-    <Svg>
-      <path className="ui-rb__fill" d="M19.46 4c-2.68-1.65-5.02-.99-6.43.07-.57.43-.86.65-1.03.65s-.46-.22-1.03-.65C9.56 3.01 7.22 2.35 4.54 4 1.02 6.15.22 13.27 8.34 19.28 9.89 20.43 10.66 21 12 21s2.11-.57 3.66-1.72C23.78 13.27 22.98 6.15 19.46 4Z" />
-    </Svg>
-  ),
-  comment: (
-    <Svg>
-      <path className="ui-rb__fill" d="M12 21.5c5.52 0 10-4.25 10-9.5S17.52 2.5 12 2.5 2 6.75 2 12c0 1.36.3 2.65.84 3.82.15.31.2.66.1 1l-.6 2.23a1.08 1.08 0 0 0 1.6 1.59l2.22-.6c.34-.09.69-.04 1 .1 1.17.55 2.46.86 4.84.86Z" />
-    </Svg>
-  ),
-  repost: (
-    <Svg>
-      <path d="M16.5 3.5 19 6l-2.5 2.5" />
-      <path d="M19 6H8a4 4 0 0 0-4 4v1" />
-      <path d="M7.5 20.5 5 18l2.5-2.5" />
-      <path d="M5 18h11a4 4 0 0 0 4-4v-1" />
-    </Svg>
-  ),
-  share: (
-    <Svg>
-      <path d="M21 3 10.5 13.5" />
-      <path d="M21 3 14.6 20.6a.5.5 0 0 1-.93.05L10.5 13.5 3.35 10.33a.5.5 0 0 1 .05-.93Z" />
-    </Svg>
-  ),
+const ALL: ReactionKey[] = ["like", "comment", "repost", "share"];
+const KINDS: Record<ReactionKey, { name: string; path: string; open?: boolean }> = {
+  like: { name: "Like", path: "M8 13.4 3.1 8.6a3.1 3.1 0 0 1 4.4-4.4l.5.5.5-.5a3.1 3.1 0 0 1 4.4 4.4z" },
+  comment: { name: "Comment", path: "M4.2 3h7.6A1.7 1.7 0 0 1 13.5 4.7v4.6a1.7 1.7 0 0 1-1.7 1.7H7.6L4.6 13.4V11h-.4a1.7 1.7 0 0 1-1.7-1.7V4.7A1.7 1.7 0 0 1 4.2 3z" },
+  repost: { name: "Repost", path: "M5 2.5 2.8 4.7 5 6.9M2.8 4.7h7.4A2 2 0 0 1 12.2 6.7V8M11 13.5l2.2-2.2L11 9.1M13.2 11.3H5.8a2 2 0 0 1-2-2V8", open: true },
+  share: { name: "Share", path: "M8 10V2.5M5 5.3l3-2.8 3 2.8M3.5 8.5v4.7h9V8.5", open: true },
 };
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-rb {
-  --ui-rb-ink: var(--aui-ink, #404040);
-  --ui-rb-like: var(--aui-pink, #ee3e9e);
-  --ui-rb-comment: var(--aui-blue, #4fb0fe);
-  --ui-rb-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-rb-repost: var(--aui-purple, #a651f0);
-  --ui-rb-share: var(--aui-ink, #171717);
-  --ui-rb-ease: cubic-bezier(0.85, 0, 0.15, 1);
-  --ui-rb-soft: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 2px;
-  max-width: 100%;
-  padding: 4px 10px;
-  /* Half its one-row height – a pill; if huge counts wrap it to a second row it stays a rounded card */
-  border-radius: 25px;
-  background: var(--aui-surface, #fff);
-  box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--aui-border, #ececec), 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.03));
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  -webkit-font-smoothing: antialiased;
-}
-.ui-rb *, .ui-rb *::before, .ui-rb *::after { box-sizing: border-box; }
-
-.ui-rb__btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  min-width: 42px;
-  height: 42px;
-  margin: 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  font: inherit;
-  color: var(--ui-rb-ink);
-  cursor: pointer;
-  transition: background-color 160ms ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.ui-rb__btn:hover { background: var(--aui-subtle, #f5f5f5); }
-.ui-rb__btn:focus-visible { outline: 2px solid var(--ui-rb-focus); outline-offset: 2px; }
-.ui-rb__btn[data-kind="like"] { --ui-rb-tone: var(--ui-rb-like); }
-.ui-rb__btn[data-kind="comment"] { --ui-rb-tone: var(--ui-rb-comment); }
-.ui-rb__btn[data-kind="repost"] { --ui-rb-tone: var(--ui-rb-repost); }
-.ui-rb__btn[data-kind="share"] { --ui-rb-tone: var(--ui-rb-share); }
-
-.ui-rb__icon { display: grid; place-items: center; flex: none; }
-.ui-rb__icon svg { transition: color 200ms ease; }
-.ui-rb__fill { fill: transparent; transition: fill 200ms ease; }
-.ui-rb__btn[aria-pressed="true"] { color: var(--ui-rb-tone); }
-.ui-rb__btn[aria-pressed="true"] .ui-rb__fill { fill: currentColor; }
-/* Press pop: shrinks, springs past full size, settles */
-.ui-rb__icon[data-pop] { animation: ui-rb-pop 320ms cubic-bezier(0.65, 0, 0.35, 1); }
-
-/* Count: the width glides, digits roll */
-.ui-rb__count {
-  display: inline-block;
-  overflow: hidden;
-  width: 0;
-  height: 20px;
-}
-.ui-rb__count[data-smooth] { transition: width 400ms var(--ui-rb-ease); }
-.ui-rb__digits {
-  display: inline-flex;
-  padding-left: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ui-rb__digits:empty { padding-left: 0; }
-.ui-rb__digit { display: inline-block; animation: ui-rb-roll 400ms var(--ui-rb-ease) both; }
-
-@keyframes ui-rb-pop {
-  0% { transform: scale(1); }
-  35% { transform: scale(0.75); }
-  70% { transform: scale(1.12); }
-  100% { transform: scale(1); }
-}
-@keyframes ui-rb-roll {
-  from { opacity: 0; transform: translateY(70%); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-rb__icon[data-pop], .ui-rb__digit { animation: none; }
-  .ui-rb__count[data-smooth] { transition: none; }
+/** Glides the element from its old width to its new one when its content changes. */
+function useWidthGlide(ref: React.RefObject<HTMLElement | null>, ms = 320) {
+  const last = React.useRef<number | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const from = running.current?.playState === "running" ? el.getBoundingClientRect().width : last.current;
+    running.current?.cancel();
+    const to = el.getBoundingClientRect().width;
+    last.current = to;
+    if (from === null || Math.abs(from - to) < 1 || !el.animate || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    running.current = el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  });
 }
 
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-rb {
-  --ui-rb-ink: var(--aui-ink, #c4c4c4);
-  --ui-rb-like: var(--aui-pink, #f06db5);
-  --ui-rb-comment: var(--aui-blue, #4fb0fe);
-  --ui-rb-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-rb-repost: var(--aui-purple, #b98af0);
-  --ui-rb-share: var(--aui-ink, #ededed);
-  background: var(--aui-surface, #232326);
-  box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--aui-border, rgba(255, 255, 255, 0.08)), 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35));
+function Count({ value }: { value: number }) {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  useWidthGlide(ref);
+  return <span ref={ref} className="ami-react__count"><Roll text={formatCount(value)} /></span>;
 }
-:where(.dark, [data-theme="dark"]) .ui-rb__btn:hover { background: var(--aui-subtle, rgba(255, 255, 255, 0.06)); }
+
+export function ReactionBar({ reactions, onReact, actions = ALL, className, ...rest }: ReactionBarProps) {
+  // A press holds until the props bring other numbers than the ones it was made on
+  const [made, setMade] = React.useState<Partial<Record<ReactionKey, { count: number; active: boolean; on: string }>>>({});
+  const toggle = (key: ReactionKey, now: { count: number; active: boolean }, on: string) => {
+    const next = { count: Math.max(0, now.count + (now.active ? -1 : 1)), active: !now.active };
+    setMade((m) => ({ ...m, [key]: { ...next, on } }));
+    onReact?.(key, next);
+  };
+  return (
+    <div role="group" aria-label="Reactions" {...rest} className={cx("ami ami-react", className)}>
+      <Base />
+      <style href="ami-react-1" precedence="ami">{css}</style>
+      {actions.filter((key, i) => KINDS[key] && actions.indexOf(key) === i).map((key) => {
+        const given = { count: Math.max(0, reactions[key]?.count ?? 0) || 0, active: !!reactions[key]?.active };
+        const on = `${given.count} ${given.active}`;
+        const own = made[key]?.on === on ? made[key] : undefined;
+        const now = own ?? given;
+        const { name, path, open } = KINDS[key];
+        return (
+          <button key={key} type="button" className="ami-btn" data-kind="quiet" aria-pressed={now.active} aria-label={`${name}, ${formatCount(now.count)}`} title={name} onClick={() => toggle(key, now, on)}>
+            <svg key={`${now.active}`} data-pop={own ? "" : undefined} data-open={open} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d={path} /></svg>
+            <Count value={now.count} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const css = `
+.ami-react { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.ami-react > .ami-btn { gap: 7px; min-height: 30px; padding: 0 9px; color: var(--muted); font-weight: 400; transition: background-color 120ms, color 160ms; }
+.ami-react > .ami-btn:hover { color: var(--ink); }
+.ami-react > .ami-btn:active svg { transform: scale(0.82); }
+.ami-react > .ami-btn[aria-pressed="true"] { color: var(--ink); font-weight: 500; }
+.ami-react svg { flex: none; fill: transparent; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; transition: transform 120ms; }
+.ami-react [aria-pressed="true"] svg:not([data-open]) { fill: currentColor; }
+.ami-react [aria-pressed="true"] svg[data-open] { stroke-width: 2.1; }
+.ami-react svg[data-pop] { animation: ami-react-back 220ms var(--ease); }
+.ami-react [aria-pressed="true"] svg[data-pop] { animation: ami-react-pop 460ms var(--ease); }
+@keyframes ami-react-pop { from { fill: transparent; transform: scale(0.55); } 45% { transform: scale(1.28); } 70% { transform: scale(0.94); } }
+@keyframes ami-react-back { from { transform: scale(0.75); } }
+.ami-react__count { display: block; overflow: clip; text-align: left; white-space: nowrap; }
+@media (pointer: coarse) { .ami-react > .ami-btn { min-height: 40px; } }
 `;

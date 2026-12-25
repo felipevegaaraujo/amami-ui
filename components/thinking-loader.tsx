@@ -1,403 +1,227 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import * as React from "react";
 
 /*
- * Thinking Loader – a small "the model is working" pill, in a single self-contained file.
- * A spinner of eight rays and a label with a light sweeping over it. The label walks through
- * phases (Thinking → Searching the web → …): the old one rolls up and blurs out, the new one
- * rolls in, and the pill glides to its new width. When done, the spinner turns into a check
- * and the label settles on "Thought for 6s".
- * The styles are injected below, so no extra files are needed.
+ * Thinking Loader: one line that says what the model is doing until the answer starts, then how
+ * long it took. Self-contained; MIT, amami-ui.
  */
 
 export type ThinkingLoaderProps = {
-  /** Labels to walk through, one after another */
   phases?: string[];
-  /** Time per phase, in ms */
+  /** Time per phase in ms while `phase` is left out */
   interval?: number;
-  /** Show a specific phase instead of advancing on a timer – e.g. from your stream events */
+  /** Position in `phases`, tied to real events; stops the timer */
   phase?: number;
   /** Start over after the last phase instead of holding it */
   loop?: boolean;
-  /** Finished: the spinner turns into a check and the label into doneLabel */
+  /** Back to false starts over */
   done?: boolean;
-  /** Label once done – a string, or a function that gets the seconds since the loader started */
+  /** A function gets the seconds since the loader started */
   doneLabel?: string | ((seconds: number) => string);
   size?: "sm" | "md";
-  /** "pill" = bordered capsule, "plain" = just the spinner and the label, e.g. inside a chat bubble */
   variant?: "pill" | "plain";
-  className?: string;
-};
+} & Omit<React.ComponentPropsWithRef<"span">, "children">;
 
-const DEFAULT_PHASES = ["Thinking", "Searching the web", "Reading sources", "Writing response"];
+/* amami:shared core motion */
+const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
+
+const baseCss = `
+.ami {
+  --bg: var(--ami-bg, #fafafa);
+  --surface: var(--ami-surface, #ffffff);
+  --fill: var(--ami-fill, #f2f2f2);
+  --ink: var(--ami-ink, #171717);
+  --body: var(--ami-body, #4d4d4d);
+  --muted: var(--ami-muted, #666666);
+  --line: var(--ami-line, #ebebeb);
+  --strong: var(--ami-line-strong, #c9c9c9);
+  --accent: var(--ami-accent, #0761d1);
+  --good: var(--ami-good, #297a3a);
+  --warn: var(--ami-warn, #ab570a);
+  --bad: var(--ami-bad, #c50000);
+  --mono: var(--ami-mono, "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+  --float: 0 2px 2px rgb(0 0 0 / 0.04), 0 8px 16px -4px rgb(0 0 0 / 0.08);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--ami-font, inherit);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.dark, [data-theme="dark"]) .ami {
+  --bg: var(--ami-bg, #000000);
+  --surface: var(--ami-surface, #0a0a0a);
+  --fill: var(--ami-fill, #1f1f1f);
+  --ink: var(--ami-ink, #ededed);
+  --body: var(--ami-body, #c4c4c4);
+  --muted: var(--ami-muted, #a1a1a1);
+  --line: var(--ami-line, #2a2a2a);
+  --strong: var(--ami-line-strong, #505050);
+  --accent: var(--ami-accent, #52a8ff);
+  --good: var(--ami-good, #62c073);
+  --warn: var(--ami-warn, #ffb224);
+  --bad: var(--ami-bad, #ff6166);
+  --float: 0 2px 2px rgb(0 0 0 / 0.3), 0 8px 16px -4px rgb(0 0 0 / 0.5);
+}
+.ami *, .ami *::before, .ami *::after { box-sizing: border-box; }
+.ami :where(h3, h4, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.ami :where(ul, ol) { list-style: none; }
+.ami :where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.93em; }
+.ami :where(pre) > :where(code) { font-size: inherit; }
+.ami :where(button, input, textarea, select) { font: inherit; color: inherit; letter-spacing: inherit; }
+.ami-mono { font-family: var(--mono); font-size: 0.93em; }
+.ami :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ami-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ami-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+.ami-btn:hover { background: var(--fill); border-color: var(--strong); }
+.ami-btn[data-kind="primary"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.ami-btn[data-kind="primary"]:hover { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
+.ami-btn[data-kind="quiet"] { border-color: transparent; background: transparent; }
+.ami-btn[data-kind="quiet"]:hover { background: var(--fill); }
+.ami-btn:is(:disabled, [aria-disabled="true"]) { opacity: 0.55; cursor: default; }
+@media (pointer: coarse) { .ami-btn { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ami, .ami *, .ami::before, .ami::after, .ami *::before, .ami *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+/** Every component renders this first; React 19 keeps a single copy in <head>. */
+function Base() {
+  return <style href="ami-base-3" precedence="ami-base">{baseCss}</style>;
+}
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+// .ami-wipe animates clip-path: wrap anything that has a clip-path of its own.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+/* amami:end */
+
+const PHASES = ["Thinking", "Searching the web", "Reading sources", "Writing response"];
 const RAYS = Array.from({ length: 8 }, (_, i) => i);
-// 75s reads "1m 15s", a long run "2h 05m" or "3d 4h"
-const took = (s: number) => {
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
-};
+const thought = (s: number) => `Thought for ${s}s`;
+
+/** Glides the element from its old width to its new one when its content changes. */
+function useWidthGlide(ref: React.RefObject<HTMLElement | null>, ms = 340) {
+  const last = React.useRef<number | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const from = running.current?.playState === "running" ? el.getBoundingClientRect().width : last.current;
+    running.current?.cancel();
+    const to = el.getBoundingClientRect().width;
+    last.current = to;
+    if (from === null || Math.abs(from - to) < 1 || !el.animate || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.dataset.gliding = "";
+    running.current = el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    running.current.onfinish = () => { delete el.dataset.gliding; };
+  });
+}
 
 export function ThinkingLoader({
-  phases: phasesProp = DEFAULT_PHASES,
-  interval: intervalProp = 2200,
-  phase,
-  loop = false,
-  done = false,
-  doneLabel = (s) => `Thought for ${took(s)}`,
-  size = "md",
-  variant = "pill",
-  className,
+  phases = PHASES, interval = 2200, phase, loop = false, done = false, doneLabel = thought, size = "md", variant = "pill", className, ...rest
 }: ThinkingLoaderProps) {
-  // An empty or missing list still says something; 0 or NaN never spins the timer every frame
-  const given = Array.isArray(phasesProp) ? phasesProp.map((p) => String(p ?? "")) : [];
-  const phases = given.length ? given : DEFAULT_PHASES.slice(0, 1);
-  const interval = Number.isFinite(intervalProp) && intervalProp > 0 ? Math.max(intervalProp, 200) : 2200;
-  const [step, setStep] = useState(0);
-  const [started, setStarted] = useState(() => Date.now());
-  const [seconds, setSeconds] = useState<number | null>(null);
+  const [step, setStep] = React.useState(0);
+  const count = phases.length;
+  const at = Math.max(0, Math.min(count - 1, phase ?? step)) || 0;
+  const wait = Number.isFinite(interval) ? Math.max(200, interval) : 2200;
 
-  // Read the clock in the same render that turns done on – and restart it when work starts again
-  const elapsed = seconds ?? Math.max(1, Math.round((Date.now() - started) / 1000));
-  if (done && seconds === null) setSeconds(elapsed);
-  if (!done && seconds !== null) {
-    setSeconds(null);
-    setStarted(Date.now());
-    setStep(0);
-  }
+  React.useEffect(() => { if (!done) setStep(0); }, [done]);
+  React.useEffect(() => {
+    if (done || phase !== undefined || count < 2 || (!loop && step >= count - 1)) return;
+    const timer = setTimeout(() => setStep((s) => (s + 1) % count), wait);
+    return () => clearTimeout(timer);
+  }, [done, phase, count, loop, step, wait]);
 
-  // Advance through the phases on a timer – unless the phase is controlled
-  useEffect(() => {
-    if (done || (phase !== undefined && Number.isFinite(phase)) || phases.length < 2) return;
-    const id = window.setInterval(() => {
-      setStep((s) => (s + 1 < phases.length ? s + 1 : loop ? 0 : s));
-    }, interval);
-    return () => window.clearInterval(id);
-  }, [done, phase, phases.length, interval, loop]);
+  const started = React.useRef<number | null>(null);
+  React.useEffect(() => { if (!done) started.current = Date.now(); }, [done]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once, when it gets done
+  const seconds = React.useMemo(() => Math.max(1, Math.round((Date.now() - (started.current ?? Date.now())) / 1000)), [done]);
+  const text = done ? (typeof doneLabel === "function" ? doneLabel(seconds) : doneLabel) : phases[at] ?? "Thinking";
 
-  const wanted = phase !== undefined && Number.isFinite(phase) ? Math.floor(phase) : step;
-  const index = Math.min(Math.max(wanted, 0), Math.max(phases.length - 1, 0));
-  const label = String((done ? (typeof doneLabel === "function" ? doneLabel(elapsed) : doneLabel) : phases[index]) ?? "");
-
-  // The label on screen and the one rolling out – swapped during render so both animate in the same frame
-  const [shown, setShown] = useState({ key: 0, text: label });
-  const [leaving, setLeaving] = useState<{ key: number; text: string } | null>(null);
-  if (label !== shown.text) {
-    setLeaving(shown);
-    setShown({ key: shown.key + 1, text: label });
-  }
-
-  // The text box takes the width of the incoming label, so the pill glides to its new size
-  const root = useRef<HTMLSpanElement>(null);
-  const box = useRef<HTMLSpanElement>(null);
-  const current = useRef<HTMLSpanElement>(null);
-  const measured = useRef(false);
-  // Finished from its first render (a "Thought for 12s" line in a chat's history): it never glides, so CSS sizes it and
-  // nothing is measured or observed – hundreds of them in a long thread cost no layout. Any change of label leaves this.
-  const doneAtMount = useRef(done);
-  const still = doneAtMount.current && done && shown.key === 0;
-  // Width of the label, capped by the room next to the spinner – a label that doesn't fit ends in "…"
-  const fit = useRef(() => {});
-  fit.current = () => {
-    const r = root.current;
-    const b = box.current;
-    const c = current.current;
-    if (!r || !b || !c) return;
-    // Layout pixels (offset/scroll/client), so it stays right inside a CSS zoom or transform (+1 covers rounding)
-    const full = c.scrollWidth + 1;
-    const parent = r.parentElement;
-    // Measured with the box at the label's full width – a parent that wraps around the pill grows with it, so only a
-    // container that's really too narrow cuts the label. Without a transition, so the pill still glides from where it was.
-    const was = { width: b.style.width, transition: b.style.transition };
-    b.style.transition = "none";
-    b.style.width = `${full}px`;
-    const pad = parent ? getComputedStyle(parent) : null;
-    const inner = parent && pad ? parent.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight) : 0;
-    const room = parent ? Math.floor(inner - (r.offsetWidth - b.offsetWidth)) : full;
-    b.style.width = was.width;
-    b.getBoundingClientRect();
-    b.style.transition = was.transition;
-    const cut = room > 0 && full > room;
-    r.toggleAttribute("data-cut", cut);
-    b.style.width = `${cut ? room : full}px`;
-  };
-  useLayoutEffect(() => {
-    const b = box.current;
-    if (!b || still) return;
-    if (!measured.current) b.style.transition = "none";
-    fit.current();
-    if (!measured.current) {
-      b.getBoundingClientRect();
-      b.style.transition = "";
-      measured.current = true;
-    }
-  }, [shown.key, still]);
-  // A container that narrows or widens gets the label fitted again
-  useEffect(() => {
-    const parent = root.current?.parentElement;
-    if (still || !parent || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => fit.current());
-    ro.observe(parent);
-    return () => ro.disconnect();
-  }, [still]);
+  // The label before this one, which rolls out while the new one rolls in
+  const turn = React.useRef({ now: text, was: "", n: 0 });
+  if (turn.current.now !== text) turn.current = { now: text, was: turn.current.now, n: turn.current.n + 1 };
+  const { was, n } = turn.current;
+  const label = React.useRef<HTMLSpanElement>(null);
+  useWidthGlide(label);
 
   return (
-    <span
-      ref={root}
-      className={["ui-tl", className].filter(Boolean).join(" ")}
-      data-size={size}
-      data-variant={variant}
-      data-done={done || undefined}
-      data-still={still || undefined}
-      role="status"
-      aria-live="polite"
-    >
-      {/* React 19 hoists this into <head> once, no matter how many loaders render */}
-      <style href="ui-thinking-loader" precedence="default">
-        {css}
-      </style>
-
-      <span className="ui-tl__icon" aria-hidden="true">
-        <svg className="ui-tl__spinner" viewBox="0 0 16 16">
-          {RAYS.map((i) => (
-            <line
-              key={i}
-              x1="8"
-              y1="1.75"
-              x2="8"
-              y2="4.75"
-              transform={`rotate(${i * 45} 8 8)`}
-              style={{ animationDelay: `${(i - 8) * 100}ms` }}
-            />
-          ))}
-        </svg>
-        <svg className="ui-tl__check" viewBox="0 0 16 16">
-          <path d="M3.5 8.4 6.6 11.3 12.5 4.9" pathLength={1} />
-        </svg>
-      </span>
-
-      <span ref={box} className="ui-tl__text">
-        {leaving && (
-          <span
-            key={leaving.key}
-            className="ui-tl__label ui-tl__label--out"
-            aria-hidden="true"
-            dir="auto"
-            onAnimationEnd={() => setLeaving(null)}
-          >
-            {leaving.text}
-          </span>
-        )}
-        <span
-          key={shown.key}
-          ref={current}
-          className={["ui-tl__label", shown.key > 0 && "ui-tl__label--in", !done && "ui-tl__shine"].filter(Boolean).join(" ")}
-          data-text={shown.text}
-          title={shown.text}
-          dir="auto"
-        >
-          {shown.text}
-        </span>
+    <span role="status" aria-live="polite" {...rest} className={cx("ami ami-loader", className)} data-size={size} data-variant={variant} data-done={done || undefined}>
+      <Base />
+      <MotionStyle />
+      <style href="ami-loader-1" precedence="ami">{css}</style>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <g>{RAYS.map((i) => <path key={i} d="M8 4.4V1.9" transform={`rotate(${i * 45} 8 8)`} style={{ "--ray": i } as React.CSSProperties} />)}</g>
+        {done && <path className="ami-draw" pathLength={1} d="M3 8.5 6.5 12 13 4.5" />}
+      </svg>
+      <span ref={label} className="ami-loader__label">
+        {was && <span key={`${n}-was`} data-was="" aria-hidden="true">{was}</span>}
+        <span key={n} data-now={n || undefined}><span className={done ? undefined : "ami-shimmer"}>{text}</span></span>
       </span>
     </span>
   );
 }
 
-const css = /* css */ `
-.ui-tl {
-  --ui-tl-ink: var(--aui-ink, #171717);
-  --ui-tl-text: var(--aui-muted, #6b6b6b);
-  --ui-tl-ray: #171717;
-  --ui-tl-bg: var(--aui-surface, #ffffff);
-  --ui-tl-line: var(--aui-border, #e7e7e7);
-  --ui-tl-shine: rgba(255, 255, 255, 0.82);
-  --ui-tl-done: #171717;
-  --ui-tl-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-tl-h: 34px;
-  --ui-tl-font: 14px;
-  --ui-tl-icon: 15px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  height: var(--ui-tl-h);
-  padding: 0 15px 0 12px;
-  border-radius: 999px;
-  background: var(--ui-tl-bg);
-  box-shadow: var(--aui-shadow-card, inset 0 0 0 1px var(--ui-tl-line), 0 1px 2px rgba(0, 0, 0, 0.04));
-  color: var(--ui-tl-text);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: var(--ui-tl-font);
-  font-weight: 450;
-  line-height: 1;
-  letter-spacing: -0.006em;
-  max-width: 100%;
-  vertical-align: middle;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-tl[data-size="sm"] {
-  --ui-tl-h: 28px;
-  --ui-tl-font: 13px;
-  --ui-tl-icon: 13px;
-  gap: 7px;
-  padding: 0 12px 0 10px;
-}
-.ui-tl[data-variant="plain"] {
-  padding: 0;
-  background: none;
-  box-shadow: none;
-}
-
-/* Spinner and check share one square and swap with a little scale */
-.ui-tl__icon {
-  position: relative;
-  flex: none;
-  width: var(--ui-tl-icon);
-  height: var(--ui-tl-icon);
-}
-.ui-tl__icon svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  transition: opacity 240ms ease, transform 420ms var(--ui-tl-ease);
-}
-.ui-tl__spinner line {
-  stroke: var(--ui-tl-ray);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  opacity: 0.18;
-  animation: ui-tl-ray 800ms linear infinite;
-}
-.ui-tl__check {
-  opacity: 0;
-  transform: scale(0.6);
-  fill: none;
-  stroke: var(--ui-tl-done);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.ui-tl__check path {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-}
-.ui-tl[data-done] .ui-tl__spinner {
-  opacity: 0;
-  transform: scale(0.6) rotate(-45deg);
-}
-.ui-tl[data-done] .ui-tl__check {
-  opacity: 1;
-  transform: none;
-}
-.ui-tl[data-done] .ui-tl__check path {
-  animation: ui-tl-draw 360ms var(--ui-tl-ease) 120ms forwards;
-}
-
-/* The text box glides to the width of the incoming label; labels roll through it */
-/* min-width 0: in a narrow container the box gives way and the label ends in "…" */
-.ui-tl__text {
-  position: relative;
-  display: block;
-  min-width: 0;
-  height: 1.3em;
-  overflow: hidden;
-  transition: width 460ms var(--ui-tl-ease);
-}
-.ui-tl__label {
-  position: absolute;
-  top: 0;
-  left: 0;
-  line-height: 1.3em;
-  white-space: nowrap;
-}
-/* Finished from the start: the label sits in the flow and CSS cuts it with "…" – no measuring */
-.ui-tl[data-still] .ui-tl__text {
-  width: auto;
-  transition: none;
-}
-.ui-tl[data-still] .ui-tl__label {
-  position: static;
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ui-tl[data-cut] .ui-tl__label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ui-tl[data-done] .ui-tl__label {
-  color: var(--ui-tl-ink);
-}
-.ui-tl__label--in {
-  animation: ui-tl-in 460ms var(--ui-tl-ease) both;
-}
-.ui-tl__label--out {
-  animation: ui-tl-out 320ms var(--ui-tl-ease) both;
-}
-
-/* A soft light sweeping over the label while it works */
-.ui-tl__shine::after {
-  content: attr(data-text);
-  content: attr(data-text) / "";
-  position: absolute;
-  inset: 0;
-  white-space: nowrap;
-  color: transparent;
-  background: linear-gradient(90deg, transparent 38%, var(--ui-tl-shine) 50%, transparent 62%) 100% 0 / 300% 100% no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: ui-tl-sweep 1.8s linear infinite;
-  pointer-events: none;
-}
-
-@keyframes ui-tl-ray {
-  0% { opacity: 1; }
-  100% { opacity: 0.18; }
-}
-@keyframes ui-tl-in {
-  from { opacity: 0; transform: translateY(70%); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-@keyframes ui-tl-out {
-  from { opacity: 1; transform: none; filter: none; }
-  to { opacity: 0; transform: translateY(-70%); filter: blur(3px); }
-}
-@keyframes ui-tl-draw {
-  to { stroke-dashoffset: 0; }
-}
-@keyframes ui-tl-sweep {
-  from { background-position: 100% 0; }
-  to { background-position: 0% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-tl *,
-  .ui-tl *::after {
-    animation-duration: 1ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-  }
-  .ui-tl__spinner line { opacity: 0.6; }
-  .ui-tl__shine::after { display: none; }
-  .ui-tl__check path { stroke-dashoffset: 0; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-tl {
-  --ui-tl-ink: var(--aui-ink, #ededed);
-  --ui-tl-text: var(--aui-muted, #8f8f8f);
-  --ui-tl-ray: #ededed;
-  --ui-tl-bg: var(--aui-surface, #161618);
-  --ui-tl-line: var(--aui-border, rgba(255, 255, 255, 0.1));
-  --ui-tl-shine: rgba(255, 255, 255, 0.95);
-  --ui-tl-done: #ededed;
-}
+const css = `
+.ami-loader { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 34px; vertical-align: middle; }
+.ami-loader[data-size="sm"] { gap: 6px; height: 28px; font-size: 13px; }
+.ami-loader[data-variant="pill"] { padding: 0 14px 0 11px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); }
+.ami-loader[data-variant="pill"][data-size="sm"] { padding: 0 11px 0 9px; }
+.ami-loader > svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ami-loader[data-size="sm"] > svg { width: 14px; height: 14px; }
+.ami-loader g { transform-origin: 8px 8px; transition: transform 240ms var(--ease), opacity 240ms; }
+.ami-loader[data-done] g { opacity: 0; transform: scale(0.2); }
+.ami-loader g path { opacity: calc(0.25 + var(--ray) * 0.1); animation: ami-loader-ray 960ms linear calc(var(--ray) * 120ms - 960ms) infinite; }
+.ami-loader[data-done] g path { animation-play-state: paused; }
+.ami-loader svg > path { animation-duration: 420ms; animation-delay: 120ms; }
+@keyframes ami-loader-ray { from { opacity: 1; } to { opacity: 0.2; } }
+.ami-loader__label { position: relative; display: block; min-width: 0; overflow: clip; overflow-clip-margin: 2px; line-height: 20px; white-space: nowrap; }
+.ami-loader__label > span { display: block; width: max-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ami-loader__label > span > span { display: inline; }
+.ami-loader__label > span > .ami-shimmer { display: block; overflow: hidden; text-overflow: ellipsis; }
+.ami-loader__label[data-gliding] > span, .ami-loader__label[data-gliding] .ami-shimmer { max-width: none; text-overflow: clip; }
+.ami-loader__label > [data-now] { animation: ami-loader-in 340ms var(--ease) backwards; }
+.ami-loader__label > [data-was] { position: absolute; top: 0; left: 0; max-width: none; opacity: 0; animation: ami-loader-out 340ms var(--ease); }
+@keyframes ami-loader-in { from { opacity: 0; filter: blur(3px); transform: translateY(20px); } }
+@keyframes ami-loader-out { from { opacity: 1; } to { opacity: 0; filter: blur(3px); transform: translateY(-20px); } }
 `;
