@@ -50,7 +50,7 @@ export type DecisionCardProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel icon act firm keep */
+/* amami:shared core mark panel icon act firm keep motion morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -264,7 +264,87 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
+
+/**
+ * Leaves a copy of `el` behind that animates out; the real one is already gone. The copy catches
+ * clicks, so none lands on what comes up underneath before it can be seen.
+ */
+function leave(el: HTMLElement | null | undefined, host: HTMLElement | null, frames: Keyframe[], ms: number, change?: (copy: HTMLElement) => void) {
+  if (!el?.animate || !host || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = el.getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const n of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    for (const name of ["id", "name", "data-act", "data-entry", "data-flag", "data-flip"]) n.removeAttribute(name);
+    if (n.matches("button, input, textarea, [tabindex]")) n.tabIndex = -1;
+  }
+  copy.setAttribute("aria-hidden", "true");
+  Object.assign(copy.style, {
+    position: "absolute", zIndex: "3", margin: "0", width: `${from.width}px`, height: `${from.height}px`,
+    left: `${from.left - box.left - host.clientLeft + host.scrollLeft}px`, top: `${from.top - box.top - host.clientTop + host.scrollTop}px`,
+  });
+  change?.(copy);
+  host.append(copy);
+  copy.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  copy.animate(frames, { duration: ms, easing: "ease-in" }).onfinish = () => copy.remove();
+}
 
 export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = false, reveal, labels, className }: DecisionCardProps) {
   const id = React.useId();
@@ -306,11 +386,14 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
     move.current = false;
     entry()?.focus();
   });
+  useMorph(root);
+  const [pulse, setPulse] = React.useState(0);
   const seen = React.useRef(reveal);
   React.useEffect(() => {
     if (seen.current === reveal) return;
     seen.current = reveal;
     setFolded(false);
+    setPulse((n) => n + 1);
     entry()?.focus();
     move.current = true;
   }, [reveal]);
@@ -319,6 +402,7 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
     if (!current) return;
     const next = open[index + 1] ?? open[index - 1];
     void run(current.id, () => onDecide?.(current.id, value), () => {
+      if (!next) leave(root.current?.querySelector<HTMLElement>(".ami-panel"), root.current, [{ opacity: 1 }, { opacity: 0 }], 300);
       setGone((g) => [...g, current.id]);
       setShownId(next?.id ?? null);
       setSaid(`${words}. ${t.waiting(open.length - 1)}`);
@@ -367,7 +451,8 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
     <div ref={root} className={cx("ami ami-decide", className)} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-decide-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-decide-2" precedence="ami">{css}</style>
       {current && folded && (
         <div className="ami-panel ami-decide__folded">
           <Mark state="waiting" />
@@ -376,7 +461,7 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
         </div>
       )}
       {current && !folded && (
-        <div className="ami-panel" role="group" aria-labelledby={`${id}-question`} aria-busy={off || undefined} onKeyDown={onKeyDown}>
+        <div className="ami-panel" data-pulse={pulse ? pulse % 2 : undefined} role="group" aria-labelledby={`${id}-question`} aria-busy={off || undefined} onKeyDown={onKeyDown}>
           <div className="ami-decide__head">
             <Mark state="waiting" />
             <span><b>{t.needsYou}</b>{current.task && <span>{current.task}</span>}</span>
@@ -389,7 +474,7 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
             )}
             <button type="button" className="ami-btn" data-kind="quiet" aria-keyshortcuts="Escape" aria-disabled={off} onClick={later}>{t.later}</button>
           </div>
-          <div key={current.id} className="ami-decide__body">
+          <div key={current.id} className="ami-decide__body ami-in">
             <h3 id={`${id}-question`}>{current.question}</h3>
             {kind === "approval" ? (
               <>
@@ -445,7 +530,9 @@ const css = `
 .ami-decide__pager { display: flex; align-items: center; gap: 2px; color: var(--muted); white-space: nowrap; }
 .ami-decide__head .ami-btn { min-height: 28px; padding: 0 8px; }
 .ami-decide__pager .ami-btn { padding: 0 6px; }
-.ami-decide__body { padding: 14px; animation: ami-decide-in 180ms; }
+.ami-decide__body { padding: 14px; }
+.ami-decide [data-pulse="1"] { animation: ami-decide-pulse 700ms ease-out; }
+.ami-decide [data-pulse="0"] { animation: ami-decide-again 700ms ease-out; }
 .ami-decide h3 { margin-bottom: 11px; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.35; overflow-wrap: anywhere; }
 .ami-decide [role="listbox"] { border: 1px solid var(--line); border-radius: 8px; overflow: clip; }
 .ami-decide [role="option"] { display: flex; align-items: flex-start; gap: 11px; padding: 9px 12px; cursor: pointer; }
@@ -470,7 +557,8 @@ const css = `
 .ami-decide__error { margin-top: 10px; color: var(--bad); }
 .ami-decide form { display: flex; gap: 8px; margin-top: 10px; }
 .ami-decide form .ami-input { flex: 1; min-width: 0; }
-@keyframes ami-decide-in { from { opacity: 0; } }
+@keyframes ami-decide-pulse { 30% { background: var(--fill); } }
+@keyframes ami-decide-again { 30% { background: var(--fill); } }
 @container (max-width: 420px) {
   .ami-decide [data-tiles] { grid-template-columns: minmax(0, 1fr); }
   .ami-decide [data-tiles] > [role="option"] { flex-wrap: nowrap; }

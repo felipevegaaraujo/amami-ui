@@ -81,7 +81,7 @@ export type ReviewCenterProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock controlled panel icon act firm keep */
+/* amami:shared core mark clock controlled panel icon act firm keep roll flip */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -316,7 +316,101 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
 /* amami:end */
+
+/**
+ * Leaves a copy of `el` behind that animates out; the real one is already gone. The copy catches
+ * clicks, so none lands on what comes up underneath before it can be seen.
+ */
+function leave(el: HTMLElement | null | undefined, host: HTMLElement | null, frames: Keyframe[], ms: number, change?: (copy: HTMLElement) => void) {
+  if (!el?.animate || !host || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = el.getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const n of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    for (const name of ["id", "name", "data-act", "data-entry", "data-flag", "data-flip"]) n.removeAttribute(name);
+    if (n.matches("button, input, textarea, [tabindex]")) n.tabIndex = -1;
+  }
+  copy.setAttribute("aria-hidden", "true");
+  Object.assign(copy.style, {
+    position: "absolute", zIndex: "3", margin: "0", width: `${from.width}px`, height: `${from.height}px`,
+    left: `${from.left - box.left - host.clientLeft + host.scrollLeft}px`, top: `${from.top - box.top - host.clientTop + host.scrollTop}px`,
+  });
+  change?.(copy);
+  host.append(copy);
+  copy.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  copy.animate(frames, { duration: ms, easing: "ease-in" }).onfinish = () => copy.remove();
+}
 
 const RISKS: Record<ReviewRisk, number> = { high: 0, medium: 1, low: 2 };
 const FILTERS: [ReviewFilter, string][] = [["all", "All"], ["high", "High risk"], ["unsure", "Unsure"]];
@@ -355,6 +449,11 @@ export function ReviewCenter({
   const root = React.useRef<HTMLElement>(null);
   const article = React.useRef<HTMLDivElement>(null);
   const list = React.useRef<HTMLUListElement>(null);
+  useFlip(list);
+  const [first] = React.useState(() => new Set(items.map((i) => i.id)));
+  // Which way the next item comes in, and how long after the last one left
+  const [way, setWay] = React.useState({ by: 1, wait: 0 });
+  const [peeked, setPeeked] = React.useState(0);
   const [shown, setShown] = useControlled(filter, defaultFilter, onFilterChange);
   const [currentId, setCurrentId] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<{ id: string; kind: "edit" | "reject" } | null>(null);
@@ -377,6 +476,7 @@ export function ReviewCenter({
   React.useEffect(() => { if (item && item.id !== currentId) setCurrentId(item.id); });
   const kind = mode && mode.id === item?.id ? mode.kind : null;
   const done = reviewed + decided.length;
+  const all = Math.max(done, total ?? reviewed + decided.length + waiting.length);
   const last = decided[decided.length - 1];
   const editable = !!item && (item.body !== undefined || !!item.fields?.length);
 
@@ -392,12 +492,24 @@ export function ReviewCenter({
   // Marked parts are numbered in reading order, their notes listed under the proposal
   const flags: Flag[] = [];
   const pieces = (t: ReviewText): Piece[] => (typeof t === "string" ? [{ text: t }] : t.map((p) => (typeof p === "string" ? { text: p } : { text: p.text, flag: flags.push({ note: p.note, source: p.source }) })));
-  const render = (list: Piece[]) => list.map((p, i) => (p.flag ? <mark key={i} tabIndex={0} data-flag={p.flag} aria-describedby={`${id}-note-${p.flag}`}>{p.text}<sup aria-hidden="true">{p.flag}</sup></mark> : p.text));
+  const render = (list: Piece[]) => list.map((p, i) => (p.flag ? <mark key={i} tabIndex={0} data-flag={p.flag} onFocus={() => setPeeked(p.flag!)} onBlur={() => setPeeked(0)} aria-describedby={`${id}-note-${p.flag}`}>{p.text}<sup aria-hidden="true">{p.flag}</sup></mark> : p.text));
 
   const finish = (result: ReviewResult) => {
     if (!item) return;
     const next = queue[at + 1] ?? queue[at - 1];
     void run(item.id, () => onDecide?.(item, result), () => {
+      const good = result.decision === "approved";
+      leave(article.current, article.current?.parentElement ?? null, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-10px)" }], 150);
+      leave(list.current?.querySelector<HTMLElement>("[aria-current]")?.parentElement, list.current, [{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], 300, (row) => {
+        const time = row.querySelector("button > span > :last-child");
+        if (time) time.textContent = good ? "✓ Approved" : "✕ Rejected";
+      });
+      setWay({ by: 1, wait: 80 });
+      const tint = good ? "var(--ink)" : "var(--bad)";
+      requestAnimationFrame(() => {
+        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+        root.current?.querySelector<HTMLElement>(`[data-act="${good ? "approve" : "reject"}"]`)?.animate?.([{ boxShadow: `0 0 0 3px color-mix(in srgb, ${tint} 45%, transparent)` }, { boxShadow: "0 0 0 7px transparent" }], 420);
+      });
       setDecided((d) => [...d, { item, result }]);
       setCurrentId(next?.id ?? null);
       setMode(null);
@@ -424,7 +536,7 @@ export function ReviewCenter({
   const cancel = () => { if (!off) setMode(null); };
   const move = (by: number) => {
     const next = queue[at + by];
-    if (next && !off) { setCurrentId(next.id); setMode(null); }
+    if (next && !off) { setWay({ by, wait: 0 }); setCurrentId(next.id); setMode(null); }
   };
   const skip = () => {
     if (!item || off) return;
@@ -525,10 +637,10 @@ export function ReviewCenter({
     <section ref={root} className={cx("ami ami-panel ami-review", className)} aria-label={title} tabIndex={-1} onKeyDown={onKeyDown} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-review-1" precedence="ami">{css}</style>
+      <style href="ami-review-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
-        <span>{done} of {Math.max(done, total ?? reviewed + decided.length + waiting.length)} reviewed</span>
+        <span><Roll text={`${done}`} /> of {all} reviewed</span>
         <div className="ami-head__end">
           {last && <button type="button" className="ami-btn" data-kind="quiet" aria-keyshortcuts="Z" aria-disabled={off} {...firm(undo)}>{busy === "undo" ? <Mark state="running" /> : <Icon name="undo" size={14} />}Undo</button>}
           <div className="ami-seg" role="group" aria-label="Show">
@@ -536,6 +648,7 @@ export function ReviewCenter({
           </div>
         </div>
       </header>
+      <div className="ami-review__bar" aria-hidden="true"><i style={{ transform: `scaleX(${all ? done / all : 0})` }} /></div>
       {failed === "undo" && <p className="ami-review__error" role="alert">Couldn't take that back. The decision still stands, so try again.</p>}
       {item ? (
         <div className="ami-review__work">
@@ -544,7 +657,7 @@ export function ReviewCenter({
               const age = time - q.createdAt;
               const late = age > sla;
               return (
-                <li key={q.id}>
+                <li key={q.id} data-flip={q.id} className={first.has(q.id) ? undefined : "ami-review__new"}>
                   <button type="button" aria-current={q === item || undefined} onClick={() => { if (!off) { setCurrentId(q.id); setMode(null); } }}>
                     <b>{q.title}</b>
                     <span>
@@ -559,7 +672,7 @@ export function ReviewCenter({
             })}
           </ul>
           <div className="ami-review__item" aria-busy={off || undefined}>
-            <div ref={article} key={item.id} tabIndex={-1} role="group" aria-labelledby={`${id}-title`} className="ami-review__scroll">
+            <div ref={article} key={item.id} tabIndex={-1} role="group" aria-labelledby={`${id}-title`} className="ami-review__scroll" style={{ "--from": `${way.by * 12}px`, "--wait": `${way.wait}ms` } as React.CSSProperties}>
               <p className="ami-review__who">
                 {item.icon && <i aria-hidden="true">{item.icon}</i>}
                 <b>{item.agent}</b>{item.model && <span>{item.model}</span>}<span>{item.type}</span>
@@ -571,7 +684,7 @@ export function ReviewCenter({
               {flags.length > 0 && kind !== "edit" && (
                 <div className="ami-review__flags">
                   <h5>Not sure about</h5>
-                  <ol>{flags.map((f, i) => <li key={i} id={`${id}-note-${i + 1}`}><span aria-hidden="true">{i + 1}</span><p>{f.note}{f.source && <small>{f.source}</small>}</p></li>)}</ol>
+                  <ol>{flags.map((f, i) => <li key={i} id={`${id}-note-${i + 1}`} data-on={peeked === i + 1 || undefined}><span aria-hidden="true">{i + 1}</span><p>{f.note}{f.source && <small>{f.source}</small>}</p></li>)}</ol>
                 </div>
               )}
               {!!item.sources?.length && <p className="ami-review__sources">Based on {item.sources.join(", ")}</p>}
@@ -592,8 +705,8 @@ export function ReviewCenter({
               <div className="ami-review__foot">
                 <button type="button" className="ami-btn" data-kind="quiet" aria-keyshortcuts="S" aria-disabled={off} {...firm(skip)}>Skip{hint("S")}</button>
                 {editable && <button type="button" className="ami-btn" data-kind="quiet" aria-keyshortcuts="E" aria-disabled={off} onClick={edit}>Edit{hint("E")}</button>}
-                <button type="button" className="ami-btn" aria-keyshortcuts="R" aria-disabled={off} {...firm(() => reject())}>Reject{hint("R")}</button>
-                <button type="button" className="ami-btn" data-kind="primary" aria-keyshortcuts="A" aria-disabled={off} {...firm(approve)}>{busy === item.id && <Mark state="running" />}Approve{hint("A")}</button>
+                <button type="button" className="ami-btn" data-act="reject" aria-keyshortcuts="R" aria-disabled={off} {...firm(() => reject())}>Reject{hint("R")}</button>
+                <button type="button" className="ami-btn" data-kind="primary" data-act="approve" aria-keyshortcuts="A" aria-disabled={off} {...firm(approve)}>{busy === item.id && <Mark state="running" />}Approve{hint("A")}</button>
               </div>
             )}
           </div>
@@ -622,8 +735,8 @@ const css = `
 .ami-review [data-late] { color: var(--warn); }
 .ami-review [data-late="late"] { color: var(--bad); }
 .ami-review__work > ul button > span > :last-child { margin-left: auto; }
-.ami-review__item { display: flex; flex-direction: column; min-width: 0; min-height: 420px; }
-.ami-review__scroll { flex: 1; padding: 14px 18px 18px; animation: ami-review-in 180ms; }
+.ami-review__item { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 420px; }
+.ami-review__scroll { flex: 1; padding: 14px 18px 18px; background: var(--surface); animation: ami-review-in 260ms var(--ease) var(--wait, 0ms) backwards; }
 .ami-review__who { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; color: var(--muted); font-size: 12px; }
 .ami-review__who b { color: var(--ink); font-weight: 500; }
 .ami-review__who i { display: grid; place-items: center; width: 16px; height: 16px; font-style: normal; }
@@ -667,7 +780,13 @@ const css = `
 .ami-review__foot > span { margin-right: auto; padding-left: 6px; }
 .ami-review kbd { font: inherit; font-size: 12px; font-weight: 400; }
 .ami-review__none { padding: 48px 16px; color: var(--muted); text-align: center; }
-@keyframes ami-review-in { from { opacity: 0; } }
+@keyframes ami-review-in { from { opacity: 0; transform: translateY(var(--from, 12px)); } }
+.ami-review__bar { height: 2px; margin-top: -1px; background: var(--line); }
+.ami-review__bar i { display: block; height: 100%; background: var(--ink); transform-origin: left; transition: transform 500ms var(--ease); }
+.ami-review__new { border-radius: 6px; animation: ami-review-new 1.4s ease-out backwards; }
+@keyframes ami-review-new { from { opacity: 0; background: var(--fill); } 25% { opacity: 1; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); } }
+.ami-review__flags li[data-on] { animation: ami-review-note 260ms var(--ease); background: var(--bg); border-radius: 6px; }
+@keyframes ami-review-note { from { opacity: 0.4; transform: scale(0.97); } }
 @container (max-width: 680px) {
   .ami-review__work { grid-template-columns: minmax(0, 1fr); }
   .ami-review__work > ul { max-height: 168px; border-right: 0; border-bottom: 1px solid var(--line); }

@@ -53,7 +53,7 @@ export type GuardrailFunnelProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel act firm keep */
+/* amami:shared core mark panel act firm keep motion seen roll tween */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -243,6 +243,112 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Eases a list of numbers to its new values, for chart points and bar sizes. Extra points start at the last one. */
+function useTween(to: number[], ms = 500) {
+  const key = to.join();
+  const [now, setNow] = React.useState(to);
+  const at = React.useRef(to);
+  React.useEffect(() => {
+    const from = at.current;
+    const quiet = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const show = (next: number[]) => { at.current = next; setNow(next); };
+    if (quiet || !from.length || from.join() === key) return show(to);
+    let frame = 0;
+    const start = performance.now();
+    const step = (time: number) => {
+      const t = Math.min(1, Math.max(0, (time - start) / ms));
+      const eased = 1 - (1 - t) ** 3;
+      show(to.map((v, i) => { const a = from[i] ?? from[from.length - 1]; return t === 1 || !Number.isFinite(a) ? v : a + (v - a) * eased; }));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `to`
+  }, [key, ms]);
+  // Never hand out a list of the wrong length
+  return now.length === to.length ? now : to;
+}
 /* amami:end */
 
 const count = (n?: number) => (n !== undefined && Number.isFinite(n) ? Math.max(0, n) : 0);
@@ -280,6 +386,8 @@ export function GuardrailFunnel({
   const widest = Math.max(1, ...stages.map(entered));
   const now = range ?? span;
   const pct = (n: number) => (n / widest) * 100;
+  useSeen(root);
+  const sizes = useTween(stages.flatMap((s) => [pct(entered(s)), pct(count(s.passed)), pct(Math.min(count(s.changed), count(s.passed)))]), 600);
 
   const pickRange = (next: string) => {
     if (next === now) return;
@@ -315,7 +423,8 @@ export function GuardrailFunnel({
     <section ref={root} className={cx("ami ami-panel ami-guard", className)} aria-label={title} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-guard-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-guard-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {agent && <span>{agent}</span>}
@@ -335,10 +444,8 @@ export function GuardrailFunnel({
           <div className="ami-guard__stages">
             <div role="listbox" aria-label="Stages">
               {stages.map((s, i) => {
-                const inWidth = pct(entered(s));
-                const out = pct(count(s.passed));
-                const next = stages[i + 1] ? Math.min(out, pct(entered(stages[i + 1]))) : null;
-                const changed = pct(Math.min(count(s.changed), count(s.passed)));
+                const [inWidth, out, changed] = sizes.slice(i * 3, i * 3 + 3);
+                const next = stages[i + 1] ? Math.min(out, sizes[i * 3 + 3]) : null;
                 return (
                   <div
                     key={s.id} role="option" aria-selected={s === stage} tabIndex={s === stage ? 0 : -1}
@@ -346,13 +453,21 @@ export function GuardrailFunnel({
                   >
                     <span className="ami-guard__label"><b>{s.label}</b>{s.hint && <small>{s.hint}</small>}</span>
                     <svg viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true">
+                      <g className="ami-guard__band ami-grow-x" style={{ "--i": i * 2 } as React.CSSProperties}>
                       {next !== null && <path className="ami-guard__taper" d={`M${50 - out / 2} 42H${50 + out / 2}L${50 + next / 2} 56H${50 - next / 2}Z`} />}
                       {i > 0 && <rect className="ami-guard__taper" x={50 - inWidth / 2} y={0} width={inWidth} height={14} />}
                       {count(s.blocked) > 0 && <rect x={50 - inWidth / 2} y={14} width={inWidth} height={28} data-kind="blocked" />}
                       <rect x={50 - out / 2} y={14} width={out} height={28} data-kind="passed" />
                       {changed > 0 && <rect x={50 - changed / 2} y={14} width={changed} height={28} data-kind="changed" />}
+                      {live && (
+                        <>
+                          <clipPath id={`${id}-band-${i}`}><rect x={50 - inWidth / 2} y={14} width={inWidth} height={28} /></clipPath>
+                          <g clipPath={`url(#${id}-band-${i})`}><rect className="ami-guard__sheen" x={-14} y={14} width={12} height={28} style={{ animationDelay: `${1.2 + i * 0.35}s` }} /></g>
+                        </>
+                      )}
+                      </g>
                     </svg>
-                    <span className="ami-guard__nums"><b>{whole(count(s.passed))}<span className="ami-sr"> passed, {share(count(s.passed), widest)} of all</span></b>{sum(s) && <small>{sum(s)}</small>}</span>
+                    <span className="ami-guard__nums"><b><Roll text={whole(count(s.passed))} /><span className="ami-sr"> passed, {share(count(s.passed), widest)} of all</span></b>{sum(s) && <small key={sum(s)} className="ami-swap">{sum(s)}</small>}</span>
                   </div>
                 );
               })}
@@ -360,6 +475,7 @@ export function GuardrailFunnel({
             <p className="ami-guard__legend" aria-hidden="true"><span data-kind="passed">Passed</span><span data-kind="blocked">Stopped</span><span data-kind="changed">Changed, then passed</span></p>
           </div>
           <div ref={panel} tabIndex={-1} className="ami-guard__panel" role="region" aria-labelledby={`${id}-stage`} aria-live="polite">
+            <div key={stage.id} className="ami-guard__what ami-swap">
             <h4 id={`${id}-stage`}>{stage.label}</h4>
             <p>
               {count(stage.blocked) > 0 ? `${share(count(stage.blocked), entered(stage))} of what reached it was ${stage.verb ?? "blocked"}`
@@ -389,14 +505,15 @@ export function GuardrailFunnel({
               </ul>
             ) : stage.parts?.length ? (
               <dl>
-                {stage.parts.map((p) => (
+                {stage.parts.map((p, i) => (
                   <div key={p.id}>
                     <dt>{p.label}{p.note && <small>{p.note}</small>}</dt><dd>{whole(count(p.value))}</dd>
-                    <i style={{ width: `${Math.min(100, stage.passed ? (count(p.value) / stage.passed) * 100 : 0)}%` }} aria-hidden="true" />
+                    <i className="ami-grow-x" style={{ width: `${Math.min(100, stage.passed ? (count(p.value) / stage.passed) * 100 : 0)}%`, "--i": i * 2 } as React.CSSProperties} aria-hidden="true" />
                   </div>
                 ))}
               </dl>
             ) : <p className="ami-guard__none">{sum(stage) ? "No examples were kept." : "Nothing was stopped or changed here."}</p>}
+            </div>
           </div>
         </div>
       ) : <p className="ami-guard__empty">Each check shows up here with what it let through and what it stopped.</p>}
@@ -424,14 +541,17 @@ const css = `
 .ami-guard rect[data-kind="passed"] { fill: var(--strong); }
 .ami-guard rect[data-kind="blocked"] { fill: var(--bad); }
 .ami-guard rect[data-kind="changed"] { fill: var(--ink); }
-.ami-guard rect { transition: x 320ms var(--ease), width 320ms var(--ease); }
+.ami-guard svg .ami-guard__band { transform-origin: 50% 50%; }
+.ami-guard .ami-guard__sheen { fill: color-mix(in srgb, var(--surface) 34%, transparent); animation: ami-guard-sheen 5s ease-in-out infinite; }
+@keyframes ami-guard-sheen { 45%, 100% { transform: translateX(130px); } }
+@media (prefers-reduced-motion: reduce) { .ami-guard .ami-guard__sheen { display: none; } }
 .ami-guard__legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 16px 6px; color: var(--muted); font-size: 12px; }
 .ami-guard__legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 1px; background: var(--strong); vertical-align: -1px; }
 .ami-guard__legend [data-kind="blocked"]::before { background: var(--bad); }
 .ami-guard__legend [data-kind="changed"]::before { background: var(--ink); }
 .ami-guard__panel { min-width: 0; padding: 14px 16px; border-left: 1px solid var(--line); }
 .ami-guard__panel h4 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.ami-guard__panel > p { color: var(--muted); }
+.ami-guard__what > p { color: var(--muted); }
 .ami-guard__panel li { padding: 11px 0; border-top: 1px solid var(--line); }
 .ami-guard__panel li > p { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .ami-guard__panel ul, .ami-guard__panel dl { margin-top: 12px; }

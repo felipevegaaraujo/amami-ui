@@ -39,7 +39,7 @@ export type PermissionRequestProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock controlled panel icon act firm keep */
+/* amami:shared core mark clock controlled panel icon face act firm keep motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -229,6 +229,21 @@ function Icon({ name, size = 16 }: { name: keyof typeof ICONS; size?: number }) 
   );
 }
 
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
 /** One action at a time. A handler that throws or rejects changes nothing, and `failed` keeps its key. */
 function useAct() {
   const lock = React.useRef(false);
@@ -274,6 +289,78 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const ALL: PermissionScope[] = ["once", "timed", "always"];
@@ -296,6 +383,8 @@ export function PermissionRequest({
   const [chosen, setChosen] = useControlled(scope, defaultScope, onScopeChange);
   const [all, setAll] = React.useState(false);
   const { busy, failed, run } = useAct();
+  useSeen(root);
+  useMorph(root);
   const made = decision === undefined ? inner : decision;
   const clock = useClock(now === undefined && !!made?.allow && made.until !== undefined);
   const time = now ?? clock;
@@ -350,11 +439,12 @@ export function PermissionRequest({
     <div ref={root} className={cx("ami ami-panel ami-permission", className)} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-permission-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-permission-2" precedence="ami">{css}</style>
       {made ? (
         <>
           <div className="ami-permission__done">
-            <Mark state={made.allow && !expired ? "done" : "stopped"} />
+            <span key={word} className="ami-permission__pop"><Mark state={made.allow && !expired ? "done" : "stopped"} /></span>
             <div>
               <b>{word}</b>
               {made.allow && !expired && made.until !== undefined && <span suppressHydrationWarning>{left(made.until - time)}</span>}
@@ -363,13 +453,16 @@ export function PermissionRequest({
             <button type="button" className="ami-btn" data-next aria-disabled={off} {...firm(() => decide(null))}>
               {off && <Mark state="running" />}{!made.allow ? "Change" : expired ? "Ask again" : "Revoke"}
             </button>
+            {made.allow && !expired && made.until !== undefined && (
+              <i className="ami-permission__drain" aria-hidden="true" suppressHydrationWarning style={{ transform: `scaleX(${Math.min(1, Math.max(0, (made.until - time) / Math.max(1, made.until - made.at)))})` }} />
+            )}
           </div>
           {error}
         </>
       ) : (
         <div role="dialog" aria-labelledby={`${id}-title`} aria-describedby={reason ? `${id}-reason` : undefined} aria-busy={off || undefined} tabIndex={-1} onKeyDown={onKeyDown}>
           <div className="ami-permission__top">
-            <span className="ami-permission__avatar" aria-hidden="true">{agent.avatar ?? (agent.name.trim()[0] ?? "?").toUpperCase()}</span>
+            <Face name={agent.name} logo={agent.avatar} />
             <div>
               <h3 id={`${id}-title`}>{title}</h3>
               {(target || agent.model) && (
@@ -386,8 +479,8 @@ export function PermissionRequest({
             <div className="ami-permission__preview">
               <h4>{previewTitle}</h4>
               <ul>
-                {rows.map((p) => (
-                  <li key={p.id}>{p.icon && <i aria-hidden="true">{p.icon}</i>}<span>{p.label}</span>{p.meta && <small>{p.meta}</small>}</li>
+                {rows.map((p, i) => (
+                  <li key={p.id} className="ami-in" style={{ "--i": 1 + (i < previewLimit ? i : i - previewLimit) } as React.CSSProperties}>{p.icon && <i aria-hidden="true">{p.icon}</i>}<span>{p.label}</span>{p.meta && <small>{p.meta}</small>}</li>
                 ))}
               </ul>
               {more > 0 && <button type="button" onClick={() => setAll(true)}>{more} more</button>}
@@ -407,7 +500,7 @@ export function PermissionRequest({
           <footer>
             <button type="button" className="ami-btn" data-next aria-keyshortcuts="Escape" aria-disabled={off} {...firm(() => answer(false))}>{busy === "deny" && <Mark state="running" />}Deny</button>
             <button type="button" className="ami-btn" data-kind="primary" data-risk={risk} aria-disabled={off} {...firm(() => answer(true))}>
-              {busy === "allow" && <Mark state="running" />}Allow {words[how]}
+              {busy === "allow" && <Mark state="running" />}<span>Allow <span key={how} className="ami-permission__how ami-swap">{words[how]}</span></span>
             </button>
           </footer>
         </div>
@@ -421,7 +514,7 @@ const css = `
 .ami-permission { container-type: inline-size; max-width: 440px; }
 .ami-permission [role="dialog"]:focus-visible { outline-offset: -2px; border-radius: 11px; }
 .ami-permission__top { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 11px; padding: 14px 16px 0; }
-.ami-permission__avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 50%; overflow: hidden; font-size: 12px; font-weight: 500; }
+.ami-permission__how { display: inline-block; }
 .ami-permission__top > div { flex: 1 1 160px; min-width: 0; }
 .ami-permission h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ami-permission__top p { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -443,12 +536,14 @@ const css = `
 .ami-permission footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .ami-permission .ami-btn[data-risk="destructive"] { border-color: var(--bad); background: var(--surface); color: var(--bad); }
 .ami-permission .ami-btn[data-risk="destructive"]:hover { background: var(--fill); }
-.ami-permission__done { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 11px 16px; animation: ami-permission-in 200ms; }
-.ami-permission__done > .ami-mark { margin-top: 3px; }
+.ami-permission__done { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px 11px 16px; animation: ami-permission-in 200ms; }
+.ami-permission__pop { display: flex; margin-top: 3px; animation: ami-permission-pop 320ms var(--ease) 80ms backwards; }
+.ami-permission .ami-permission__drain { position: absolute; inset: auto 0 0; display: block; width: auto; height: 2px; background: var(--accent); transform-origin: left; transition: transform 1s linear; }
 .ami-permission__done > div { flex: 1; min-width: 0; }
 .ami-permission__done b { margin-right: 10px; font-weight: 500; }
 .ami-permission__done span, .ami-permission__done p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 @keyframes ami-permission-in { from { opacity: 0; } }
+@keyframes ami-permission-pop { 0% { transform: scale(0); } 60% { transform: scale(1.18); } }
 @container (max-width: 340px) {
   .ami-permission footer .ami-btn { flex: 1 1 auto; }
   .ami-permission__scope .ami-seg { width: 100%; }

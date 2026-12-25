@@ -33,7 +33,7 @@ export type BlockedOnYouProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock width panel icon act firm keep */
+/* amami:shared core mark clock width panel icon act firm keep motion seen flip morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -274,6 +274,119 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const MIN = 60_000;
@@ -293,7 +406,11 @@ export function BlockedOnYou({
   const id = React.useId();
   const track = React.useRef<HTMLDivElement>(null);
   const list = React.useRef<HTMLUListElement>(null);
+  const root = React.useRef<HTMLElement>(null);
   const width = useWidth(track);
+  useSeen(root);
+  useMorph(list);
+  useFlip(list);
   const [openId, setOpenId] = React.useState<string | null>(null);
   // Answers the props don't show yet
   const [answered, setAnswered] = React.useState<Record<string, number>>({});
@@ -308,6 +425,8 @@ export function BlockedOnYou({
     const done = given !== undefined && Number.isFinite(given);
     return [{ span, start, end: Math.max(start, Math.min(done ? given : time, time)), open: !done }];
   });
+  // The first bars enter one after another, later ones at once
+  const entered = React.useRef(new Set(spans.map((s) => s.id)));
   const waits = bars.filter((b) => b.span.kind === "wait");
   const open = waits.filter((b) => b.open).length;
   const total = (list: Bar[]) => list.reduce((n, b) => n + b.end - b.start, 0);
@@ -334,7 +453,7 @@ export function BlockedOnYou({
     const locked = busy === bar.span.id;
     return (
       <div
-        id={`${id}-card`} role="dialog" aria-labelledby={`${id}-ask`} className="ami-blocked__card" aria-busy={locked || undefined}
+        id={`${id}-card`} role="dialog" aria-labelledby={`${id}-ask`} className="ami-blocked__card ami-pop-in" aria-busy={locked || undefined}
         onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); close(); } }}
       >
         <div className="ami-blocked__top">
@@ -360,10 +479,11 @@ export function BlockedOnYou({
   };
 
   return (
-    <section className={cx("ami ami-panel ami-blocked", className)} aria-label={title} {...keep}>
+    <section ref={root} className={cx("ami ami-panel ami-blocked", className)} aria-label={title} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-blocked-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-blocked-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         <span className="ami-blocked__now" role="status"><Mark state={open ? "waiting" : "done"} />{open ? `${open} waiting now` : "Nothing waits"}</span>
@@ -381,33 +501,34 @@ export function BlockedOnYou({
               const lost = total(lane.filter((b) => b.span.kind === "wait"));
               const picked = lane.find((b) => b.span.id === openId && b.span.kind === "wait");
               return (
-                <li key={agent.id}>
+                <li key={agent.id} data-flip={agent.id}>
                   <div className="ami-blocked__name">
                     <b title={agent.name}>{agent.name}</b>
                     <span suppressHydrationWarning>{lost ? `waited ${lasted(lost)}` : lane.length ? "never waited" : "no work yet"}</span>
                   </div>
                   <div className="ami-blocked__lane">
                     {ticks.map((t) => <i key={t} style={{ left: `${pct(t)}%` }} suppressHydrationWarning />)}
-                    {lane.map((b) => {
+                    {lane.map((b, i) => {
                       const from = pct(b.start);
                       const size = pct(b.end) - from;
                       const px = (size / 100) * width;
-                      const place = { left: `${from}%`, width: `${size}%` };
+                      const place = { left: `${from}%`, width: `${size}%`, "--i": entered.current.has(b.span.id) ? i * 4 : 0 } as React.CSSProperties;
                       const long = lasted(b.end - b.start);
                       if (b.span.kind === "work") {
                         return (
-                          <span key={b.span.id} className="ami-blocked__work" data-open={b.open || undefined} style={{ ...place, ...(agent.color && { borderColor: agent.color }) }} title={b.span.title} suppressHydrationWarning>
-                            <span className={px > 56 ? undefined : "ami-sr"}>{b.span.title}</span>
+                          <span key={b.span.id} className="ami-blocked__work ami-grow-x" data-open={b.open || undefined} style={{ ...place, ...(agent.color && { borderColor: agent.color }) }} title={b.span.title} suppressHydrationWarning>
+                            <span className={px > 56 ? (b.open ? "ami-shimmer" : undefined) : "ami-sr"}>{b.span.title}</span>
                           </span>
                         );
                       }
                       return (
                         <button
-                          key={b.span.id} type="button" className="ami-blocked__wait" data-wait={b.span.id} data-open={b.open || undefined} style={place} suppressHydrationWarning
+                          key={b.span.id} type="button" className="ami-blocked__wait ami-grow-x" data-wait={b.span.id} data-open={b.open || undefined} style={place} suppressHydrationWarning
                           aria-expanded={openId === b.span.id} aria-controls={openId === b.span.id ? `${id}-card` : undefined} title={b.span.title}
                           aria-label={`${long}, ${agent.name} ${b.open ? "is waiting" : "waited"}: ${b.span.title}`}
                           onClick={() => setOpenId(openId === b.span.id ? null : b.span.id)}
                         >
+                          <i aria-hidden="true" />
                           {px > 46 && <span suppressHydrationWarning>{long}</span>}
                         </button>
                       );
@@ -450,13 +571,16 @@ const css = `
 .ami-blocked__work { display: flex; align-items: center; overflow: hidden; }
 .ami-blocked__work > span:not(.ami-sr) { padding: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-blocked__work[data-open] { border-right-style: dashed; border-right-color: var(--accent); border-radius: 4px 0 0 4px; }
-.ami-blocked__wait { z-index: 1; display: grid; place-items: center; min-width: 8px; padding: 0; border-color: var(--warn); color: var(--ink); cursor: pointer;
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 26%, var(--surface)) 0 1.5px, var(--surface) 1.5px 6px); }
+.ami-blocked__wait { z-index: 1; display: grid; place-items: center; min-width: 8px; padding: 0; border-color: var(--warn); color: var(--ink); cursor: pointer; background: var(--surface); }
+.ami-blocked__wait > i { position: absolute; inset: 0; overflow: hidden; border-radius: 3px; }
+.ami-blocked__wait > i::before { content: ""; position: absolute; inset: 0 0 0 -17px; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 26%, var(--surface)) 0 1.5px, var(--surface) 1.5px 6px); }
+.ami-blocked__wait[data-open] > i::before { animation: ami-blocked-march 1.6s linear infinite; }
+.ami-blocked__wait[data-open]::after { content: ""; position: absolute; inset: -1px -3px -1px auto; width: 3px; background: var(--warn); animation: ami-blocked-edge 1.6s ease-in-out infinite; }
 .ami-blocked__wait::before { content: ""; position: absolute; inset: -8px -3px; }
 .ami-blocked__wait > span { position: relative; padding: 0 4px; border-radius: 3px; background: var(--surface); font-weight: 500; white-space: nowrap; }
-.ami-blocked__wait[data-open] { border-right-width: 3px; border-radius: 4px 0 0 4px; }
+.ami-blocked__wait[data-open] { border-right: 0; border-radius: 4px 0 0 4px; }
 .ami-blocked__wait:is(:hover, [aria-expanded="true"]) { box-shadow: 0 0 0 1px var(--warn); }
-.ami-blocked__card { grid-column: 2; margin: 2px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; max-width: 440px; animation: ami-blocked-in 180ms var(--ease); }
+.ami-blocked__card { grid-column: 2; margin: 2px 0 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; max-width: 440px; }
 .ami-blocked__top { display: flex; align-items: flex-start; gap: 9px; }
 .ami-blocked__top .ami-mark { margin-top: 3px; }
 .ami-blocked h4 { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -471,7 +595,8 @@ const css = `
 .ami-blocked > footer { display: flex; gap: 18px; margin-top: 4px; padding: 10px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ami-blocked > footer span::before { content: ""; display: inline-block; width: 14px; height: 9px; margin-right: 7px; border: 1px solid var(--strong); border-radius: 2px; background: var(--fill); }
 .ami-blocked > footer [data-kind="wait"]::before { border-color: var(--warn); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 40%, var(--surface)) 0 1px, var(--surface) 1px 4px); }
-@keyframes ami-blocked-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes ami-blocked-march { to { transform: translateX(16.97px); } }
+@keyframes ami-blocked-edge { 50% { opacity: 0.35; } }
 @container (max-width: 560px) {
   .ami-blocked__body { --name: 0px; padding-left: 16px; }
   .ami-blocked li { grid-template-columns: minmax(0, 1fr); padding-top: 4px; }

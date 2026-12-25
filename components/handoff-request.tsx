@@ -29,7 +29,7 @@ export type HandoffRequestProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock panel act firm */
+/* amami:shared core mark clock panel face act firm motion */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -186,6 +186,21 @@ function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
 
+const faceCss = `
+.ami-face { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1; overflow: hidden; }
+.ami-face > :is(svg, img) { width: 60%; height: 60%; }
+`;
+
+/** A round avatar: the given logo, or the name's first letter. Decorative; put the name beside it. */
+function Face({ name, logo }: { name: string; logo?: React.ReactNode }) {
+  return (
+    <span className="ami-face" aria-hidden="true">
+      <style href="ami-face-1" precedence="ami-base">{faceCss}</style>
+      {logo ?? (Array.from(name.trim())[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
+
 /** One action at a time. A handler that throws or rejects changes nothing, and `failed` keeps its key. */
 function useAct() {
   const lock = React.useRef(false);
@@ -217,6 +232,41 @@ const firm = (act: () => void) => ({
   onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
   onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
 });
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
 /* amami:end */
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -265,17 +315,18 @@ export function HandoffRequest({
     <div role="group" aria-labelledby={`${id}-name`} aria-busy={busy !== null || undefined} className={cx("ami ami-panel ami-takeover", className)}>
       <Base />
       <PanelStyle />
-      <style href="ami-takeover-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-takeover-2" precedence="ami">{css}</style>
       <div className="ami-takeover__top">
         <div>
-          <h3 id={`${id}-name`} title={customer}>{customer}</h3>
+          <h3 id={`${id}-name`} title={customer}><span key={customer} className="ami-swap">{customer}</span></h3>
           <p>
-            <span className="ami-takeover__channel">{channelIcon && <i aria-hidden="true">{channelIcon}</i>}{channel}</span>
-            {ticket !== undefined && ticket !== "" && <span className="ami-takeover__ticket"><span className="ami-sr">Ticket </span>#{ticket}</span>}
+            <span key={`${customer} channel`} className="ami-takeover__channel ami-swap" style={{ animationDelay: "70ms" }}>{channelIcon && <i aria-hidden="true">{channelIcon}</i>}{channel}</span>
+            {ticket !== undefined && ticket !== "" && <span key={`${customer} ticket`} className="ami-takeover__ticket ami-swap" style={{ animationDelay: "140ms" }}><span className="ami-sr">Ticket </span>#{ticket}</span>}
           </p>
         </div>
         <div className="ami-takeover__clock" data-mine={mine || undefined}>
-          <span><Mark state={mine ? "running" : "waiting"} />{mine ? "With you" : "Waiting"}</span>
+          <span key={`${mine}`} className="ami-swap"><Mark state={mine ? "running" : "waiting"} />{mine ? "With you" : "Waiting"}</span>
           {from !== null && (
             <>
               <b aria-hidden="true" suppressHydrationWarning>{timer(now - from)}</b>
@@ -288,12 +339,13 @@ export function HandoffRequest({
         <div><dt>About</dt><dd>{icon && <i aria-hidden="true">{icon}</i>}{topic}</dd></div>
         {agents.length > 0 && (
           <div>
-            <dt>Tried by</dt>
+            <dt><span key={`${mine}`} className="ami-swap">{mine ? "With" : "Tried by"}</span></dt>
             <dd>
               <span className="ami-takeover__faces" aria-hidden="true">
-                {agents.slice(0, 4).map((a) => <span key={a.id} title={a.name} style={a.color ? { borderColor: a.color } : undefined}>{a.logo ?? (a.name.trim()[0] ?? "?").toUpperCase()}</span>)}
+                <span className="ami-takeover__you" data-on={mine || undefined}><Face name="You" /></span>
+                {agents.slice(0, 4).map((a) => <span key={a.id} title={a.name}><Face name={a.name} logo={a.logo} /></span>)}
               </span>
-              <span className="ami-takeover__names">{names(tried.length > 4 ? [...tried.slice(0, 3), `${tried.length - 3} more`] : tried)}</span>
+              <span key={`${mine}`} className="ami-takeover__names ami-swap">{mine ? `You, after ${tried.length} ${tried.length === 1 ? "agent" : "agents"}` : names(tried.length > 4 ? [...tried.slice(0, 3), `${tried.length - 3} more`] : tried)}</span>
             </dd>
           </div>
         )}
@@ -305,7 +357,7 @@ export function HandoffRequest({
       )}
       <footer>
         <button type="button" className="ami-btn" data-kind={mine ? undefined : "primary"} aria-disabled={busy !== null} aria-label={busy ? `${word} the conversation with ${customer}` : mine ? `Hand back ${customer} to the agents` : `Take over the conversation with ${customer}`} {...firm(toggle)}>
-          {busy && <Mark state="running" />}{word}
+          <span key={word} className="ami-takeover__word ami-swap">{busy && <Mark state="running" />}{word}</span>
         </button>
       </footer>
       <span className="ami-sr" role="status">{said}</span>
@@ -331,11 +383,19 @@ const css = `
 .ami-takeover dt { color: var(--muted); }
 .ami-takeover dd { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
 .ami-takeover__faces { flex: none; display: flex; }
-.ami-takeover__faces > span { display: grid; place-items: center; width: 22px; height: 22px; margin-top: -1px; border: 1px solid var(--strong); border-radius: 50%; background: var(--surface); overflow: hidden; font-size: 11px; font-weight: 500; }
-.ami-takeover__faces > span + span { margin-left: -6px; }
+.ami-takeover__faces > span { width: 17px; margin-top: -2px; }
+.ami-takeover__faces > span:last-child { width: 23px; }
+.ami-takeover__faces .ami-face { width: 23px; height: 23px; border-color: var(--strong); font-size: 11px; transition: transform 200ms var(--ease), color 260ms, border-color 260ms; }
+.ami-takeover__faces > span:hover .ami-face { transform: translateY(-3px); }
+.ami-takeover__faces > .ami-takeover__you { z-index: 1; width: 0; opacity: 0; transform: translateX(-10px) scale(0.6); transition: width 320ms var(--ease), opacity 260ms, transform 320ms var(--ease); }
+.ami-takeover__faces > .ami-takeover__you[data-on] { width: 20px; opacity: 1; transform: none; }
+.ami-takeover__you .ami-face { border-color: var(--ink); }
+.ami-takeover__faces:has([data-on]) > span:not(.ami-takeover__you) .ami-face { border-color: var(--line); color: var(--muted); }
+.ami-takeover__word { display: inline-flex; align-items: center; gap: 6px; }
+.ami-takeover dt > span, .ami-takeover h3 > span { display: block; overflow: inherit; text-overflow: inherit; }
 .ami-takeover__names { min-width: 0; }
 .ami-takeover__error { padding: 0 16px 12px; color: var(--bad); }
 .ami-takeover footer { padding: 10px 12px; border-top: 1px solid var(--line); }
-.ami-takeover footer .ami-btn { width: 100%; }
+.ami-takeover footer .ami-btn { width: 100%; transition: background-color 260ms, color 260ms, border-color 260ms; }
 @media (pointer: coarse) { .ami-takeover footer .ami-btn { min-height: 44px; } }
 `;

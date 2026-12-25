@@ -302,7 +302,7 @@ describe("ReviewCenter", () => {
     expect(shown()).toBe("Item mid");
     await userEvent.keyboard("r2");
     expect(onDecide).toHaveBeenLastCalledWith(items[2], { decision: "rejected", reason: "Tone" });
-    expect(screen.getByText("7 of 8 reviewed")).toBeTruthy();
+    expect(screen.getByText((_, n) => n?.textContent === "7 of 8 reviewed")).toBeTruthy();
     await userEvent.keyboard("z");
     expect(onUndo).toHaveBeenCalledWith(items[2], { decision: "rejected", reason: "Tone" });
     expect(shown()).toBe("Item mid");

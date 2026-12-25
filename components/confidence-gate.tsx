@@ -36,7 +36,7 @@ export type ConfidenceGateProps = {
   className?: string;
 };
 
-/* amami:shared core controlled width panel */
+/* amami:shared core controlled width panel motion seen roll */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -163,6 +163,86 @@ const panelCss = `
 function PanelStyle() {
   return <style href="ami-panel-2" precedence="ami-base">{panelCss}</style>;
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
 /* amami:end */
 
 const share = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "0%");
@@ -174,6 +254,10 @@ export function ConfidenceGate({
   const id = React.useId();
   const chart = React.useRef<HTMLDivElement>(null);
   const width = useWidth(chart);
+  const root = React.useRef<HTMLElement>(null);
+  useSeen(root);
+  // The first squares fall column by column, later ones as they arrive
+  const [first] = React.useState(() => new Set(decisions.map((d) => d.id)));
   const [raw, setRaw] = useControlled(threshold, defaultThreshold, onThresholdChange);
 
   // Whole hundredths, so no decision falls between two columns
@@ -209,10 +293,11 @@ export function ConfidenceGate({
   const at = ((line - low) / columns) * 100;
 
   return (
-    <section className={cx("ami ami-panel ami-confidence", className)} aria-label={`Confidence gate for ${model.name}`}>
+    <section ref={root} className={cx("ami ami-panel ami-confidence", className)} aria-label={`Confidence gate for ${model.name}`}>
       <Base />
       <PanelStyle />
-      <style href="ami-confidence-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-confidence-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{model.name}</h3>
         {model.subtitle && <span>{model.subtitle}</span>}
@@ -222,8 +307,8 @@ export function ConfidenceGate({
         {[{ route: review, n: checked }, { route: auto, n: alone.length }].map(({ route, n }, i) => (
           <div key={i}>
             <h4>{route.logo && <i aria-hidden="true">{route.logo}</i>}{route.label}</h4>
-            <b>{share(n, points.length)}</b>
-            <p>{n} {n === 1 ? "decision" : "decisions"}{route.via && `, ${route.via}`}</p>
+            <b><Roll text={share(n, points.length)} /></b>
+            <p><Roll text={`${n}`} /> {n === 1 ? "decision" : "decisions"}{route.via && `, ${route.via}`}</p>
           </div>
         ))}
       </div>
@@ -245,11 +330,11 @@ export function ConfidenceGate({
           />
           <svg width={width} height={height} aria-hidden="true">
             {width > 0 && cells.map(({ d, at: score, row }) => (
-              <rect
-                key={d.id} x={(score - low) * cell + 0.5} y={height - (row + 1) * rise + 0.5} rx={1}
+              <g key={d.id} style={{ transform: `translate(${(score - low) * cell + 0.5}px, ${height - (row + 1) * rise + 0.5}px)` }}><rect
+                rx={1} style={{ animationDelay: first.has(d.id) ? `${(score - low) * 9}ms` : "0ms" }}
                 width={Math.max(1, cell - 1.5)} height={Math.max(1, rise - 1.5)}
                 data-side={score >= line ? "auto" : "review"} data-wrong={d.correct === false || undefined}
-              />
+              /></g>
             ))}
           </svg>
           <div className="ami-confidence__line" style={{ left: `${at}%` }} aria-hidden="true">
@@ -260,17 +345,17 @@ export function ConfidenceGate({
         <div className="ami-confidence__scale" aria-hidden="true"><span>{low}% sure</span><span>100% sure</span></div>
       </div>
       <dl>
-        <div><dt>Right on its own</dt><dd>{known.length ? share(right, known.length) : "Not known yet"}</dd></div>
-        <div><dt><i data-mark="missed" aria-hidden="true" />Mistakes let through</dt><dd>{known.length - right}</dd></div>
-        <div><dt><i data-mark="caught" aria-hidden="true" />Mistakes caught in review</dt><dd>{caught}</dd></div>
+        <div><dt>Right on its own</dt><dd>{known.length ? <Roll text={share(right, known.length)} /> : "Not known yet"}</dd></div>
+        <div><dt><i data-mark="missed" aria-hidden="true" />Mistakes let through</dt><dd><Roll text={`${known.length - right}`} /></dd></div>
+        <div><dt><i data-mark="caught" aria-hidden="true" />Mistakes caught in review</dt><dd><Roll text={`${caught}`} /></dd></div>
       </dl>
       {newest && (
         <div className="ami-confidence__new">
           <h4 id={`${id}-new`}>Newest</h4>
-          <div>
-            <b>{newest.d.title}</b>
-            {newest.d.text && <p>{newest.d.text}</p>}
-            <p className="ami-confidence__out">
+          <div key={newest.d.id}>
+            <b className="ami-swap">{newest.d.title}</b>
+            {newest.d.text && <p className="ami-swap" style={{ animationDelay: "70ms" }}>{newest.d.text}</p>}
+            <p className="ami-confidence__out ami-swap" style={{ animationDelay: "140ms" }}>
               {newest.d.source && <span>{newest.d.source.logo && <i aria-hidden="true">{newest.d.source.logo}</i>}{newest.d.source.name}</span>}
               <span className="ami-mono">{newest.d.output.name}: {newest.d.output.value}</span>
               <span>{newest.at}% sure, {newest.at >= line ? auto.label.toLowerCase() : review.label.toLowerCase()}</span>
@@ -301,7 +386,10 @@ const css = `
 .ami-confidence__plot svg { display: block; }
 .ami-confidence__plot input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
 .ami-confidence__plot > p { position: absolute; inset: 40px 12px auto; color: var(--muted); text-align: center; }
-.ami-confidence rect { stroke-width: 1; transition: fill 160ms, stroke 160ms; }
+.ami-confidence__plot g { transition: transform 320ms var(--ease); }
+.ami-confidence rect { stroke-width: 1; transition: fill 160ms, stroke 160ms; animation: ami-confidence-drop 420ms var(--ease) backwards; }
+[data-unseen] .ami-confidence__plot rect { animation-play-state: paused; }
+@keyframes ami-confidence-drop { from { opacity: 0; transform: translateY(-36px); } }
 .ami-confidence rect[data-side="auto"] { fill: var(--ink); stroke: var(--ink); }
 .ami-confidence rect[data-side="review"] { fill: var(--surface); stroke: var(--strong); }
 .ami-confidence rect[data-side="auto"][data-wrong] { fill: var(--bad); stroke: var(--bad); }
@@ -319,7 +407,7 @@ const css = `
 .ami-confidence dd { font-weight: 600; }
 .ami-confidence__new { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; padding: 12px 16px 14px; border-top: 1px solid var(--line); }
 .ami-confidence__new h4 { align-items: flex-start; color: var(--muted); font-weight: 400; }
-.ami-confidence__new b { font-weight: 500; overflow-wrap: anywhere; }
+.ami-confidence__new b { display: block; font-weight: 500; overflow-wrap: anywhere; }
 .ami-confidence__new p { display: -webkit-box; overflow: hidden; color: var(--body); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .ami-confidence__new .ami-confidence__out { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .ami-confidence__out > span { display: inline-flex; align-items: center; gap: 5px; }

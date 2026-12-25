@@ -48,7 +48,7 @@ export type ApprovalGatesProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel icon act firm keep */
+/* amami:shared core mark panel icon act firm keep motion roll flip morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -262,7 +262,157 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
+
+/**
+ * Leaves a copy of `el` behind that animates out; the real one is already gone. The copy catches
+ * clicks, so none lands on what comes up underneath before it can be seen.
+ */
+function leave(el: HTMLElement | null | undefined, host: HTMLElement | null, frames: Keyframe[], ms: number, change?: (copy: HTMLElement) => void) {
+  if (!el?.animate || !host || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = el.getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const n of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    for (const name of ["id", "name", "data-act", "data-entry", "data-flag", "data-flip"]) n.removeAttribute(name);
+    if (n.matches("button, input, textarea, [tabindex]")) n.tabIndex = -1;
+  }
+  copy.setAttribute("aria-hidden", "true");
+  Object.assign(copy.style, {
+    position: "absolute", zIndex: "3", margin: "0", width: `${from.width}px`, height: `${from.height}px`,
+    left: `${from.left - box.left - host.clientLeft + host.scrollLeft}px`, top: `${from.top - box.top - host.clientTop + host.scrollTop}px`,
+  });
+  change?.(copy);
+  host.append(copy);
+  copy.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  copy.animate(frames, { duration: ms, easing: "ease-in" }).onfinish = () => copy.remove();
+}
 
 const KINDS: Record<GateKind, string> = { tool: "Tool call", file: "File change", agent: "Sub-agent", message: "Message" };
 const WORDS: Record<GateDecisionKind, string> = { approved: "Approved", edited: "Approved with changes", rejected: "Rejected" };
@@ -301,6 +451,10 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
   // Decisions the props don't show yet, dropped once they do
   const [made, setMade] = React.useState<Record<string, { status: GateDecisionKind; note?: string }>>({});
   const { busy, failed, run } = useAct();
+  const stack = React.useRef<HTMLDivElement>(null);
+  const list = React.useRef<HTMLUListElement>(null);
+  useMorph(stack);
+  useFlip(list);
 
   React.useEffect(() => {
     setMade((m) => {
@@ -309,6 +463,9 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
     });
   }, [gates]);
 
+  // Only rows decided while the card is up arrive with motion
+  const settled = React.useRef(new Set<string>());
+  Object.keys(made).forEach((key) => settled.current.add(key));
   const shown = gates.map((g) => (g.status === "open" && made[g.id] ? { ...g, ...made[g.id], note: made[g.id].note ?? g.note } : g));
   const open = shown.filter((g) => g.status === "open");
   const decided = shown.filter((g) => g.status !== "open").reverse();
@@ -327,6 +484,9 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
     if (!gate) return;
     const next = open[at + 1] ?? open[at - 1];
     void run(gate.id, () => onDecide?.(gate.id, decision, changed), () => {
+      const drop = [{ transform: "none", opacity: 1 }, { opacity: 1, offset: 0.4 }, { transform: "translateY(36px)", opacity: 0 }];
+      const shake = [0, -6, 6, -4, 3, 0].map((x) => ({ transform: `translateX(${x}px)`, opacity: 1 }));
+      leave(root.current?.querySelector<HTMLElement>("article"), root.current, decision === "rejected" ? [...shake, drop[2]] : drop, decision === "rejected" ? 420 : 240);
       setMade((m) => ({ ...m, [gate.id]: { status: decision, note: changed } }));
       setPicked(next?.id ?? null);
       setDraft(null);
@@ -360,18 +520,19 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
     <section ref={root} className={cx("ami ami-panel ami-gates", className)} aria-label={title} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-gates-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-gates-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {task && <span className="ami-gates__task">{task}</span>}
         <span className="ami-head__end ami-gates__state">
           <Mark state={open.length ? "waiting" : live ? "running" : gates.length ? "done" : "queued"} />
-          {open.length ? `${open.length} ${open.length === 1 ? "needs" : "need"} you` : live ? "Running" : gates.length ? "All decided" : "Nothing asked"}
+          {open.length ? <span><Roll text={`${open.length}`} /> {open.length === 1 ? "needs" : "need"} you</span> : live ? "Running" : gates.length ? "All decided" : "Nothing asked"}
         </span>
       </header>
 
       {gate ? (
-        <div className="ami-gates__stack" role="group" aria-label={`${open.length} open, showing ${at + 1}`} onKeyDown={onKeyDown}>
+        <div ref={stack} className="ami-gates__stack" role="group" aria-label={`${open.length} open, showing ${at + 1}`} onKeyDown={onKeyDown}>
           <article key={gate.id} className="ami-card" aria-labelledby={`${id}-action`} aria-busy={off || undefined}>
             <div className="ami-gates__who">
               {gate.avatar && <span className="ami-gates__avatar" aria-hidden="true">{gate.avatar}</span>}
@@ -424,10 +585,10 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
               )}
             </footer>
           </article>
-          {open.slice(1, 3).map((g, i) => <div key={i} className="ami-gates__behind" style={{ marginInline: (i + 1) * 10 }} aria-hidden="true" />)}
+          {open.slice(1, 4).map((g, i) => <div key={i} className="ami-gates__behind" style={{ marginInline: (i + 1) * 10 }} aria-hidden="true" />)}
         </div>
       ) : (
-        <p className="ami-gates__none" tabIndex={-1} data-act="done">
+        <p className="ami-gates__none ami-in" tabIndex={-1} data-act="done">
           {live ? "Nothing needs you right now. The next request shows up here." : gates.length ? "Every request has an answer." : "Requests that need a yes from you show up here."}
         </p>
       )}
@@ -435,11 +596,11 @@ export function ApprovalGates({ gates, task, live = false, onDecide, title = "Ap
       {decided.length > 0 && (
         <div className="ami-gates__decided">
           <h4>Decided <span>{decided.length}</span></h4>
-          <ul>
+          <ul ref={list}>
             {decided.map((g) => {
               const isOpen = openId === g.id;
               return (
-                <li key={g.id}>
+                <li key={g.id} data-flip={g.id} className={made[g.id] || settled.current.has(g.id) ? "ami-in" : undefined}>
                   <button type="button" aria-expanded={isOpen} aria-controls={`${id}-${g.id}`} onClick={() => setOpenId(isOpen ? null : g.id)}>
                     <Mark state={g.status === "rejected" ? "stopped" : "done"} />
                     <span className="ami-gates__what">{g.action}</span>
@@ -467,9 +628,10 @@ const css = `
 .ami-gates { container-type: inline-size; max-width: 600px; }
 .ami-gates__task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ami-gates .ami-gates__state { gap: 6px; padding-right: 6px; color: var(--ink); }
+.ami-gates { position: relative; }
 .ami-gates__stack { padding: 12px; background: var(--bg); }
-.ami-gates article { position: relative; z-index: 1; animation: ami-gates-in 200ms var(--ease); }
-.ami-gates__behind { height: 7px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); }
+.ami-gates article { position: relative; z-index: 1; animation: ami-gates-in 320ms var(--ease) backwards; }
+.ami-gates__behind { height: 7px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; background: var(--surface); animation: ami-gates-behind 360ms var(--ease) backwards; }
 .ami-gates__who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-height: 40px; padding: 5px 6px 5px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ami-gates__who b { color: var(--ink); font-weight: 500; }
 .ami-gates__avatar { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; overflow: hidden; }
@@ -492,7 +654,7 @@ const css = `
 .ami-gates__steps .ami-mark { margin-top: 3px; }
 .ami-gates__error { padding: 0 14px 12px; color: var(--bad); }
 .ami-gates article footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
-.ami-gates article footer [data-act="edit"] { margin-right: auto; }
+.ami-gates article footer [data-kind="quiet"] { margin-right: auto; }
 .ami-gates__none { padding: 18px 16px; color: var(--muted); }
 .ami-gates__decided { border-top: 1px solid var(--line); padding: 12px 8px 8px; }
 .ami-gates__decided h4 { padding: 0 8px 4px; font-size: 14px; font-weight: 500; }
@@ -506,7 +668,8 @@ const css = `
 .ami-gates__detail > p:first-child { color: var(--muted); font-size: 12px; }
 .ami-gates__note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ami-gates__note b { display: block; color: var(--ink); font-size: 12px; font-weight: 500; }
-@keyframes ami-gates-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ami-gates-in { from { transform: translateY(9px) scale(0.965); } }
+@keyframes ami-gates-behind { from { opacity: 0; transform: translateY(-9px); } }
 @container (max-width: 400px) {
   .ami-gates article footer .ami-btn { flex: 1 1 auto; }
   .ami-gates__decided li > button { flex-wrap: wrap; gap: 0 10px; }

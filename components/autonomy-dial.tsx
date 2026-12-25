@@ -33,7 +33,7 @@ export type AutonomyDialProps = {
   className?: string;
 };
 
-/* amami:shared core controlled flip panel icon keep */
+/* amami:shared core controlled flip panel icon keep motion roll morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -224,6 +224,91 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 /** The rule behind the list. Use it where the agent acts, so the setting and the behaviour agree. */
@@ -249,6 +334,14 @@ export function AutonomyDial({
   const [at, setAt] = useControlled<AutonomyLevel>(level, defaultLevel, onLevelChange);
   const [locks, setLocks] = useControlled(pinned, defaultPinned, onPinnedChange);
   useFlip(root);
+  // Rows leave one after another
+  React.useLayoutEffect(() => {
+    let i = 0;
+    root.current?.querySelectorAll<HTMLElement>("li[data-flip]").forEach((row) => row.getAnimations?.().forEach((a) => {
+      if (!a.currentTime) a.effect?.updateTiming({ delay: 40 * i++, fill: "backwards" });
+    }));
+  }, [at, locks]);
+  useMorph(root);
   // A lock moves its row to the other list, which makes a new button
   const keep = useKeepFocus(() => [...(root.current?.querySelectorAll<HTMLElement>("[data-lock]") ?? [])].find((b) => b.dataset.lock === moved.current));
 
@@ -273,20 +366,22 @@ export function AutonomyDial({
     <section ref={root} className={cx("ami ami-panel ami-autonomy", className)} aria-labelledby={`${id}-title`} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-autonomy-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-autonomy-2" precedence="ami">{css}</style>
       <header>
         <h3 id={`${id}-title`}>{title}</h3>
         {subtitle && <p>{subtitle}</p>}
         <div role="radiogroup" aria-label="Autonomy" aria-describedby={`${id}-about`} className="ami-seg" onKeyDown={onKeyDown}>
+          <span className="ami-autonomy__pill" aria-hidden="true" style={{ transform: `translateX(calc(${at} * (100% + 2px)))` }} />
           {LEVELS.map((l, i) => (
             <button key={l.name} type="button" role="radio" aria-checked={at === i} tabIndex={at === i ? 0 : -1} onClick={() => pick(i)}>{l.name}</button>
           ))}
         </div>
-        <p id={`${id}-about`} className="ami-autonomy__about">{LEVELS[at].about}</p>
+        <p id={`${id}-about`} className="ami-autonomy__about"><span key={at} className="ami-swap">{LEVELS[at].about}</span></p>
       </header>
       {lists.map((list) => (
         <section key={list.key} aria-labelledby={`${id}-${list.key}`}>
-          <h4 id={`${id}-${list.key}`}>{list.label} <span>{list.items.length}</span></h4>
+          <h4 id={`${id}-${list.key}`}>{list.label} <span><Roll text={`${list.items.length}`} /></span></h4>
           {list.items.length ? (
             <ul>
               {list.items.map((a) => {
@@ -329,12 +424,15 @@ const css = `
 .ami-autonomy > header { padding: 14px 16px 16px; }
 .ami-autonomy h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ami-autonomy > header p { color: var(--muted); }
-.ami-autonomy .ami-seg { display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 10px; }
-.ami-autonomy .ami-seg button { padding: 0 4px; }
+.ami-autonomy .ami-seg { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); margin: 12px 0 10px; }
+.ami-autonomy .ami-seg button { position: relative; padding: 0 4px; }
+.ami-autonomy .ami-seg button[aria-checked="true"] { border-color: transparent; background: none; }
+.ami-autonomy__pill { position: absolute; inset: 2px auto 2px 2px; width: calc((100% - 8px) / 3); border: 1px solid var(--line); border-radius: 6px; background: var(--surface); transition: transform 280ms var(--ease); }
 .ami-autonomy > header .ami-autonomy__about { color: var(--body); }
+.ami-autonomy__about > span { display: block; }
 .ami-autonomy > section { padding: 11px 8px 8px; border-top: 1px solid var(--line); }
 .ami-autonomy h4 { padding: 0 8px 4px; font-size: 12px; font-weight: 500; }
-.ami-autonomy h4 span { margin-left: 3px; color: var(--muted); font-weight: 400; }
+.ami-autonomy h4 > span { margin-left: 3px; color: var(--muted); font-weight: 400; }
 .ami-autonomy > section > p { padding: 4px 8px 8px; color: var(--muted); }
 .ami-autonomy li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 4px 4px 8px; border-radius: 6px; background: var(--surface); }
 .ami-autonomy__icon { display: grid; place-items: center; width: 18px; height: 18px; color: var(--muted); }

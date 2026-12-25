@@ -46,7 +46,7 @@ export type ToolAccessMapProps = {
   className?: string;
 };
 
-/* amami:shared core mark duration controlled width panel icon act firm keep */
+/* amami:shared core mark duration controlled width panel icon act firm keep motion seen morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -293,6 +293,78 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const WORDS = { queued: "Queued", running: "Running", waiting: "Needs you", done: "Done", failed: "Failed" } as const;
@@ -312,7 +384,10 @@ export function ToolAccessMap({
   const id = React.useId();
   const map = React.useRef<HTMLDivElement>(null);
   const root = React.useRef<HTMLElement>(null);
-  const width = useWidth(map);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const width = useWidth(panel);
+  useSeen(root);
+  useMorph(panel);
   const [picked, setPicked] = useControlled(agent, defaultAgent ?? agents[0]?.id ?? "", onAgentChange);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [callId, setCallId] = React.useState<string | null>(null);
@@ -390,7 +465,8 @@ export function ToolAccessMap({
     <section ref={root} className={cx("ami ami-panel ami-access", className)} aria-label={title} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-access-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-access-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{title}</h3>
         {who && <span role="status">{used} of {reachable} used</span>}
@@ -404,7 +480,7 @@ export function ToolAccessMap({
         )}
       </header>
       <div
-        id={`${id}-panel`} role={agents.length > 1 ? "tabpanel" : undefined} aria-labelledby={agents.length > 1 ? `${id}-tab-${agents.indexOf(who)}` : undefined}
+        ref={panel} id={`${id}-panel`} role={agents.length > 1 ? "tabpanel" : undefined} aria-labelledby={agents.length > 1 ? `${id}-tab-${agents.indexOf(who)}` : undefined}
         onKeyDown={(e) => {
           if (e.key === "Escape" && open) { e.preventDefault(); if (editing) stopEditing(); else back(); }
           else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && editing) { e.preventDefault(); if (!e.repeat) replay(); }
@@ -420,15 +496,25 @@ export function ToolAccessMap({
                     const from = width / 2 + (left ? -HUB / 2 : HUB / 2);
                     const to = left ? 16 + card : width - 16 - card;
                     const mid = (from + to) / 2;
-                    return <path key={all[i].id} data-line={state(all[i]).line} d={`M${from} ${height / 2}C${mid} ${height / 2} ${mid} ${y} ${to} ${y}`} />;
+                    const d = `M${from} ${height / 2}C${mid} ${height / 2} ${mid} ${y} ${to} ${y}`;
+                    const line = state(all[i]).line;
+                    return (
+                      <React.Fragment key={all[i].id}>
+                        <path data-line="none" d={d} />
+                        {line !== "none" && <path key={who.id} className="ami-draw" pathLength={1} data-line={line} d={d} />}
+                        {line === "live" && <path className="ami-access__glint" pathLength={1} d={d} />}
+                      </React.Fragment>
+                    );
                   })}
                 </svg>
               )}
               <div className="ami-access__agent ami-card" style={wide ? { width: HUB } : undefined}>
+                <div key={who.id} className="ami-access__who ami-in">
                 <div>{who.avatar && <i aria-hidden="true">{who.avatar}</i>}<b>{who.name}</b></div>
                 {who.model && <span>{who.model}</span>}
                 {who.task && <p>{who.task}</p>}
                 <span className="ami-access__status"><Mark state={who.status} />{WORDS[who.status]}</span>
+                </div>
               </div>
               <ul>
                 {all.map((tool, i) => {
@@ -437,7 +523,7 @@ export function ToolAccessMap({
                   const body = (
                     <>
                       <i aria-hidden="true">{access.get(tool.id)?.icon ?? tool.icon ?? <Icon name="tool" size={14} />}</i>
-                      <span><b>{tool.name}</b><small>{s.mark && <Mark state={s.mark} />}{s.words}</small></span>
+                      <span><b>{tool.name}</b><small key={s.words} className="ami-swap">{s.mark && <Mark state={s.mark} />}{s.words}</small></span>
                     </>
                   );
                   return (
@@ -452,7 +538,7 @@ export function ToolAccessMap({
           )}
         </div>
         {open && who && (
-          <div className="ami-access__calls">
+          <div className="ami-access__calls ami-in">
             <div className="ami-access__bar">
               <button type="button" className="ami-btn" data-kind="quiet" data-back onClick={back}><Icon name="left" size={14} />All tools</button>
               <h4>{open.name}</h4>
@@ -525,15 +611,16 @@ const css = `
 .ami-access path[data-line="none"] { stroke-dasharray: 3 4; }
 .ami-access__agent { padding: 11px 13px; border-color: var(--strong); }
 .ami-access__map[data-wide] .ami-access__agent { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
-.ami-access__agent > div { display: flex; align-items: center; gap: 7px; }
+.ami-access__who > div { display: flex; align-items: center; gap: 7px; }
 .ami-access__agent b { font-weight: 600; overflow-wrap: anywhere; }
-.ami-access__agent > span { color: var(--muted); font-size: 12px; }
+.ami-access__who > span { color: var(--muted); font-size: 12px; }
 .ami-access__agent p { margin: 2px 0 6px; color: var(--body); overflow-wrap: anywhere; }
 .ami-access__agent .ami-access__status { display: flex; align-items: center; gap: 6px; color: var(--ink); }
 .ami-access__map:not([data-wide]) { padding: 12px; }
 .ami-access__map:not([data-wide]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin-top: 10px; }
 .ami-access__map[data-wide] li { position: absolute; }
-.ami-access li > * { display: flex; align-items: center; gap: 9px; width: 100%; height: 46px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: left; }
+.ami-access li > * { display: flex; align-items: center; gap: 9px; width: 100%; height: 46px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: left; transition: background-color 260ms, border-color 260ms; }
+.ami-access li b { transition: color 260ms; }
 .ami-access li > button { cursor: pointer; }
 .ami-access li > button:hover { border-color: var(--strong); background: var(--bg); }
 .ami-access li[data-line="live"] > * { border-color: var(--accent); }
@@ -544,7 +631,6 @@ const css = `
 .ami-access small { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ami-access small .ami-mark { width: 12px; height: 12px; }
 .ami-access__none { padding: 18px 16px; color: var(--muted); }
-.ami-access__calls { animation: ami-access-in 180ms; }
 .ami-access__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 8px 16px 8px 6px; border-bottom: 1px solid var(--line); }
 .ami-access h4 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ami-access__bar > span { color: var(--muted); }
@@ -564,7 +650,9 @@ const css = `
 .ami-access pre[data-error], .ami-access__error { color: var(--bad); }
 .ami-access__error { margin-bottom: 10px; }
 .ami-access__act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-@keyframes ami-access-in { from { opacity: 0; } }
+.ami-access__glint { stroke: color-mix(in srgb, var(--accent) 45%, var(--ink)); stroke-width: 2.5; stroke-dasharray: 0.16 1; stroke-dashoffset: 0.16; animation: ami-access-glint 1.7s ease-in-out infinite; }
+@keyframes ami-access-glint { to { stroke-dashoffset: -1; } }
+@media (prefers-reduced-motion: reduce) { .ami-access__glint { display: none; } }
 @container (max-width: 560px) {
   .ami-access__split { grid-template-columns: minmax(0, 1fr); }
   .ami-access [role="listbox"] { max-height: 150px; border-right: 0; border-bottom: 1px solid var(--line); }

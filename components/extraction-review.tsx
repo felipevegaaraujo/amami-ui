@@ -55,7 +55,7 @@ export type ExtractionReviewProps = {
   className?: string;
 };
 
-/* amami:shared core mark panel act keep */
+/* amami:shared core mark panel act keep motion seen roll flip morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -239,6 +239,148 @@ function useKeepFocus(next: () => HTMLElement | null | undefined) {
     onBlur: () => { held.current = null; },
   };
 }
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Holds entrances back until the element is scrolled into view the first time. */
+function useSeen(ref: React.RefObject<HTMLElement | null>) {
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    el.setAttribute("data-unseen", "");
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      el.removeAttribute("data-unseen");
+      watch.disconnect();
+    }, { rootMargin: "0px 0px -8% 0px" });
+    watch.observe(el);
+    return () => { watch.disconnect(); el.removeAttribute("data-unseen"); };
+  }, [ref]);
+}
+
+const rollCss = `
+.ami-roll { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ami-roll [data-char]::before { content: attr(data-char); white-space: pre; }
+.ami-roll i { position: relative; display: inline-block; font-style: normal; clip-path: inset(0 -0.1em); }
+.ami-roll i::after { content: "0"; visibility: hidden; }
+.ami-roll i::before {
+  content: "0\\A 1\\A 2\\A 3\\A 4\\A 5\\A 6\\A 7\\A 8\\A 9"; position: absolute; top: 0; left: 0; white-space: pre;
+  transform: translateY(calc(var(--d) * -1lh)); transition: transform 700ms var(--ease);
+}
+[data-unseen] .ami-roll i { --d: 0 !important; }
+`;
+
+/** A formatted number whose digits roll to their new value. The plain text is in the page once, for reading and copying. */
+function Roll({ text }: { text: string }) {
+  const chars = Array.from(text);
+  return (
+    <span className="ami-roll">
+      <style href="ami-roll-2" precedence="ami-base">{rollCss}</style>
+      <span className="ami-sr">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((c, i) => {
+          const key = chars.length - i;
+          return /[0-9]/.test(c) ? <i key={key} style={{ "--d": c } as React.CSSProperties} /> : <span key={key} data-char={c} />;
+        })}
+      </span>
+    </span>
+  );
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
 const REASONS: FailureReason[] = [
@@ -269,6 +411,14 @@ export function ExtractionReview({ docs, model, cases = [], reasons = REASONS, o
   const id = React.useId();
   const root = React.useRef<HTMLElement>(null);
   const count = React.useRef(0);
+  const work = React.useRef<HTMLDivElement>(null);
+  const fields = React.useRef<HTMLUListElement>(null);
+  const lessons = React.useRef<HTMLUListElement>(null);
+  useSeen(root);
+  useMorph(work);
+  useFlip(fields);
+  useMorph(lessons);
+  useFlip(lessons);
   const [docId, setDocId] = React.useState(initialDoc ?? docs[0]?.id);
   const doc = docs.find((d) => d.id === docId) ?? docs[0];
   const [fieldId, setFieldId] = React.useState<string | null>(initialField ?? doc?.fields[0]?.id ?? null);
@@ -320,7 +470,7 @@ export function ExtractionReview({ docs, model, cases = [], reasons = REASONS, o
           {failure && <div><dt>Marked wrong</dt><dd>{failure.reason}{failure.right && `, should be ${failure.right}`}</dd></div>}
         </dl>
         {form ? (
-          <form
+          <form className="ami-in" style={{ "--i": 0 } as React.CSSProperties}
             onSubmit={(e) => { e.preventDefault(); save(); }}
             onKeyDown={(e) => { if (e.key === "Escape" && !off) { e.preventDefault(); setForm(null); } }}
           >
@@ -345,7 +495,8 @@ export function ExtractionReview({ docs, model, cases = [], reasons = REASONS, o
     <section ref={root} className={cx("ami ami-panel ami-extract", className)} aria-label={`Review of ${model.name}`} {...keep}>
       <Base />
       <PanelStyle />
-      <style href="ami-extract-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-extract-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3>{model.name}</h3>
         {model.subtitle && <span>{model.subtitle}</span>}
@@ -356,26 +507,26 @@ export function ExtractionReview({ docs, model, cases = [], reasons = REASONS, o
         )}
       </header>
       {doc ? (
-        <div className="ami-extract__work">
-          <article aria-label="Document">
+        <div ref={work} className="ami-extract__work">
+          <article key={doc.id} aria-label="Document" className="ami-extract__doc">
             <p className="ami-extract__meta">{doc.source && <span>{doc.source.logo && <i aria-hidden="true">{doc.source.logo}</i>}{doc.source.name}</span>}{doc.meta && <span>{doc.meta}</span>}</p>
             <h4>{doc.title}</h4>
             <p className="ami-extract__text">
-              {cut(doc.text, doc.fields).map((p, i) => (p.id ? <mark key={i} data-on={p.id === fieldId || undefined}>{p.text}</mark> : p.text))}
+              {cut(doc.text, doc.fields).map((p, i) => (p.id ? <mark key={i} style={{ "--i": doc.fields.findIndex((f) => f.id === p.id) } as React.CSSProperties} data-on={p.id === fieldId || undefined}>{p.text}</mark> : p.text))}
             </p>
           </article>
           <div className="ami-extract__fields">
             {doc.fields.length ? (
-              <ul aria-label="Extracted fields">
-                {doc.fields.map((f) => {
+              <ul ref={fields} aria-label="Extracted fields">
+                {doc.fields.map((f, i) => {
                   const on = f.id === fieldId;
                   const failure = judged(f);
                   return (
-                    <li key={f.id} data-on={on || undefined}>
+                    <li key={`${doc.id}/${f.id}`} data-flip={`${doc.id}/${f.id}`} style={{ "--i": i } as React.CSSProperties} data-on={on || undefined}>
                       <button type="button" data-field={f.id} aria-expanded={on} aria-controls={on ? `${id}-detail` : undefined} onClick={() => { if (!off) { setFieldId(on ? null : f.id); setForm(null); } }}>
                         <span className="ami-mono" title={f.type}>{f.label}</span>
-                        <b data-wrong-value={failure ? "" : undefined}>{f.value || "Empty"}</b>
-                        <small>{failure ? <><Mark state="failed" />Wrong</> : f.from ? f.from.source : f.quote ? "In the text" : "No source"}</small>
+                        <b data-wrong-value={failure ? "" : undefined}><span className="ami-extract__value">{f.value || "Empty"}</span></b>
+                        <small key={failure ? "wrong" : "ok"} className={failure ? "ami-swap" : undefined}>{failure ? <><Mark state="failed" />Wrong</> : f.from ? f.from.source : f.quote ? "In the text" : "No source"}</small>
                       </button>
                       {on && detail(f)}
                     </li>
@@ -388,11 +539,11 @@ export function ExtractionReview({ docs, model, cases = [], reasons = REASONS, o
       ) : <p className="ami-extract__none">Documents show up here once the agent has read them.</p>}
       {(known.length > 0 || doc) && (
         <div className="ami-extract__cases">
-          <h4 id={`${id}-cases`}>Mistakes it learned from <span>{known.length}</span></h4>
+          <h4 id={`${id}-cases`}>Mistakes it learned from <span><Roll text={`${known.length}`} /></span></h4>
           {known.length ? (
-            <ul tabIndex={0} aria-labelledby={`${id}-cases`}>
+            <ul ref={lessons} tabIndex={0} aria-labelledby={`${id}-cases`}>
               {known.map((c) => (
-                <li key={c.id}>
+                <li key={c.id} data-flip={c.id} className={cases.includes(c) ? undefined : "ami-in"}>
                   <p><span className="ami-mono">{c.field}</span><del>{c.wrong}</del>{c.right && <b>{c.right}</b>}<small>{c.reason}</small></p>
                   <p>{c.lesson}</p>
                   {c.avoided !== undefined && <small>Avoided {c.avoided} {c.avoided === 1 ? "time" : "times"}</small>}
@@ -419,7 +570,7 @@ const css = `
 .ami-extract h4 { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .ami-extract article h4 { margin: 3px 0 8px; font-size: 16px; }
 .ami-extract__text { color: var(--body); line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ami-extract mark { padding: 1px 0; border-bottom: 1px solid var(--strong); background: none; color: var(--ink); transition: background-color 160ms; }
+.ami-extract mark { padding: 1px 0; border-bottom: 1px solid var(--strong); background: none; color: var(--ink); transition: background-color 260ms; animation: ami-extract-mark 420ms calc(var(--i) * 160ms) backwards; }
 .ami-extract mark[data-on] { border-bottom: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .ami-extract__fields { min-width: 0; border-left: 1px solid var(--line); }
 .ami-extract__fields > ul > li + li { border-top: 1px solid var(--line); }
@@ -427,13 +578,17 @@ const css = `
 .ami-extract__fields > ul > li > button { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) 84px; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 6px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
 .ami-extract__fields > ul > li > button:hover { background: var(--bg); }
 .ami-extract__fields > ul > li > button:focus-visible { outline-offset: -2px; border-radius: 6px; }
-.ami-extract__fields > ul > li[data-on] { box-shadow: inset 2px 0 var(--accent); }
+.ami-extract__fields > ul > li { position: relative; }
+.ami-extract__fields > ul > li[data-on]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--accent); transform-origin: top; animation: ami-grow-y 320ms var(--ease) backwards; }
+.ami-extract__value { position: relative; display: inline-block; max-width: 100%; }
+.ami-extract__value::after { content: ""; position: absolute; inset: 2px 0; border-radius: 4px; background: var(--fill); opacity: 0; animation: ami-extract-fill 420ms calc(var(--i) * 160ms) backwards; }
+[data-unseen] .ami-extract__value::after, [data-unseen] .ami-extract__text mark, [data-unseen].ami-extract mark { animation-play-state: paused; }
 .ami-extract__fields button > .ami-mono { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ami-extract__fields button > b { font-weight: 500; overflow-wrap: anywhere; }
 .ami-extract [data-wrong-value], .ami-extract del { color: var(--muted); text-decoration: line-through; }
 .ami-extract small { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 .ami-extract__fields button > small { justify-content: flex-end; text-align: right; }
-.ami-extract__detail { padding: 2px 16px 14px; animation: ami-extract-in 180ms; }
+.ami-extract__detail { padding: 2px 16px 14px; animation: ami-extract-in 260ms; }
 .ami-extract dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 2px 0; }
 .ami-extract dt { color: var(--muted); }
 .ami-extract dd { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
@@ -452,7 +607,7 @@ const css = `
 .ami-extract__none { padding: 18px 16px; color: var(--muted); }
 .ami-extract__cases { padding: 13px 16px 14px; border-top: 1px solid var(--line); }
 .ami-extract__cases h4 { font-weight: 500; }
-.ami-extract__cases h4 span { margin-left: 3px; color: var(--muted); font-weight: 400; }
+.ami-extract__cases h4 > span { margin-left: 3px; color: var(--muted); font-weight: 400; }
 .ami-extract__cases > p { color: var(--muted); }
 .ami-extract__cases ul { max-height: 190px; margin-top: 4px; overflow-y: auto; }
 .ami-extract__cases li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; padding: 7px 0; }
@@ -463,6 +618,8 @@ const css = `
 .ami-extract__cases li p:nth-child(2) { color: var(--body); }
 .ami-extract__cases li > small { grid-area: 1 / 2; }
 @keyframes ami-extract-in { from { opacity: 0; } }
+@keyframes ami-extract-fill { 0%, 30% { opacity: 1; } }
+@keyframes ami-extract-mark { from { border-bottom-color: transparent; background: color-mix(in srgb, var(--accent) 12%, transparent); } }
 @container (max-width: 680px) {
   .ami-extract__work { grid-template-columns: minmax(0, 1fr); }
   .ami-extract article { padding: 14px 16px 16px; border-bottom: 1px solid var(--line); }

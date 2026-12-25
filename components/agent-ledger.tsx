@@ -40,7 +40,7 @@ export type AgentLedgerProps = {
   className?: string;
 };
 
-/* amami:shared core mark clock panel icon act firm */
+/* amami:shared core mark clock ago panel icon act firm motion flip morph */
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
 
 const baseCss = `
@@ -168,6 +168,15 @@ function useClock(active: boolean, every = 1000) {
   return now;
 }
 
+/** just now, 4m ago, 2h ago, 3d ago */
+function formatAgo(at: number, now: number) {
+  const m = Math.floor(Math.max(0, now - at) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+  return `${Math.floor(m / 1440)}d ago`;
+}
+
 const panelCss = `
 .ami-panel { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: clip; }
 .ami-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 52px; padding: 9px 10px 9px 16px; border-bottom: 1px solid var(--line); }
@@ -252,12 +261,105 @@ const firm = (act: () => void) => ({
   onClick: (e: React.MouseEvent) => { if (e.detail < 2) act(); },
   onKeyDown: (e: React.KeyboardEvent) => { if (e.repeat && e.key === "Enter") e.preventDefault(); },
 });
+
+// Everything rests in its final state and animates from the hidden one, so without motion nothing is missing.
+// Stagger with style={{ "--i": index }}. Under [data-unseen] (see useSeen) entrances wait to be scrolled to.
+const motionCss = `
+.ami-in { animation: ami-in 420ms var(--ease) calc(var(--i, 0) * 45ms) backwards; }
+.ami-pop-in { animation: ami-pop-in 200ms var(--ease) backwards; }
+.ami-swap { animation: ami-swap 260ms var(--ease) backwards; }
+.ami-draw { stroke-dasharray: 1; animation: ami-draw 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-wipe { animation: ami-wipe 900ms var(--ease) calc(var(--i, 0) * 70ms) backwards; }
+.ami-grow-x { transform-origin: left; animation: ami-grow-x 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-grow-y { transform-origin: bottom; transform-box: fill-box; animation: ami-grow-y 600ms var(--ease) calc(var(--i, 0) * 35ms) backwards; }
+.ami-shimmer { mask: linear-gradient(100deg, #000 40%, rgb(0 0 0 / 0.45) 50%, #000 60%) 100% 0 / 250% 100%; animation: ami-shimmer 2.2s linear infinite; }
+.ami-sheen { position: relative; overflow: hidden; background: var(--fill); }
+.ami-sheen::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: 0.7; transform: translateX(-100%); animation: ami-sheen 1.6s ease-in-out infinite; }
+[data-unseen] :is(.ami-in, .ami-draw, .ami-wipe, .ami-grow-x, .ami-grow-y) { animation-play-state: paused; }
+@keyframes ami-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ami-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ami-swap { from { opacity: 0; filter: blur(4px); } }
+@keyframes ami-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ami-wipe { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -2% -20% 0); } }
+@keyframes ami-grow-x { from { transform: scaleX(0); } }
+@keyframes ami-grow-y { from { transform: scaleY(0); } }
+@keyframes ami-shimmer { to { mask-position: -60% 0; } }
+@keyframes ami-sheen { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ami-draw { stroke-dasharray: none; }
+  .ami-shimmer { mask: none; }
+  .ami-sheen::after { content: none; }
+}
+`;
+
+/** Entrance, swap, draw, grow, shimmer and skeleton classes. `.ami-draw` needs pathLength={1} on the path. */
+function MotionStyle() {
+  return <style href="ami-motion-1" precedence="ami-base">{motionCss}</style>;
+}
+
+/** Glides every [data-flip] element inside `root` from where it was to where it is. */
+function useFlip(root: React.RefObject<HTMLElement | null>) {
+  const last = React.useRef({ width: 0, at: new Map<string, { x: number; y: number }>() });
+  const running = React.useRef(new Map<string, Animation>());
+  React.useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const quiet = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nodes = [...el.querySelectorAll<HTMLElement>("[data-flip]")];
+    const box = el.getBoundingClientRect();
+    const place = (n: HTMLElement) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.left - box.left, y: r.top - box.top };
+    };
+    // Where things visibly are, before in-flight glides are dropped
+    const seen = new Map<string, { x: number; y: number }>();
+    for (const n of nodes) {
+      const id = n.dataset.flip!;
+      if (running.current.has(id)) seen.set(id, place(n));
+    }
+    running.current.forEach((a) => a.cancel());
+    running.current.clear();
+    const at = new Map(nodes.map((n) => [n.dataset.flip!, place(n)]));
+    if (!quiet && last.current.width === box.width) {
+      for (const n of nodes) {
+        const id = n.dataset.flip!;
+        const from = seen.get(id) ?? last.current.at.get(id);
+        const to = at.get(id)!;
+        if (!from || !n.animate || Math.abs(from.x - to.x) + Math.abs(from.y - to.y) < 1) continue;
+        const glide = n.animate(
+          [{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: "none" }],
+          { duration: 320, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+        glide.onfinish = () => running.current.delete(id);
+        running.current.set(id, glide);
+      }
+    }
+    last.current = { width: box.width, at };
+  });
+}
+
+/** Grows and shrinks the element smoothly when its content changes height. */
+function useMorph(ref: React.RefObject<HTMLElement | null>, ms = 300) {
+  const last = React.useRef<{ height: number; width: number } | null>(null);
+  const running = React.useRef<Animation | null>(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const seen = running.current?.playState === "running" ? el.offsetHeight : last.current?.height;
+    running.current?.cancel();
+    const next = { height: el.offsetHeight, width: el.offsetWidth };
+    const still = !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && seen !== undefined && last.current?.width === next.width && Math.abs(seen - next.height) > 1 && el.animate) {
+      running.current = el.animate(
+        [{ height: `${seen}px`, overflow: "clip" }, { height: `${next.height}px`, overflow: "clip" }],
+        { duration: ms, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    }
+    last.current = next;
+  });
+}
 /* amami:end */
 
-const ago = (ms: number) => {
-  const m = Math.floor(Math.max(0, ms) / 60_000);
-  return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
-};
 /** Everything reachable from `id`, itself included; loops end where they began. */
 function reach(id: string, next: (id: string) => string[]) {
   const seen = new Set([id]);
@@ -274,6 +376,12 @@ export function AgentLedger({
   const [said, setSaid] = React.useState("");
   const { busy, failed, run } = useAct();
   const clock = useClock(now === undefined, 30_000);
+  const list = React.useRef<HTMLOListElement>(null);
+  const [first] = React.useState(() => new Set(entries.map((e) => e.id)));
+  // How far down the chain each row is, so an undo runs along it
+  const [wave, setWave] = React.useState<Record<string, number>>({});
+  useMorph(list);
+  useFlip(list);
   const time = now ?? clock;
   const off = undone ?? inner;
 
@@ -303,7 +411,9 @@ export function AgentLedger({
 
   const press = (entry: LedgerEntry) => {
     const { back, ids } = effect(entry.id);
+    setWave(Object.fromEntries(ids.map((x, i) => [x, i])));
     void run(entry.id, () => (back ? onRedo : onUndo)?.(ids), () => {
+      setAim(null);
       setInner((l) => (back ? l.filter((i) => !ids.includes(i)) : [...new Set([...l, ...ids])]));
       setSaid(`${back ? "Redone" : "Undone"}: ${name(entry)}${ids.length > 1 ? ` and ${ids.length - 1} more` : ""}`);
     });
@@ -313,7 +423,8 @@ export function AgentLedger({
     <section className={cx("ami ami-panel ami-ledger", className)} aria-labelledby={`${id}-title`}>
       <Base />
       <PanelStyle />
-      <style href="ami-ledger-1" precedence="ami">{css}</style>
+      <MotionStyle />
+      <style href="ami-ledger-2" precedence="ami">{css}</style>
       <header className="ami-head">
         <h3 id={`${id}-title`}>{title}</h3>
         {agent && <span>{agent}</span>}
@@ -322,7 +433,7 @@ export function AgentLedger({
         </span>
       </header>
       {rows.length ? (
-        <ol aria-labelledby={`${id}-title`}>
+        <ol ref={list} aria-labelledby={`${id}-title`}>
           {rows.map((e) => {
             const gone = off.includes(e.id);
             const locked = e.reversible === false && !gone;
@@ -331,7 +442,7 @@ export function AgentLedger({
             const verb = gone ? "Redo" : "Undo";
             const working = busy === e.id;
             return (
-              <li key={e.id} data-gone={gone || undefined} data-role={role}>
+              <li key={e.id} data-flip={e.id} className={first.has(e.id) ? undefined : "ami-ledger__new"} style={{ "--k": wave[e.id] ?? 0 } as React.CSSProperties} data-gone={gone || undefined} data-role={role}>
                 <span className="ami-ledger__icon" aria-hidden="true">{e.icon ?? (e.system.trim()[0] ?? "?").toUpperCase()}</span>
                 <div className="ami-ledger__what">
                   <p><b>{e.action}</b>{e.target && <span>{e.target}</span>}</p>
@@ -340,10 +451,10 @@ export function AgentLedger({
                   ) : e.detail && <p className="ami-ledger__change">{e.detail}</p>}
                 </div>
                 <div className="ami-ledger__when">
-                  {role === "also" ? <b>{lit!.back ? "Also redone" : "Also undone"}</b>
-                    : role === "kept" ? <b data-kept><Icon name="warn" size={13} />Stays as it is</b>
-                      : gone ? <b>Undone</b>
-                        : <><span>{e.system}</span><span suppressHydrationWarning>{ago(time - (e.at || 0))}</span></>}
+                  {role === "also" ? <b className="ami-swap">{lit!.back ? "Also redone" : "Also undone"}</b>
+                    : role === "kept" ? <b data-kept className="ami-swap"><Icon name="warn" size={13} />Stays as it is</b>
+                      : gone ? <b className="ami-swap">Undone</b>
+                        : <><span>{e.system}</span><span suppressHydrationWarning>{formatAgo(e.at || 0, time)}</span></>}
                 </div>
                 <div className="ami-ledger__act">
                   {locked ? <span><Icon name="lock" size={13} />Can't undo</span> : (
@@ -353,7 +464,7 @@ export function AgentLedger({
                       onPointerEnter={() => setAim(e.id)} onPointerLeave={() => setAim(null)} onFocus={() => setAim(e.id)} onBlur={() => setAim(null)}
                       {...firm(() => press(e))}
                     >
-                      {working ? <Mark state="running" /> : <Icon name={gone ? "redo" : "undo"} size={14} />}{verb}{ids.length > 1 && ` ${ids.length}`}
+                      {working ? <Mark state="running" /> : <Icon name={gone ? "redo" : "undo"} size={14} />}<span key={verb} className="ami-swap">{verb}{ids.length > 1 && ` ${ids.length}`}</span>
                     </button>
                   )}
                 </div>
@@ -371,12 +482,14 @@ export function AgentLedger({
 const css = `
 .ami-ledger { container-type: inline-size; max-width: 820px; }
 .ami-ledger .ami-ledger__count { padding-right: 6px; color: var(--muted); font-size: 12px; }
-.ami-ledger li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) 132px 96px; align-items: center; gap: 2px 12px; min-height: 58px; padding: 8px 12px 8px 16px; animation: ami-ledger-in 240ms; transition: background-color 120ms; }
+.ami-ledger li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) 132px 96px; align-items: center; gap: 2px 12px; min-height: 58px; padding: 8px 12px 8px 16px; background: var(--surface); transition: background-color 120ms; }
+.ami-ledger li.ami-ledger__new { animation: ami-ledger-in 420ms 160ms backwards; }
 .ami-ledger li + li { border-top: 1px solid var(--line); }
 .ami-ledger li[data-role] { background: var(--bg); }
 .ami-ledger li[data-role]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--ink); }
 .ami-ledger li[data-role="kept"]::before { background: var(--warn); }
-.ami-ledger__icon { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; font-size: 12px; font-weight: 500; }
+.ami-ledger__icon { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; font-size: 12px; font-weight: 500; transition: filter 260ms, color 260ms; }
+.ami-ledger li[data-gone] .ami-ledger__icon { color: var(--muted); filter: grayscale(1); }
 .ami-ledger__what p { overflow-wrap: anywhere; }
 .ami-ledger__what b { margin-right: 8px; font-weight: 500; }
 .ami-ledger__what p > span:not(.ami-sr) { color: var(--body); }
@@ -389,7 +502,9 @@ const css = `
 .ami-ledger__act { display: flex; justify-content: flex-end; }
 .ami-ledger__act > span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .ami-ledger li[data-gone] .ami-ledger__what :is(b, p, span, ins) { color: var(--muted); }
-.ami-ledger li[data-gone] .ami-ledger__what :is(b, ins) { text-decoration: line-through; text-decoration-thickness: 1px; }
+.ami-ledger__what :is(b, p, span, ins) { transition: color 260ms calc(var(--k) * 90ms); }
+.ami-ledger__what :is(b, ins) { background: linear-gradient(currentColor, currentColor) 0 55% / 0 1px no-repeat; transition: background-size 320ms var(--ease) calc(var(--k) * 90ms), color 260ms calc(var(--k) * 90ms); }
+.ami-ledger li[data-gone] .ami-ledger__what :is(b, ins) { background-size: 100% 1px; }
 .ami-ledger li[data-gone]:not([data-role]) .ami-ledger__when b { color: var(--muted); }
 .ami-ledger__error { grid-column: 2 / -1; color: var(--bad); }
 .ami-ledger__none { padding: 18px 16px; color: var(--muted); }
