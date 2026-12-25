@@ -66,18 +66,30 @@ const jobs = groups.flatMap((g) => only.flatMap((s) => [320, 760, 1280].flatMap(
 await Promise.all(Array.from({ length: 6 }, async () => {
   for (let job = jobs.shift(); job; job = jobs.shift()) await visit(...job).catch((e) => problems.push(`${job.join(" ")}: ${e.message}`));
 }));
-// Once more with motion on: every entrance must have finished after scrolling past it
-await Promise.all(groups.map(async (group) => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  page.on("pageerror", (e) => problems.push(`${group} with motion: ${e.message}`));
-  await page.goto(`${url}?theme=light&group=${group}`);
-  await page.locator(".spec").last().waitFor();
-  const tall = await page.evaluate(() => document.documentElement.scrollHeight);
-  for (let y = 0; y < tall; y += 500) { await page.evaluate((to) => scrollTo({ top: to, behavior: "instant" }), y); await page.waitForTimeout(60); }
-  await page.waitForTimeout(400);
-  const stuck = await page.evaluate(() => [...document.querySelectorAll("[data-unseen]")].map((n) => n.closest(".spec")?.id));
-  if (stuck.length) problems.push(`${group} with motion: entrance never played in ${[...new Set(stuck)].join(", ")}`);
-  await page.close();
+// Once more with motion on: every entrance must play once its component is scrolled to
+const waiting = [...groups];
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let group = waiting.shift(); group; group = waiting.shift()) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.on("pageerror", (e) => problems.push(`${group} with motion: ${e.message}`));
+    if (process.env.SLOW) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.SLOW) });
+    await page.goto(`${url}?theme=light&group=${group}`);
+    await page.locator(".spec").last().waitFor();
+    for (const spec of await page.locator(".spec").all()) {
+      const unseen = spec.locator("[data-unseen]");
+      const played = async () => {
+        for (let left = 100; left; left--) {
+          const next = unseen.first();
+          if (!(await unseen.count())) return true;
+          await next.evaluate((n) => n.scrollIntoView({ block: "center", behavior: "instant" }), null, { timeout: 1000 }).catch(() => {});
+          await page.waitForTimeout(50);
+        }
+        return false;
+      };
+      if (!(await played())) problems.push(`${group} with motion: entrance never played in ${await spec.getAttribute("id")}`);
+    }
+    await page.close();
+  }
 }));
 await browser.close();
 server.close();
